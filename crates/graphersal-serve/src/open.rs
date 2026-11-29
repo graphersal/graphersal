@@ -1,6 +1,8 @@
 //! Opening the databases a server serves (EXPERIMENTAL): a Store read-write
 //! ([`open_store`]), the base of layers read from a Store ([`layer_base_of_store`]) and a
-//! layer store over a given base ([`open_layer_store`]).
+//! layer store over a given base ([`open_layer_store`]). [`open_store_with`] and
+//! [`open_layer_store_with`] do the same with the host's own [`StoreOptions`] (the journal's
+//! durability, checkpoint thresholds, ...) instead of the defaults.
 //!
 //! What an open found that a person should know (a backup opened read-only, damage, an unclean
 //! last close, a store just created, embedding models not served) comes back as data
@@ -256,6 +258,7 @@ pub struct OpenedLayerStore {
 /// Opens the Store in `dir` read-write (its lock held, recovery run, every commit durable in
 /// its WAL); a backup opens read-only, a damaged store in maintenance mode (read-only), both
 /// with a note. With [`OpenStore::create`] a directory without a store gets a new one.
+/// [`open_store_with`] with [`StoreOptions::new`].
 ///
 /// # Errors
 ///
@@ -263,6 +266,25 @@ pub struct OpenedLayerStore {
 /// [`OpenErrorKind::DamagePolicyMismatch`], or [`OpenErrorKind::Failed`] with the engine's
 /// error (in use, damaged, a non-empty directory to create in, ...).
 pub fn open_store(dir: impl IntoStoreDir, options: OpenStore) -> Result<OpenedStore, ServeError> {
+    open_store_with(dir, options, StoreOptions::new())
+}
+
+/// [`open_store`] with the host's own [`StoreOptions`]: the per-open options (the journal's
+/// [`Durability`](graphersal::persist::Durability), checkpoint thresholds, codec, ...) apply
+/// to every open (also a backup's or a damaged store's), the creation parameters (chunk size,
+/// damage policy, ...) to a store being created only, as for
+/// [`Store::open`]/[`Store::create`]. [`OpenStore::on_damage`], when asked, overrides the
+/// damage policy of `store_options` for a new store; an existing store is checked against
+/// [`OpenStore::on_damage`] only. The notes are the same as [`open_store`]'s, word for word.
+///
+/// # Errors
+///
+/// As [`open_store`].
+pub fn open_store_with(
+    dir: impl IntoStoreDir,
+    options: OpenStore,
+    store_options: StoreOptions,
+) -> Result<OpenedStore, ServeError> {
     let dir = dir.into_store_dir();
     let location = dir.location();
     let failed = |err| OpenError::persist(OpenErrorKind::Failed, err);
@@ -271,12 +293,12 @@ pub fn open_store(dir: impl IntoStoreDir, options: OpenStore) -> Result<OpenedSt
         match Store::backup_marker_dir(&dir) {
             // A backup opens read-only (it is restored with `store restore`).
             Ok(Some(marker)) => {
-                let store = Store::open_backup(&dir, StoreOptions::new()).map_err(failed)?;
+                let store = Store::open_backup(&dir, store_options).map_err(failed)?;
                 notes.push(backup_note(&location, marker, false));
                 store
             }
             _ => {
-                let store = Store::open(&dir, StoreOptions::new()).map_err(|err| {
+                let store = Store::open(&dir, store_options).map_err(|err| {
                     let kind = if is_not_writable(&err) {
                         OpenErrorKind::NotWritable
                     } else {
@@ -294,9 +316,9 @@ pub fn open_store(dir: impl IntoStoreDir, options: OpenStore) -> Result<OpenedSt
             }
         }
     } else if options.create {
-        let policy = options.on_damage.unwrap_or_default();
         let store =
-            Store::create(&dir, StoreOptions::new().with_damage_policy(policy)).map_err(failed)?;
+            Store::create(&dir, creation_options(store_options, options)).map_err(failed)?;
+        let policy = store.damage_policy().map_err(failed)?;
         notes.push(
             OpenNote::note(format!("created the store {location}"))
                 .detail("damage policy", policy.to_string()),
@@ -364,7 +386,7 @@ pub fn layer_base_of_store(dir: impl IntoStoreDir) -> Result<OpenedBase, ServeEr
 /// Opens the layer store in `dir` read-write over `base` (recovery, its lock held, every
 /// commit durable in its WAL; the base is never written); a backup of a layer store opens
 /// read-only with a note. With [`OpenStore::create`] a directory without a store gets a new
-/// layer store over `base`.
+/// layer store over `base`. [`open_layer_store_with`] with [`StoreOptions::new`].
 ///
 /// # Errors
 ///
@@ -376,6 +398,23 @@ pub fn open_layer_store(
     base: &LayerBase,
     options: OpenStore,
 ) -> Result<OpenedLayerStore, ServeError> {
+    open_layer_store_with(dir, base, options, StoreOptions::new())
+}
+
+/// [`open_layer_store`] with the host's own [`StoreOptions`], applied as by
+/// [`open_store_with`] (per-open options on every open, creation parameters to a layer store
+/// being created only, [`OpenStore::on_damage`] over the damage policy of `store_options`).
+/// The notes are the same as [`open_layer_store`]'s, word for word.
+///
+/// # Errors
+///
+/// As [`open_layer_store`].
+pub fn open_layer_store_with(
+    dir: impl IntoStoreDir,
+    base: &LayerBase,
+    options: OpenStore,
+    store_options: StoreOptions,
+) -> Result<OpenedLayerStore, ServeError> {
     let dir: Arc<dyn StoreDir> = dir.into_store_dir();
     let location = dir.location();
     let failed = |err| OpenError::persist(OpenErrorKind::Failed, err);
@@ -383,22 +422,22 @@ pub fn open_layer_store(
     let store = if Store::is_store(&dir).map_err(failed)? {
         match Store::backup_marker_dir(&dir) {
             Ok(Some(marker)) => {
-                let store =
-                    Store::<LayeredGraph>::open_layer_backup(&dir, base, StoreOptions::new())
-                        .map_err(failed)?;
+                let store = Store::<LayeredGraph>::open_layer_backup(&dir, base, store_options)
+                    .map_err(failed)?;
                 notes.push(backup_note(&location, marker, true));
                 store
             }
             _ => {
-                let store = Store::<LayeredGraph>::open_layer(&dir, base, StoreOptions::new())
-                    .map_err(|err| {
+                let store = Store::<LayeredGraph>::open_layer(&dir, base, store_options).map_err(
+                    |err| {
                         let kind = if is_not_writable(&err) {
                             OpenErrorKind::NotWritable
                         } else {
                             OpenErrorKind::Failed
                         };
                         OpenError::persist(kind, err)
-                    })?;
+                    },
+                )?;
                 check_damage_policy(
                     &location,
                     "layer store",
@@ -410,13 +449,13 @@ pub fn open_layer_store(
             }
         }
     } else if options.create {
-        let policy = options.on_damage.unwrap_or_default();
         let store = Store::<LayeredGraph>::create_layer(
             &dir,
             base,
-            StoreOptions::new().with_damage_policy(policy),
+            creation_options(store_options, options),
         )
         .map_err(failed)?;
+        let policy = store.damage_policy().map_err(failed)?;
         let mut note = OpenNote::note(format!("created the layer store {location}"))
             .detail("base", base.name());
         if let Some(identity) = base.base_ref() {
@@ -432,6 +471,16 @@ pub fn open_layer_store(
         store: Arc::new(store),
         notes,
     })
+}
+
+/// The options of a store being created: `store_options` with the damage policy
+/// [`OpenStore::on_damage`] asked for (else the one `store_options` carries; with
+/// [`StoreOptions::new`] that is [`DamagePolicy::default`], as before the `_with` forms).
+fn creation_options(store_options: StoreOptions, options: OpenStore) -> StoreOptions {
+    match options.on_damage {
+        Some(policy) => store_options.with_damage_policy(policy),
+        None => store_options,
+    }
 }
 
 /// Whether `err` says this process may not write the store.
