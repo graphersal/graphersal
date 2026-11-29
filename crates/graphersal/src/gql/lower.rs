@@ -151,7 +151,9 @@ use super::planner::NoFacts;
 use super::planner::{StorageFacts, plan};
 #[cfg(any(test, feature = "script"))]
 use super::procedure::NoProcedures;
-use super::procedure::{Procedures, ResolvedCall, Resolver, StorageProcedures, resolve};
+use super::procedure::{
+    Procedures, ResolvedCall, Resolver, StorageProcedures, has_procedures, resolve,
+};
 use super::runtime::{Binding, GqlElement, MAX_HOSTED_SUBQUERIES, PathPart, RowExpr, eval_error};
 use crate::error::{GqlErrorBuilder, GqlErrorKind, GqlHelpTopic, TraverserError};
 use crate::graph::GraphStorage;
@@ -314,7 +316,15 @@ impl<'g, S: GraphStorage + 'g> GraphTraversalSource<'g, S> {
             let facts = StorageFacts::from_storage(&self.storage)?;
             let own = StorageProcedures::new(&self.storage);
             let procedures = catalog.unwrap_or(&own);
-            let lowered = prepare::<S>(query, params, &Resolver::new(procedures, &facts));
+            let resolver = Resolver::new(procedures, &facts);
+            // Debug builds with `GRAPHERSAL_GQL_CACHE_CHECK` set: prepare cold first, so the
+            // form that runs is the warm one (`cache` module docs).
+            #[cfg(debug_assertions)]
+            if super::cache::check_mode() {
+                let _ = prepare_cached::<S>(query, params, &resolver);
+                let _ = own.take_error();
+            }
+            let lowered = prepare_cached::<S>(query, params, &resolver);
             // A catalog read that failed: the storage's error, not a "no such query".
             match own.take_error() {
                 Some(err) => Err(TraverserError::from(err)),
@@ -2046,7 +2056,59 @@ fn prepare<S: GraphStorage>(
     params: &[(CompactString, ElementProperty)],
     resolver: &Resolver<'_>,
 ) -> Result<Lowered<S>, TraverserError> {
-    let mut parsed = parse(query)?;
+    prepare_parsed(parse(query)?, query, params, resolver)
+}
+
+/// [`prepare`] through this thread's cache of prepared queries (issue #43, [`super::cache`]):
+/// the parse and the binding of a text seen before are reused; the plan and the lowering run
+/// on every call. Only `gql()` itself comes here, never the placeholder analyses.
+fn prepare_cached<S: GraphStorage>(
+    query: &str,
+    params: &[(CompactString, ElementProperty)],
+    resolver: &Resolver<'_>,
+) -> Result<Lowered<S>, TraverserError> {
+    if query.len() > super::cache::MAX_CACHED_TEXT {
+        return prepare(query, params, resolver);
+    }
+    if let Some(prepared) = super::cache::get(query) {
+        if !prepared.supplied_by(|name| params.iter().any(|(n, _)| n == name)) {
+            // The binder's error, with its suggestion of a supplied name.
+            return prepare(query, params, resolver);
+        }
+        #[cfg(debug_assertions)]
+        debug_check_bound(query, &prepared.bound);
+        let plan = plan(&prepared.bound, resolver.facts, None);
+        return Lowering::new(query, &prepared.bound, &plan, params).run(Start::Query);
+    }
+    let parsed = parse(query)?;
+    if has_procedures(&parsed.body) {
+        // Resolved against the catalog with the parameter values: never cached.
+        return prepare_parsed(parsed, query, params, resolver);
+    }
+    let bound = bind_with_parameters(&parsed, params.iter().map(|(name, _)| name.as_str()))?;
+    let prepared = std::rc::Rc::new(super::cache::Prepared { bound });
+    super::cache::insert(query, std::rc::Rc::clone(&prepared));
+    let plan = plan(&prepared.bound, resolver.facts, None);
+    Lowering::new(query, &prepared.bound, &plan, params).run(Start::Query)
+}
+
+/// Debug builds: a cached binding must be the one a fresh parse and bind of `query` gives.
+#[cfg(debug_assertions)]
+fn debug_check_bound(query: &str, cached: &BoundQuery) {
+    let fresh = parse(query).and_then(|parsed| super::bind::bind(&parsed));
+    debug_assert!(
+        fresh.as_ref().is_ok_and(|fresh| fresh == cached),
+        "the cached binding of a GQL query differs from a fresh one: {query}"
+    );
+}
+
+/// [`prepare`] of a parsed query.
+fn prepare_parsed<S: GraphStorage>(
+    mut parsed: super::ast::Query,
+    query: &str,
+    params: &[(CompactString, ElementProperty)],
+    resolver: &Resolver<'_>,
+) -> Result<Lowered<S>, TraverserError> {
     // Stage 3h: every call of a saved query resolved against the catalog first.
     let calls = resolve(&mut parsed, Some(params), resolver)?;
     let bound = bind_with_parameters(&parsed, params.iter().map(|(name, _)| name.as_str()))?;

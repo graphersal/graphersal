@@ -245,7 +245,7 @@ pub(crate) fn resolve(
 
 /// Whether `composite` holds a call of a saved query in a stage the resolution reaches
 /// (nested `CALL { }` bodies included); walked without recursion.
-fn has_procedures(composite: &CompositeQuery) -> bool {
+pub(crate) fn has_procedures(composite: &CompositeQuery) -> bool {
     let mut pending = vec![composite];
     while let Some(c) = pending.pop() {
         for linear in linears(c) {
