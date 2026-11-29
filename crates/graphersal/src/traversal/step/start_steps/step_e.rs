@@ -12,6 +12,9 @@ struct StepE {
     group_count_by_label: bool,
     /// The property index the source reads (set by the `property_index` rule).
     index: Option<crate::traversal::step::IndexAccess>,
+    /// The scan bound of the `limit()`/`range()`/`skip()` steps after it (set by the
+    /// `source_filter_pushdown` rule).
+    window: Option<crate::traversal::step::SourceWindow>,
 }
 
 impl fmt::Display for StepE {
@@ -24,7 +27,12 @@ impl fmt::Display for StepE {
             self.count_only,
             self.group_count_by_label,
             self.index.as_ref(),
-        ))
+        ))?;
+        // The scan bound of the `limit()`/`range()`/`skip()` steps after the source.
+        if let Some(window) = &self.window {
+            f.write_str(&window.render())?;
+        }
+        Ok(())
     }
 }
 
@@ -44,6 +52,7 @@ impl<'g, S: GraphStorage + 'g> GraphTraversalSource<'g, S> {
             count_only: false,
             group_count_by_label: false,
             index: None,
+            window: None,
         };
         self.push_step(GraphStep::Init("e", Box::new(step)))
     }
@@ -72,6 +81,7 @@ impl<'g, S: GraphStorage + 'g> AnonymousTraversal<'g, S> {
             count_only: false,
             group_count_by_label: false,
             index: None,
+            window: None,
         };
         self.push_step(GraphStep::Init("e", Box::new(step)))
     }
@@ -153,6 +163,15 @@ impl<'g, S: GraphStorage + 'g> GraphStepInit<'g, S> for StepE {
 
     fn set_group_count_by_label(&mut self, group_count_by_label: bool) {
         self.group_count_by_label = group_count_by_label;
+    }
+
+    fn window(&self) -> Option<&crate::traversal::step::SourceWindow> {
+        self.window.as_ref()
+    }
+
+    fn set_window(&mut self, window: crate::traversal::step::SourceWindow) -> bool {
+        self.window = Some(window);
+        true
     }
 
     fn clone_box(&self) -> Box<dyn GraphStepInit<'g, S> + 'g> {

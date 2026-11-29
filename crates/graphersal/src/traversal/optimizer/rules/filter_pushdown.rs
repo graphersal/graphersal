@@ -11,7 +11,15 @@ use std::collections::HashSet;
 /// second pass. Not folded into a source that already has a fused `count()`/`group_count()`
 /// (those rules run later and skip a source with property filters).
 ///
+/// The run of `limit(n)`, valid `range(low, high)` and `skip(n)` steps that then follows directly
+/// bounds the scan (issue #39; TinkerPop's `RangeGlobalStep` is a filter step): the source keeps
+/// the bound as its [`SourceWindow`] and stops once it has produced the elements the steps can
+/// keep, so `g.v().has_label("person").limit(10)` reads ten elements, not every person. The steps
+/// stay in the plan and slice exactly as before (`.profile()`: `v(labels: ["person"]) [stops after
+/// 10]`, then `limit(10)`).
+///
 /// [`PropertyFilter`]: crate::traversal::step::PropertyFilter
+/// [`SourceWindow`]: crate::traversal::step::SourceWindow
 #[derive(Default)]
 pub(crate) struct SourceFilterPushdownRule;
 
@@ -135,7 +143,35 @@ impl<'g, S: GraphStorage + 'g> OptimizationRule<'g, S> for SourceFilterPushdownR
             }
         }
 
+        modified |= fold_window(steps, idx);
         modified
+    }
+}
+
+/// Bounds the scan of the source by the run of `limit()`/`range()`/`skip()` steps at `idx`
+/// (directly after the source and its folded filters); the steps stay. A source with a fused
+/// count or group count is left alone (those rules run later; this is for a second pass), and so
+/// is a slice with an unbounded tail.
+fn fold_window<'g, S: GraphStorage + 'g>(steps: &mut Plan<'g, S>, idx: usize) -> bool {
+    let current = match &steps[0] {
+        GraphStep::Init(_, init) if !init.is_count_only() && !init.is_group_count_by_label() => {
+            init.window().copied()
+        }
+        _ => return false,
+    };
+    let parts: Vec<crate::traversal::step::WindowPart> = steps[idx.min(steps.len())..]
+        .iter()
+        .map_while(|step| match step {
+            GraphStep::FlatBarrier(_, step) => step.source_window_part(),
+            _ => None,
+        })
+        .collect();
+    match crate::traversal::step::SourceWindow::of(&parts) {
+        Some(window) if current != Some(window) => match steps.step_mut(0) {
+            GraphStep::Init(_, init) => init.set_window(window),
+            _ => false,
+        },
+        _ => false,
     }
 }
 

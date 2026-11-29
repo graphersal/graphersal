@@ -62,6 +62,10 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepSkip {
         }
     }
 
+    fn source_window_part(&self) -> Option<crate::traversal::step::WindowPart> {
+        Some(crate::traversal::step::WindowPart::Skip(self.skip as u64))
+    }
+
     fn clone_box(&self) -> Box<dyn GraphStepFlatBarrier<'g, S> + 'g> {
         Box::new(self.clone())
     }

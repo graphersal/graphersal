@@ -335,6 +335,36 @@ pattern that is not the first one: a second, disconnected pattern with an indexe
 lookup: it is a scan the optimizer serves with the index as usual. Edges are not looked up
 (an equality on `element_id(e)` stays a filter).
 
+## OFFSET and LIMIT
+
+Without an aggregation, `DISTINCT` or `ORDER BY`, the row projection maps one row to one row, so
+`OFFSET` / `SKIP` and `LIMIT` are lowered before it: they slice the same rows, and only the kept
+rows are projected. Directly after a node scan they bound it
+([Source Filter Pushdown](../optimizer/source_filter_pushdown.md#slices-limit-range-skip)): the
+scan stops reading once it has what the slice can keep, so the time no longer grows with the
+graph:
+
+```rhai,graph=modern
+g.gql("MATCH (p:person) RETURN p.name AS name LIMIT 2").profile()
+g.gql("MATCH (p:person) RETURN p.name AS name ORDER BY name LIMIT 2").profile()
+```
+
+```text
+v(labels: ["person"]) [stops after 2]                           1       0       2
+limit(2)                                                        1       2       2
+gql:project("name")                                             1       2       2
+
+v(labels: ["person"])                                           1       0       4
+gql:project("name")                                             1       4       4
+gql:order("name")                                               1       4       4
+limit(2)                                                        1       4       2
+```
+
+A row beyond the slice is never projected, so an expression that would fail on it (a division by
+zero) does not fail the query. With `ORDER BY`, `DISTINCT` or an aggregation the slice stays at
+the end; a condition the lowering writes as a filter step (`MATCH (p:person {age: 29})`, a
+`WHERE`) keeps the slice after it, before the projection.
+
 ## Aggregation
 
 An aggregating `RETURN` (or `WITH`) becomes one `gql:aggregate` in place of `gql:project`. It

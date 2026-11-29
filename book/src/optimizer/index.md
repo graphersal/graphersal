@@ -20,7 +20,7 @@ The rules run in this order, once per traversal level. Each has a stable name: t
 | 2 | [Add Property Fold](add_property_fold.md) | `add_property_fold` | on | `add_v(..).property(k, v)...` → one creation with all properties |
 | 3 | [Filter Reorder](filter_reorder.md) | `filter_reorder` | on | adjacent filters sorted cheapest first |
 | 4 | [Has ID Pushdown](has_id_pushdown.md) | `has_id_pushdown` | on | `v().has_id(..)` → `v(ids)` |
-| 5 | [Source Filter Pushdown](source_filter_pushdown.md) | `source_filter_pushdown` | on | `v().has_label(..)`/`has_id(..)`/`has(k, v)` → `v(labels, ids).has(k, v)` (checked while scanning) |
+| 5 | [Source Filter Pushdown](source_filter_pushdown.md) | `source_filter_pushdown` | on | `v().has_label(..)`/`has_id(..)`/`has(k, v)` → `v(labels, ids).has(k, v)` (checked while scanning); a following `limit`/`range`/`skip` bounds the scan (`[stops after n]`) |
 | 6 | [Property Index](property_index.md) | `property_index` | on | `v(labels).has(k, ..)` reads a declared [property index](../users_guide/property_indexes.md) (`[index: ..]`) |
 | 7 | [Barrier Pushdown](barrier_pushdown.md) | `barrier_pushdown` | on | `out_e().has_label(..)` → `out_e(labels)` |
 | 8 | [Group Count Pushdown](group_count_pushdown.md) | `group_count_pushdown` | on | `v().group_count().by(T.label)` → one fused step |

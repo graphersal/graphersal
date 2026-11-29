@@ -29,6 +29,49 @@ v().has_label("person").has("title", "CEO")   →   v(labels: ["person"]).has("t
   500 matches: 18 ms → 11 ms, 42 MB → 40 KB); with one, the next rule,
   [Property Index](property_index.md), lets the start step read only the matches.
 
+### Slices: `limit()`, `range()`, `skip()`
+
+When a run of `limit(n)`, `range(low, high)` and `skip(n)` steps follows the start step directly
+(after its folded filters), the rule gives the start step a bound: the number of elements the
+slice can keep at most (`skip + take`). The start step stops reading once it has produced that
+many, so the time no longer grows with the graph. The slice steps stay in the plan and cut
+exactly as before; the profile shows the bound on the start step as `[stops after n]`. On 20 000
+and 200 000 `Person` vertices, `g.v().has_label("Person").limit(1000).values("id")` took 0.14 ms
+and 0.93 ms before, 0.04 ms on both after (release build, median of 25 runs on one machine,
+issue #39).
+
+```rhai
+v().has_label("person").limit(2)              →   v(labels: ["person"]) [stops after 2].limit(2)
+v().skip(1).limit(2)                          →   v() [stops after 3].skip(1).limit(2)
+e().has_label("knows").range(1, 3)            →   e(labels: ["knows"]) [stops after 3].range(1, 3)
+```
+
+- A slice with an unbounded tail (`skip(n)` alone, `range(low, -1)`) sets no bound: every element
+  can be kept. An invalid `range()` (`range(5, 2)`, a negative bound) sets none either and still
+  fails when it runs. The internal limit a bounded visualizer appends (`limit(n) [display]`) sets
+  none.
+- The bound counts what the start step produces after its own label, id and property conditions;
+  a filter after the slice (`v().limit(5).has_label("person")`) still runs on the five vertices.
+- A `v()` that receives traversers (`__.v().limit(2)` in a child that gets input) ignores the
+  bound: the steps slice the whole cross product; only a start step stops early.
+- A GQL `MATCH (n:L) RETURN .. [OFFSET n] LIMIT k` without aggregation, `DISTINCT` or `ORDER BY`
+  lowers its slice before the row projection, so it ends in the same bounded start step
+  ([GQL plans](../gql/plans.md#offset-and-limit)).
+
+```console
+$ graphersal -e 'g.v().has_label("person").skip(1).limit(2).values("name").profile()'
+Traversal Metrics
+Step                                                         Call      In     Out       Time    % Dur
+=====================================================================================================
+v(labels: ["person"]) [stops after 3]                           1       0       3    8.375µs     5.90
+skip(1)                                                         1       3       2      583ns     0.41
+limit(2)                                                        1       2       2      166ns     0.12
+values("name")                                                  1       2       2    2.583µs     1.82
+                                                      TOTAL:             execute:  142.000µs     8.24
+=====================================================================================================
+Optimizer rules applied: source_filter_pushdown
+```
+
 ## Why
 
 The label index answers "every vertex with label `person`" without touching other vertices. On a
@@ -39,7 +82,8 @@ traversers.
 ## When it does not fire
 
 - The traversal does not start with `v()`/`e()` (a mid-traversal `v()`, a child traversal).
-- The first step after the start step is neither `has_label`, `has_id` nor `has(key, value)`.
+- The first step after the start step is neither `has_label`, `has_id`, `has(key, value)`, nor a
+  slice (`limit`, `range`, `skip`, which bound the scan but stay steps).
   Anything in between (`as("a")`, `out()`, a predicate `has("age", P.gt(30))`, a jpath key
   `has(jpath("a.b"), 1)`) stops the rule; the filters after it stay filters.
   [Filter Reorder](filter_reorder.md) usually moves `has_label`/`has_id` to the front of a run of
