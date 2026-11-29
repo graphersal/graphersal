@@ -1,12 +1,20 @@
 //! The per-thread cache of prepared GQL queries (issue #43): what `gql()` / `gql_with()` would
-//! otherwise parse and bind again on every call.
+//! otherwise parse, bind and plan again on every call.
 //!
 //! The key is the query text; an entry holds the [`BoundQuery`], which is a pure function of
 //! the text (parameter values, the catalog, the schema, indexes and statistics are never read
 //! by the parser or the binder; the supplied parameter names only feed the binder's
 //! missing-parameter check, which a hit repeats against [`BoundQuery::parameters`], falling back
-//! to the uncached path when one is missing so that its error stays the same). The lowering,
-//! which inlines the parameter values, runs on every call.
+//! to the uncached path when one is missing so that its error stays the same), and the last
+//! [`LogicalPlan`] with the facts it was planned from. The planner reads the graph only through
+//! [`PlannerFacts`] and never reads parameter values; [`Recording`] keeps every question it
+//! asked with its answer, and a hit asks them again of the current graph: the plan is reused
+//! only when every answer is the same, so it is always the plan a fresh call would make (the
+//! planner asks for label counts only when they decide, `Planner::cmp_rank`, so a plan whose
+//! start the levels decide survives writes). Any graph and storage type may ask: the check is
+//! against the facts of the graph at hand. The lowering, which inlines the parameter values,
+//! runs on every call; so do the optimizer and everything at run time (options, limits, the
+//! schema, clocks, permissions).
 //!
 //! Not cached: a query that calls a saved query (`CALL folder.name(..)`, resolved against the
 //! catalog with the parameter values), a query that fails to parse or bind, and a text longer
@@ -18,7 +26,7 @@
 //! most [`CACHE_CAPACITY`] entries and starts over when full.
 //!
 //! Debug builds check every hit: the text is parsed and bound again and must give the cached
-//! entry. With the environment variable `GRAPHERSAL_GQL_CACHE_CHECK` set (debug builds only),
+//! binding, and a reused plan must equal the one planned afresh. With the environment variable `GRAPHERSAL_GQL_CACHE_CHECK` set (debug builds only),
 //! every `gql()` call prepares its query twice, cold then warm, and runs the warm form, so a
 //! test suite exercises the warm path for every query it runs.
 
@@ -27,6 +35,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::bind::BoundQuery;
+use super::plan::LogicalPlan;
+use super::planner::PlannerFacts;
 
 /// How many prepared queries one thread keeps before it starts over.
 pub(crate) const CACHE_CAPACITY: usize = 256;
@@ -34,14 +44,141 @@ pub(crate) const CACHE_CAPACITY: usize = 256;
 /// The longest query text (in bytes) the cache keeps; a longer one is prepared on every call.
 pub(crate) const MAX_CACHED_TEXT: usize = 16 * 1024;
 
-/// One prepared query: everything about it that depends only on its text.
+/// One prepared query: everything about it that depends only on its text, and its last plan.
 #[derive(Debug)]
 pub(crate) struct Prepared {
     /// The bound query.
     pub(crate) bound: BoundQuery,
+    /// The last plan and the facts it was planned from.
+    planned: RefCell<Option<Rc<Planned>>>,
+}
+
+/// A plan and the facts it was planned from.
+#[derive(Debug)]
+pub(crate) struct Planned {
+    /// The plan.
+    pub(crate) plan: LogicalPlan,
+    /// Every question the planner asked, with its answer.
+    facts: Vec<Fact>,
+}
+
+/// One question the planner asked about the graph, with its answer.
+#[derive(Debug, Clone, PartialEq)]
+enum Fact {
+    VertexLabelCount(String, Option<u64>),
+    VertexCount(Option<u64>),
+    VertexIndex(String, String, bool),
+    AnyLabelVertexIndex(String, bool),
+}
+
+impl Fact {
+    /// Whether `facts` answer the question the same way.
+    fn holds(&self, facts: &dyn PlannerFacts) -> bool {
+        match self {
+            Fact::VertexLabelCount(label, count) => facts.vertex_label_count(label) == *count,
+            Fact::VertexCount(count) => facts.vertex_count() == *count,
+            Fact::VertexIndex(label, key, served) => facts.has_vertex_index(label, key) == *served,
+            Fact::AnyLabelVertexIndex(key, served) => {
+                facts.has_any_label_vertex_index(key) == *served
+            }
+        }
+    }
+}
+
+/// [`PlannerFacts`] that keep every question asked and its answer (each once).
+pub(crate) struct Recording<'f> {
+    facts: &'f dyn PlannerFacts,
+    asked: RefCell<Vec<Fact>>,
+}
+
+impl<'f> Recording<'f> {
+    /// Records the questions asked of `facts`.
+    pub(crate) fn new(facts: &'f dyn PlannerFacts) -> Self {
+        Recording {
+            facts,
+            asked: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn note(&self, fact: Fact) {
+        let mut asked = self.asked.borrow_mut();
+        if !asked.contains(&fact) {
+            asked.push(fact);
+        }
+    }
+}
+
+impl PlannerFacts for Recording<'_> {
+    fn vertex_label_count(&self, label: &str) -> Option<u64> {
+        let count = self.facts.vertex_label_count(label);
+        self.note(Fact::VertexLabelCount(label.to_string(), count));
+        count
+    }
+    fn vertex_count(&self) -> Option<u64> {
+        let count = self.facts.vertex_count();
+        self.note(Fact::VertexCount(count));
+        count
+    }
+    fn has_vertex_index(&self, label: &str, key: &str) -> bool {
+        let served = self.facts.has_vertex_index(label, key);
+        self.note(Fact::VertexIndex(
+            label.to_string(),
+            key.to_string(),
+            served,
+        ));
+        served
+    }
+    fn has_any_label_vertex_index(&self, key: &str) -> bool {
+        let served = self.facts.has_any_label_vertex_index(key);
+        self.note(Fact::AnyLabelVertexIndex(key.to_string(), served));
+        served
+    }
 }
 
 impl Prepared {
+    /// A prepared query of `bound`, not planned yet.
+    pub(crate) fn new(bound: BoundQuery) -> Self {
+        Prepared {
+            bound,
+            planned: RefCell::new(None),
+        }
+    }
+
+    /// The plan for a graph with `facts`: the last one when every fact it was planned from
+    /// still holds, else planned again (and kept).
+    pub(crate) fn plan(&self, facts: &dyn PlannerFacts) -> Rc<Planned> {
+        let last = self.planned.borrow().clone();
+        if let Some(planned) = last
+            && planned.facts.iter().all(|fact| fact.holds(facts))
+        {
+            debug_assert!(
+                super::planner::plan(&self.bound, facts, None) == planned.plan,
+                "a reused GQL plan differs from a fresh one"
+            );
+            return planned;
+        }
+        #[cfg(test)]
+        stats::count(stats::Event::Plan);
+        let recording = Recording::new(facts);
+        let plan = super::planner::plan(&self.bound, &recording, None);
+        let planned = Rc::new(Planned {
+            plan,
+            facts: recording.asked.into_inner(),
+        });
+        *self.planned.borrow_mut() = Some(Rc::clone(&planned));
+        planned
+    }
+
+    /// The facts the last plan was planned from, as text (tests).
+    #[cfg(test)]
+    pub(crate) fn planned_facts(&self) -> Vec<String> {
+        self.planned
+            .borrow()
+            .as_ref()
+            .map(|p| p.facts.iter().map(|f| format!("{f:?}")).collect())
+            .unwrap_or_default()
+    }
+
     /// Whether every parameter the query reads is among `supplied` (else the uncached path
     /// raises the binder's error).
     pub(crate) fn supplied_by(&self, mut supplied: impl FnMut(&str) -> bool) -> bool {
@@ -114,10 +251,12 @@ pub(crate) mod stats {
         Hit,
         /// A text not found.
         Miss,
+        /// A query planned (no plan yet, or a fact it was planned from changed).
+        Plan,
     }
 
     thread_local! {
-        static COUNTS: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
+        static COUNTS: Cell<[u64; 3]> = const { Cell::new([0; 3]) };
     }
 
     pub(crate) fn count(event: Event) {
@@ -128,8 +267,8 @@ pub(crate) mod stats {
         });
     }
 
-    /// The events of this thread so far: `[hits, misses]`.
-    pub(crate) fn get() -> [u64; 2] {
+    /// The events of this thread so far: `[hits, misses, plans]`.
+    pub(crate) fn get() -> [u64; 3] {
         COUNTS.with(Cell::get)
     }
 }

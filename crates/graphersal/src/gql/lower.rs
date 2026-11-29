@@ -2060,8 +2060,8 @@ fn prepare<S: GraphStorage>(
 }
 
 /// [`prepare`] through this thread's cache of prepared queries (issue #43, [`super::cache`]):
-/// the parse and the binding of a text seen before are reused; the plan and the lowering run
-/// on every call. Only `gql()` itself comes here, never the placeholder analyses.
+/// the parse and the binding of a text seen before are reused, and its plan while the facts
+/// it was planned from hold; the lowering runs on every call. Only `gql()` itself comes here, never the placeholder analyses.
 fn prepare_cached<S: GraphStorage>(
     query: &str,
     params: &[(CompactString, ElementProperty)],
@@ -2077,8 +2077,8 @@ fn prepare_cached<S: GraphStorage>(
         }
         #[cfg(debug_assertions)]
         debug_check_bound(query, &prepared.bound);
-        let plan = plan(&prepared.bound, resolver.facts, None);
-        return Lowering::new(query, &prepared.bound, &plan, params).run(Start::Query);
+        let planned = prepared.plan(resolver.facts);
+        return Lowering::new(query, &prepared.bound, &planned.plan, params).run(Start::Query);
     }
     let parsed = parse(query)?;
     if has_procedures(&parsed.body) {
@@ -2086,10 +2086,10 @@ fn prepare_cached<S: GraphStorage>(
         return prepare_parsed(parsed, query, params, resolver);
     }
     let bound = bind_with_parameters(&parsed, params.iter().map(|(name, _)| name.as_str()))?;
-    let prepared = std::rc::Rc::new(super::cache::Prepared { bound });
+    let prepared = std::rc::Rc::new(super::cache::Prepared::new(bound));
     super::cache::insert(query, std::rc::Rc::clone(&prepared));
-    let plan = plan(&prepared.bound, resolver.facts, None);
-    Lowering::new(query, &prepared.bound, &plan, params).run(Start::Query)
+    let planned = prepared.plan(resolver.facts);
+    Lowering::new(query, &prepared.bound, &planned.plan, params).run(Start::Query)
 }
 
 /// Debug builds: a cached binding must be the one a fresh parse and bind of `query` gives.

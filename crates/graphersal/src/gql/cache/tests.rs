@@ -115,3 +115,118 @@ fn each_thread_has_its_own_cache() {
     });
     assert_eq!(there, (true, here, 1));
 }
+
+fn plans() -> u64 {
+    stats::get()[2]
+}
+
+fn person_name_index(graph: &mut TraversalGraph) {
+    graph
+        .traversal_mut()
+        .create_index(
+            "person_name",
+            crate::graph::PropertyIndexDefinition::new(
+                crate::ElementKind::Vertex,
+                "person",
+                "name",
+            ),
+        )
+        .unwrap();
+}
+
+/// The plan the planner makes now for the cached binding of `query` on `graph`.
+fn fresh_plan(graph: &TraversalGraph, query: &str) -> crate::gql::plan::LogicalPlan {
+    let prepared = get(query).expect("cached");
+    let facts = crate::gql::planner::StorageFacts::from_storage(graph).unwrap();
+    crate::gql::planner::plan(&prepared.bound, &facts, None)
+}
+
+fn cached_plan(graph: &TraversalGraph, query: &str) -> crate::gql::plan::LogicalPlan {
+    let prepared = get(query).expect("cached");
+    let facts = crate::gql::planner::StorageFacts::from_storage(graph).unwrap();
+    prepared.plan(&facts).plan.clone()
+}
+
+#[test]
+fn a_plan_decided_by_levels_is_kept_across_writes() {
+    clear();
+    let mut graph = TraversalGraph::tinkerpop_modern();
+    person_name_index(&mut graph);
+    let query = "MATCH (p:person {name: $n})-[:knows]->(f) RETURN f.name AS f";
+    let marko = || rows(&graph, query, &[("n", "marko".into())]);
+    let first = marko();
+    let planned = plans();
+    let facts = get(query).unwrap().planned_facts();
+    assert!(
+        facts
+            .iter()
+            .all(|f| f.starts_with("VertexIndex") || f.starts_with("AnyLabel")),
+        "only index questions decided: {facts:?}"
+    );
+    for i in 0..5 {
+        graph
+            .traversal_mut()
+            .add_v("person")
+            .property("name", format!("p{i}"))
+            .iterate()
+            .unwrap();
+    }
+    assert_eq!(rows(&graph, query, &[("n", "marko".into())]), first);
+    assert_eq!(plans(), planned, "no new plan after writes");
+    graph.traversal_mut().drop_index("person_name").unwrap();
+    assert_eq!(rows(&graph, query, &[("n", "marko".into())]), first);
+    assert_eq!(plans(), planned + 1, "planned again without the index");
+    assert_eq!(cached_plan(&graph, query), fresh_plan(&graph, query));
+}
+
+#[test]
+fn a_plan_decided_by_label_counts_is_planned_again_when_they_change() {
+    clear();
+    let mut graph = TraversalGraph::new();
+    let add = |graph: &mut TraversalGraph, label: &str, count: usize| {
+        for _ in 0..count {
+            graph.traversal_mut().add_v(label).iterate().unwrap();
+        }
+    };
+    add(&mut graph, "A", 2);
+    add(&mut graph, "B", 5);
+    let query = "MATCH (a:A), (b:B) RETURN count(*) AS c";
+    rows(&graph, query, &[]);
+    let facts = get(query).unwrap().planned_facts();
+    assert!(
+        facts.iter().any(|f| f.starts_with("VertexLabelCount")),
+        "{facts:?}"
+    );
+    let a_first = cached_plan(&graph, query);
+    let planned = plans();
+    rows(&graph, query, &[]);
+    assert_eq!(plans(), planned, "unchanged counts: kept");
+    add(&mut graph, "A", 10);
+    assert_eq!(rows(&graph, query, &[]), "[{\"c\": 60}]");
+    assert_eq!(plans(), planned + 1);
+    let b_first = cached_plan(&graph, query);
+    assert_ne!(a_first, b_first);
+    assert_eq!(b_first, fresh_plan(&graph, query));
+}
+
+#[test]
+fn graphs_with_different_facts_on_one_thread_get_their_own_plans() {
+    clear();
+    let plain = TraversalGraph::tinkerpop_modern();
+    let mut indexed = TraversalGraph::tinkerpop_modern();
+    person_name_index(&mut indexed);
+    let query = "MATCH (p:person {name: $n}) RETURN p.age AS age";
+    for _ in 0..3 {
+        assert_eq!(
+            rows(&plain, query, &[("n", "vadas".into())]),
+            "[{\"age\": 27}]"
+        );
+        assert_eq!(cached_plan(&plain, query), fresh_plan(&plain, query));
+        assert_eq!(
+            rows(&indexed, query, &[("n", "vadas".into())]),
+            "[{\"age\": 27}]"
+        );
+        assert_eq!(cached_plan(&indexed, query), fresh_plan(&indexed, query));
+    }
+    assert_eq!(len(), 1);
+}

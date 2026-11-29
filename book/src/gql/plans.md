@@ -24,6 +24,18 @@ Optimizer rules applied: source_filter_pushdown
 `v().has_label("person").has("age", P.gt(30))` plus a projection, and the optimizer folded the
 label into the scan, exactly as it does for the Gremlin form.
 
+## Prepared once per thread
+
+A query text is parsed, bound and planned the first time a thread runs it; later calls on the
+same thread reuse that work and only fill in the parameter values (`gql_with(text, params)`,
+`g.gql(text, #{..})`, a saved GQL query, the MCP and HTTP front ends alike). The plan is reused
+only while the facts it was chosen from still hold: the property indexes it looked at, and the
+label counts that decided its start. Create or drop an index, or change a count that mattered,
+and the next call plans again, so `.profile()` always shows the plan a first call would make.
+The optimizer, limits, options, the schema and permissions apply on every run as before.
+Queries that `CALL` a saved query are prepared on every call. A thread keeps up to 256 query
+texts.
+
 ## The internal steps
 
 | Step | Does |
