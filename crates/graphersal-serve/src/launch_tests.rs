@@ -383,3 +383,199 @@ fn a_base_needs_a_store() {
     };
     assert_eq!(open.kind(), OpenErrorKind::NotAStore);
 }
+
+/// The `_with` forms of the open functions (issue #44): the host's own `StoreOptions` reach
+/// the Store (observable through the journal's durability: with an hourly interval the durable
+/// end stays behind the commits, with the defaults it follows every commit), the creation
+/// parameters apply to a new store only, and the notes are word for word those of the forms
+/// without options.
+mod open_with {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use graphersal::persist::{DamagePolicy, Durability, MemDir, Store, StoreOptions};
+    use graphersal::prelude::{GraphSource, GraphStorage};
+    use graphersal::storage::{LayerBase, LayeredGraph};
+
+    use crate::{
+        NoteLevel, OpenStore, open_layer_store, open_layer_store_with, open_store, open_store_with,
+    };
+
+    fn hourly() -> StoreOptions {
+        StoreOptions::new().with_durability(Durability::Interval(Duration::from_secs(3600)))
+    }
+
+    fn add_two(store: &Store) {
+        for name in ["ann", "bob"] {
+            store
+                .graph()
+                .write()
+                .traversal_mut()
+                .add_v("person")
+                .property("name", name)
+                .to_list()
+                .expect("a commit");
+        }
+    }
+
+    fn add_two_to_layer(store: &Store<LayeredGraph>) {
+        for _ in 0..2 {
+            let mut graph = store.graph().write();
+            let mark = graph.begin_unit().expect("a unit");
+            graph
+                .insert_vertex(None, vec!["person".into()], Default::default())
+                .expect("a vertex");
+            graph.commit_unit(mark).expect("a commit");
+        }
+    }
+
+    /// Whether the durable end of `store` is behind its last commit (the interval not reached).
+    fn lags(store: &Store) -> bool {
+        let last = store.graph().read().last_commit_seq();
+        store.durable_end().commit_seq < last
+    }
+
+    fn close(store: Arc<Store>) {
+        let Ok(store) = Arc::try_unwrap(store) else {
+            panic!("the only handle");
+        };
+        store.close().expect("closed");
+    }
+
+    #[test]
+    fn open_store_with_applies_the_store_options_and_open_store_the_defaults() {
+        let dir = MemDir::named("with-durability");
+        let created =
+            open_store_with(&dir, OpenStore::new().create(true), hourly()).expect("created");
+        // The note is the one `open_store` gives (same headline, same detail).
+        assert_eq!(created.notes.len(), 1, "{:?}", created.notes);
+        assert_eq!(created.notes[0].level, NoteLevel::Note);
+        assert_eq!(
+            created.notes[0].headline,
+            "created the store with-durability"
+        );
+        assert_eq!(
+            created.notes[0].details,
+            [("damage policy".to_string(), "maintenance".to_string())]
+        );
+        add_two(&created.store);
+        assert!(lags(&created.store), "the interval applies to a new store");
+        close(created.store);
+        // An existing store opens with the options too.
+        let reopened = open_store_with(&dir, OpenStore::new(), hourly()).expect("reopened");
+        assert!(reopened.notes.is_empty(), "{:?}", reopened.notes);
+        add_two(&reopened.store);
+        assert!(
+            lags(&reopened.store),
+            "the interval applies to an existing store"
+        );
+        close(reopened.store);
+        // `open_store` keeps the defaults: every commit durable when it returns.
+        let plain = open_store(&dir, OpenStore::new()).expect("reopened");
+        add_two(&plain.store);
+        assert!(!lags(&plain.store));
+        // A backup opens read-only through the `_with` form with the same note as without.
+        let backup = MemDir::named("with-durability-backup");
+        plain.store.backup(&backup).expect("a backup");
+        close(plain.store);
+        let with = open_store_with(&backup, OpenStore::new(), hourly()).expect("the backup");
+        assert!(with.store.backup_marker().is_some());
+        let with_notes = with.notes.clone();
+        drop(with);
+        let without = open_store(&backup, OpenStore::new()).expect("the backup");
+        assert_eq!(with_notes, without.notes);
+    }
+
+    #[test]
+    fn the_damage_policy_comes_from_on_damage_else_from_the_store_options() {
+        // None asked: the store options' policy, named in the note.
+        let dir = MemDir::named("policy-from-options");
+        let opened = open_store_with(
+            &dir,
+            OpenStore::new().create(true),
+            StoreOptions::new().with_damage_policy(DamagePolicy::Continue),
+        )
+        .expect("created");
+        assert_eq!(
+            opened.store.damage_policy().expect("the policy"),
+            DamagePolicy::Continue
+        );
+        assert_eq!(
+            opened.notes[0].details,
+            [("damage policy".to_string(), "continue".to_string())]
+        );
+        // Asked: `on_damage` wins over the store options.
+        let dir = MemDir::named("policy-from-on-damage");
+        let opened = open_store_with(
+            &dir,
+            OpenStore::new()
+                .create(true)
+                .on_damage(DamagePolicy::Maintenance),
+            StoreOptions::new().with_damage_policy(DamagePolicy::Continue),
+        )
+        .expect("created");
+        assert_eq!(
+            opened.store.damage_policy().expect("the policy"),
+            DamagePolicy::Maintenance
+        );
+        assert_eq!(
+            opened.notes[0].details,
+            [("damage policy".to_string(), "maintenance".to_string())]
+        );
+    }
+
+    #[test]
+    fn open_layer_store_with_applies_the_store_options() {
+        let base = LayerBase::from_graph(GraphSource::tinkerpop_modern()).expect("a base");
+        let dir = MemDir::named("layer-with-durability");
+        let created = open_layer_store_with(&dir, &base, OpenStore::new().create(true), hourly())
+            .expect("created");
+        let names: Vec<&str> = created.notes[0]
+            .details
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect();
+        assert_eq!(names, ["base", "base identity", "damage policy"]);
+        assert_eq!(
+            created.notes[0].headline,
+            "created the layer store layer-with-durability"
+        );
+        add_two_to_layer(&created.store);
+        let last = created
+            .store
+            .graph()
+            .read()
+            .last_commit_seq()
+            .expect("position");
+        assert!(created.store.durable_end().commit_seq < last);
+        let Ok(store) = Arc::try_unwrap(created.store) else {
+            panic!("the only handle");
+        };
+        store.close().expect("closed");
+        let reopened =
+            open_layer_store_with(&dir, &base, OpenStore::new(), hourly()).expect("reopened");
+        assert!(reopened.notes.is_empty(), "{:?}", reopened.notes);
+        add_two_to_layer(&reopened.store);
+        let last = reopened
+            .store
+            .graph()
+            .read()
+            .last_commit_seq()
+            .expect("position");
+        assert!(reopened.store.durable_end().commit_seq < last);
+        let Ok(store) = Arc::try_unwrap(reopened.store) else {
+            panic!("the only handle");
+        };
+        store.close().expect("closed");
+        // Without options: the defaults, every commit durable when it returns.
+        let plain = open_layer_store(&dir, &base, OpenStore::new()).expect("reopened");
+        add_two_to_layer(&plain.store);
+        let last = plain
+            .store
+            .graph()
+            .read()
+            .last_commit_seq()
+            .expect("position");
+        assert_eq!(plain.store.durable_end().commit_seq, last);
+    }
+}

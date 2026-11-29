@@ -517,6 +517,12 @@ impl JournalCell {
         self.0.lock().as_mut().map(|journal| journal.sync_now())
     }
 
+    /// Syncs what the journal wrote after its durable end (`Journal::sync_behind`); `None`
+    /// without a journal.
+    pub(crate) fn sync_behind(&self) -> Option<Result<bool, HookError>> {
+        self.0.lock().as_mut().map(|journal| journal.sync_behind())
+    }
+
     /// Records a Checkpoint record; `None` without a journal.
     pub(crate) fn record_checkpoint(
         &self,
