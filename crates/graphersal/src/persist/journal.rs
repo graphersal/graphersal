@@ -620,6 +620,23 @@ impl<W: Write + Send + Sync + 'static> Journal<W> {
         }
     }
 
+    /// Syncs what was written after the durable end (with [`Durability::Interval`]: commits
+    /// and marks since the last sync) and advances the durable end, so a reader of the files
+    /// by the durable end (a backup of the open Store) sees every record that returned.
+    /// Returns whether it synced: nothing when the durable end is the written end already
+    /// (always with [`Durability::EveryCommit`] and [`Durability::Os`]) and nothing for a
+    /// poisoned journal (its durable end stays where its last good sync left it, as before).
+    pub(crate) fn sync_behind(&mut self) -> Result<bool, HookError> {
+        let durable = self.durable.position();
+        if self.poisoned.is_some()
+            || (durable.segment, durable.offset) == (self.segment, self.offset)
+        {
+            return Ok(false);
+        }
+        self.guarded("syncing the journal", |journal| journal.sync_all())?;
+        Ok(true)
+    }
+
     /// Syncs everything written so far (a Store closing) and advances the durable end.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     fn sync_all(&mut self) -> Result<(), HookError> {

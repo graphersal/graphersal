@@ -134,6 +134,7 @@ mod import_stub_tests;
 mod index_tests;
 mod inject_tests;
 mod integration_tests;
+mod interval_backup_tests;
 mod io_integration;
 mod job_definition_tests;
 mod job_run_tests;

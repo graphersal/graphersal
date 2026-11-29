@@ -44,6 +44,7 @@ excerpts on this page come from it.
 | `LayerBase::from_snapshot_file(path, options)` | feature `persist`, native | Loads a base from a `.gsnap` file. |
 | `BaseRef` | `graphersal::storage` | The base's identity: lineage id, commit sequence number and commit time. It is `Copy + Hash + Eq`, so it can key the pool. |
 | Layer stores | `Store::create_layer` / `open_layer` | Keep a customer's layer durable. A layer store records the `BaseRef` of its base, and opens only over a base with that identity. |
+| `open_store`, `layer_base_of_store`, `open_layer_store` (`_with` forms: own `StoreOptions`) | `graphersal-serve` | Open the stores of a host serving many databases and answer what the open found (a backup opened read-only, damage, an unclean close, models not served) as data, `OpenNote`. `open_store_with(dir, open, store_options)` and `open_layer_store_with(dir, &base, open, store_options)` take the host's own `StoreOptions`, such as a journal durability per database (`with_durability`); the plain forms use `StoreOptions::new()` (0.10.1). EXPERIMENTAL. |
 | `Host::serves_layer` | `graphersal-mcp` | Makes the `initialize` instructions name `layer()`, `has_layer()` and `g.layer_diff()`. |
 | Route tag | `graphersal-mcp` | `Host::session_route` puts the version into the session id: `<route>~<id>`. |
 | `graphersal_mcp::session_route(id)` | `graphersal-mcp` | Reads the route out of an id, without checking the id. |

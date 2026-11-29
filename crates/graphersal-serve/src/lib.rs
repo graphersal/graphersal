@@ -29,7 +29,9 @@
 //! thread and answers a [`Launched`] whose [`Launched::context_builder`] is pre-filled for the
 //! [`Context`]; [`open_store`], [`layer_base_of_store`] and [`open_layer_store`] open the
 //! databases of a host serving several (each [`Context`] is still one graph), answering what
-//! they found as data ([`OpenNote`]) and the embedding models per database.
+//! they found as data ([`OpenNote`]) and the embedding models per database;
+//! [`open_store_with`] and [`open_layer_store_with`] take the host's own `StoreOptions` (the
+//! journal's durability, ...).
 //!
 //! A host serving several graphs mounts each [`Context`] under a URL prefix (`/db/<name>/`,
 //! EXPERIMENTAL): it strips the prefix when it builds the [`Request`] and picks the context in
@@ -142,7 +144,8 @@ pub use launch::{Launched, ServedSource, launch};
 pub use mcp::current_client;
 pub use open::{
     NoteLevel, OpenError, OpenErrorKind, OpenNote, OpenStore, OpenedBase, OpenedLayerStore,
-    OpenedStore, layer_base_of_store, open_layer_store, open_store,
+    OpenedStore, layer_base_of_store, open_layer_store, open_layer_store_with, open_store,
+    open_store_with,
 };
 pub use read_only::{READ_ONLY_HEADLINE, READ_ONLY_HELP, READ_ONLY_REQUEST_HELP};
 pub use runs::{

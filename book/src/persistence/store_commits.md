@@ -54,7 +54,13 @@ store.graph().write().traversal_mut().add_v("person").to_list()?;          // on
 
 `store.durable_end()` is the position after the last record whose sync completed (its WAL
 segment, byte offset and commit). It is readable without any lock: a backup copies the WAL only
-up to it, because a record after it may still be vetoed.
+up to it, because a record after it may still be vetoed. With `Interval(d)` it moves only when
+something syncs the journal (a commit at least `d` after the last sync, a checkpoint, the close),
+so it may stay behind the last commit; a backup of the open store (`backup`, `backup_with`,
+`backup_zip`, also of a layer store) therefore syncs the journal first when it lags (0.10.1), and
+holds every commit that returned. `changes_since` reads up to the durable end without syncing:
+with `Interval(d)` it gives a commit only once it is durable, so a replica never receives a
+commit that a crash of the machine could still take back.
 
 ## WAL segments
 

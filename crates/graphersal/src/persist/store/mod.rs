@@ -1855,6 +1855,12 @@ impl<S: PersistentStorage + Default> Store<S> {
     /// kept for it: when the store pruned it, the increment is refused and a full backup is
     /// needed).
     ///
+    /// The backup holds every commit that returned before it started: with
+    /// [`Durability::Interval`], whose durable end moves only when something syncs the journal,
+    /// it first syncs the journal once when the durable end lags (under the graph's write lock:
+    /// commits wait for that one sync; a failed sync fails the backup with
+    /// [`StoreFailure::JournalSyncFailed`]). The other durabilities need no sync.
+    ///
     /// The backup keeps the store's lineage and is MARKED in its `GRAPH` file: it opens
     /// read-only ([`Store::open_backup`], [`Store::open_read_only`] at any commit it holds);
     /// [`Store::restore_backup`] makes it the live store. An increment runs under an `INTENT`
@@ -1911,7 +1917,9 @@ impl<S: PersistentStorage + Default> Store<S> {
     /// same handle (hence `Read + Seek`: a file opened for reading and writing, a
     /// `Cursor<Vec<u8>>`): every entry's CRC-32 and every checksum of the store files in it.
     /// The store's files are checked before they are copied; damage on either side fails the
-    /// backup with [`PersistError::BackupDamaged`] (the caller removes the archive).
+    /// backup with [`PersistError::BackupDamaged`] (the caller removes the archive). Like
+    /// [`Store::backup`], it holds every commit that returned before it started (with
+    /// [`Durability::Interval`] the journal is synced first when its durable end lags).
     #[cfg(feature = "persist-zip")]
     pub fn backup_zip<W>(&self, archive: W) -> Result<BackupReport, PersistError>
     where
@@ -1944,6 +1952,9 @@ impl<S: PersistentStorage + Default> Store<S> {
 
     /// The committed change sets after `commit_seq`, in order, read from the WAL up to its
     /// durable end (CDC, replication, audit). Fails when the WAL after `commit_seq` was pruned.
+    /// It does not sync the journal: with [`Durability::Interval`] a commit appears once
+    /// something synced it (a later commit after the interval, a checkpoint, a backup, the
+    /// close), so a reader never gets a commit a crash of the machine could still lose.
     pub fn changes_since(&self, commit_seq: u64) -> Result<ChangesSince, PersistError> {
         self.core.changes_since(commit_seq)
     }
@@ -3737,6 +3748,31 @@ impl StoreCore {
             .then(|| self.shared.durable.position())
     }
 
+    /// Makes every commit (and mark) that returned durable before a backup reads the durable
+    /// end (issue #45): with [`Durability::Interval`] the durable end moves only when a commit
+    /// syncs, so a backup copying the WAL up to it would miss the commits since the last sync.
+    /// One sync of the journal under the graph's write lock (lock order graph, then journal:
+    /// no commit is half written meanwhile), only when the journal wrote something after its
+    /// durable end; nothing with the other durabilities (their durable end is the written end)
+    /// or without a journal of this open. A failed sync fails the backup
+    /// ([`StoreFailure::JournalSyncFailed`]; the journal poisons itself, as at a close).
+    fn sync_for_backup(&self, what: &'static str) -> Result<(), PersistError> {
+        if !matches!(self.shared.options.durability, Durability::Interval(_))
+            || self.durable_position().is_none()
+        {
+            return Ok(());
+        }
+        let _graph = self.shared.graph.write();
+        match self.shared.journal.sync_behind() {
+            Some(Err(err)) => Err(PersistError::store(
+                what,
+                StoreFailure::JournalSyncFailed,
+                err.to_string(),
+            )),
+            _ => Ok(()),
+        }
+    }
+
     pub fn backup(&self, target_dir: impl IntoStoreDir) -> Result<BackupReport, PersistError> {
         self.backup_with(target_dir, BackupMode::Auto)
     }
@@ -3749,18 +3785,21 @@ impl StoreCore {
         let _quiet = self.shared.operations.read();
         let target = DirPath::root(target_dir.into_store_dir());
         let full = !files::has_entries(&target);
-        let result = self.pin_files("back up the store").and_then(|_pin| {
-            backup::backup_into(&self.shared.dir, self.durable_position(), &target, mode).map(
-                |mut report| {
-                    // A layer store keeps no model (its catalog's models are the base's).
-                    if self.shared.layer.is_none() {
-                        report.models = model_catalog::infos_in_files(&target).unwrap_or_default();
-                    }
-                    report.of_layer(self.layer_ref());
-                    report
-                },
-            )
-        });
+        let result =
+            self.sync_for_backup("back up the store")
+                .and_then(|()| self.pin_files("back up the store"))
+                .and_then(|_pin| {
+                    backup::backup_into(&self.shared.dir, self.durable_position(), &target, mode)
+                        .map(|mut report| {
+                            // A layer store keeps no model (its catalog's models are the base's).
+                            if self.shared.layer.is_none() {
+                                report.models =
+                                    model_catalog::infos_in_files(&target).unwrap_or_default();
+                            }
+                            report.of_layer(self.layer_ref());
+                            report
+                        })
+                });
         let mode = if full { "full" } else { "increment" };
         self.after_backup(result, &target.display(), mode)
     }
@@ -3904,23 +3943,26 @@ impl StoreCore {
         W: std::io::Read + std::io::Write + std::io::Seek + Send,
     {
         let _quiet = self.shared.operations.read();
-        let result = self.pin_files("back up the store").and_then(|_pin| {
-            maintenance::backup_to_zip(
-                &self.shared.dir,
-                self.durable_position(),
-                &mut archive,
-                models,
-            )
-            .map(|mut report| {
-                if models == ModelCopy::Include && self.shared.layer.is_none() {
-                    report.models =
-                        model_catalog::infos_live(&self.shared.dir, &*self.shared.graph)
-                            .unwrap_or_default();
-                }
-                report.of_layer(self.layer_ref());
-                report
-            })
-        });
+        let result = self
+            .sync_for_backup("back up the store")
+            .and_then(|()| self.pin_files("back up the store"))
+            .and_then(|_pin| {
+                maintenance::backup_to_zip(
+                    &self.shared.dir,
+                    self.durable_position(),
+                    &mut archive,
+                    models,
+                )
+                .map(|mut report| {
+                    if models == ModelCopy::Include && self.shared.layer.is_none() {
+                        report.models =
+                            model_catalog::infos_live(&self.shared.dir, &*self.shared.graph)
+                                .unwrap_or_default();
+                    }
+                    report.of_layer(self.layer_ref());
+                    report
+                })
+            });
         self.after_backup(result, "a ZIP archive", "zip")
     }
 

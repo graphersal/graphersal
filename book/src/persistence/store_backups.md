@@ -2,7 +2,10 @@
 
 A backup is a consistent copy of the store's files, taken **without any graph lock**: writers go
 on while it copies. It holds the latest snapshot and the WAL after it, up to the last **durable**
-commit (a commit whose fsync completed). While it copies, the files are pinned against `prune`.
+commit (a commit whose fsync completed). With `Durability::Interval` the backup first syncs the
+journal once (under the graph's write lock, commits wait for that one fsync), so it holds every
+commit that returned before it started, as with the other durabilities (0.10.1; before, it missed
+the commits since the last sync). While it copies, the files are pinned against `prune`.
 Every checksum of what it copies is read in the store first and again in the copy: a backup never
 copies damage silently, and never leaves a copy that does not read back (see
 [Every checksum, twice](#every-checksum-twice)).
@@ -243,4 +246,5 @@ file and removes the archive when the backup fails.
 ## What is not in a backup
 
 The attic (rolled-back history), the `LOCK` and `BACKUP` lock files, and any commit after the
-durable end at the moment of the copy (it is in the next increment).
+durable end at the moment of the copy (it is in the next increment): a commit that returns while
+the backup copies.
