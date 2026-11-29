@@ -65,10 +65,10 @@ def test_error_without_help_has_none_help():
     assert exc_info.value.help is None
 
 
-def test_list_param_is_rejected():
+def test_set_param_is_rejected():
     graph = graphersal.Graph()
-    with pytest.raises(graphersal.GraphersalError):
-        graph.execute("params.xs", params={"xs": [1, 2, 3]})
+    with pytest.raises(graphersal.GraphersalError, match=r"params\['xs'\]: unsupported parameter type 'set'"):
+        graph.execute("params.xs", params={"xs": {1, 2}})
 
 
 def test_from_graphml_export_round_trip(tmp_path):

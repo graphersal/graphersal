@@ -47,6 +47,22 @@ graph.query('g.V().has_label("person").has("age", P.gt(min_age)).values("name")'
 # ['josh', 'peter']
 ```
 
+A parameter is an `int` (within int64), `float`, `str`, `bool`, `None`, `uuid.UUID`, a date or time
+value ([Dates and times in Python](../dates/python.md)), a `Vector` (or a `float32`/`float64` numpy
+array) or a `Vertex`/`Edge` a query returned; a `list` or `tuple` of them is an array and a `dict`
+with `str` keys a map, nested to any depth up to the script's `max_value_depth`. A batch of rows is
+one parameter, for GQL's `UNWIND` as for a Rhai loop:
+
+```python
+rows = [{"name": "ann", "age": 31}, {"name": "bob", "age": 42}]
+graph.execute('g.gql("UNWIND $rows AS r INSERT (:person {name: r.name, age: r.age})", '
+              '#{rows: rows}).iterate()', params={"rows": rows})
+```
+
+Anything else (a `set`, `bytes`, a `dict` key that is not a `str`, another object) raises
+`GraphersalError` naming where it is, such as `params['rows'][3]['x']: unsupported parameter type
+'set'; ...`. `graph.call_query(name, params)` takes a saved query's arguments by the same rules.
+
 ## Write
 
 Every query is one unit: when it fails, nothing it wrote stays, and the error is a
