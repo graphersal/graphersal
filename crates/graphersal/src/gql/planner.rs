@@ -352,9 +352,14 @@ pub(crate) fn plan(
 }
 
 /// The order of a component's start: not started at a bound node (the anchor or a node bound
-/// before the segment), level (for a bound start: 0 current, 1 other), estimated size, binding
-/// id.
-type StartKey = (bool, u8, u64, BindingId);
+/// before the segment), level (for a bound start: 0 current, 1 other), estimated size (of a
+/// scan; 0 for a bound start), binding id. The size is not stored: [`Planner::cmp_start_key`]
+/// reads it only when everything before it ties.
+type StartKey = (bool, u8, BindingId);
+
+/// The start rank of a node without its estimated size: level, binding id (see
+/// [`Planner::cmp_rank`]).
+type StartRank = (u8, BindingId);
 
 struct Planner<'q> {
     bound: &'q BoundQuery,
@@ -781,11 +786,11 @@ impl<'q> Planner<'q> {
                     .filter(|c| nodes.contains(c) && self.is_bound(*c))
                     .or_else(|| nodes.iter().copied().find(|&id| self.is_bound(id)));
                 match (anchor.filter(|a| nodes.contains(a)), resume) {
-                    (Some(a), _) => ((false, 0, 0, a), Start::Anchor, nodes),
+                    (Some(a), _) => ((false, 0, a), Start::Anchor, nodes),
                     (None, Some(r)) => {
                         let is_current = current == Some(r);
                         (
-                            (false, u8::from(!is_current), 0, r),
+                            (false, u8::from(!is_current), r),
                             Start::Resume {
                                 current: is_current,
                             },
@@ -793,19 +798,19 @@ impl<'q> Planner<'q> {
                         )
                     }
                     (None, None) => {
-                        let (level, size, id) = nodes
+                        let (level, id) = nodes
                             .iter()
                             .filter(|&&id| !self.in_body(id))
                             .map(|&id| self.start_rank(id))
-                            .min()
-                            .unwrap_or((u8::MAX, u64::MAX, BindingId(usize::MAX)));
-                        ((true, level, size, id), Start::Scan, nodes)
+                            .min_by(|a, b| self.cmp_rank(*a, *b))
+                            .unwrap_or((u8::MAX, BindingId(usize::MAX)));
+                        ((true, level, id), Start::Scan, nodes)
                     }
                 }
             })
             .collect();
-        starts.sort_unstable_by_key(|(key, _, _)| *key);
-        for (k, ((_, _, _, start), how, nodes)) in starts.into_iter().enumerate() {
+        starts.sort_unstable_by(|(a, _, _), (b, _, _)| self.cmp_start_key(*a, *b));
+        for (k, ((_, _, start), how, nodes)) in starts.into_iter().enumerate() {
             // Every component but the root scan may start with a correlated lookup (module
             // docs).
             let root = (first || body) && k == 0;
@@ -841,7 +846,7 @@ impl<'q> Planner<'q> {
     /// served by the scan's pushdown and index).
     fn lookup(&self, nodes: &[BindingId], correlated: bool) -> Option<Lookup> {
         let bound = self.bound;
-        type Rank = (u8, (u8, u64, BindingId), usize);
+        type Rank = (u8, StartRank, usize);
         let mut best: Option<(Rank, BindingId, LookupBy, &super::ast::Expr, bool)> = None;
         for &node in nodes.iter().filter(|&&id| !self.in_body(id)) {
             let Some(binding) = bound.binding(node) else {
@@ -876,7 +881,14 @@ impl<'q> Planner<'q> {
                     self.start_rank(node),
                     c,
                 );
-                if best.as_ref().is_none_or(|(r, ..)| rank < *r) {
+                let better = |r: &Rank| {
+                    rank.0
+                        .cmp(&r.0)
+                        .then_with(|| self.cmp_rank(rank.1, r.1))
+                        .then(rank.2.cmp(&r.2))
+                        .is_lt()
+                };
+                if best.as_ref().is_none_or(|(r, ..)| better(r)) {
                     best = Some((rank, node, by, value, indexed));
                 }
             }
@@ -1009,10 +1021,11 @@ impl<'q> Planner<'q> {
         components.into_iter().map(|(_, nodes)| nodes).collect()
     }
 
-    /// The start rank of node `id` (module docs): level, estimated size, id.
-    fn start_rank(&self, id: BindingId) -> (u8, u64, BindingId) {
+    /// The start rank of node `id` (module docs) without its estimated size: level, id. Ranks
+    /// compare by [`Self::cmp_rank`].
+    fn start_rank(&self, id: BindingId) -> StartRank {
         let Some(binding) = self.bound.binding(id) else {
-            return (u8::MAX, u64::MAX, id);
+            return (u8::MAX, id);
         };
         let labels = scan_labels(&binding.labels);
         let equality_keys: Vec<&str> = binding
@@ -1031,7 +1044,37 @@ impl<'q> Planner<'q> {
             Some(_) => 2,
             None => 3,
         };
-        (level, self.estimate(id).unwrap_or(u64::MAX), id)
+        (level, id)
+    }
+
+    /// The estimated size of node `id` as a start: [`Self::estimate`], unknown as the largest.
+    fn size(&self, id: BindingId) -> u64 {
+        self.estimate(id).unwrap_or(u64::MAX)
+    }
+
+    /// The order of start ranks: level, estimated size, id. The size is read only when the
+    /// levels tie, so the statistics are asked only when they decide (issue #43: a cached
+    /// plan is checked against exactly the facts it was planned from,
+    /// [`crate::gql::cache`]); the order is the one of `(level, size, id)`.
+    fn cmp_rank(&self, a: StartRank, b: StartRank) -> std::cmp::Ordering {
+        a.0.cmp(&b.0)
+            .then_with(|| self.size(a.1).cmp(&self.size(b.1)))
+            .then(a.1.cmp(&b.1))
+    }
+
+    /// The order of component starts ([`StartKey`]): the size of a scan start is read only
+    /// when everything before it ties (a bound start has size 0).
+    fn cmp_start_key(&self, a: StartKey, b: StartKey) -> std::cmp::Ordering {
+        a.0.cmp(&b.0)
+            .then(a.1.cmp(&b.1))
+            .then_with(|| {
+                if a.0 && b.0 {
+                    self.size(a.2).cmp(&self.size(b.2))
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then(a.2.cmp(&b.2))
     }
 
     /// An upper bound of the vertices node `id` can match, from its label expressions.
@@ -1227,8 +1270,8 @@ impl<'q> Planner<'q> {
                 .flat_map(|e| [e.source, e.target])
                 .filter(|&n| !self.is_bound(n) && !self.in_body(n))
                 .map(|n| self.start_rank(n))
-                .min()
-                .map(|(_, _, id)| id)
+                .min_by(|a, b| self.cmp_rank(*a, *b))
+                .map(|(_, id)| id)
             else {
                 break;
             };

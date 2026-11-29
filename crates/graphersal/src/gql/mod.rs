@@ -49,6 +49,7 @@
 pub(crate) mod aggregate;
 pub(crate) mod ast;
 pub(crate) mod bind;
+pub(crate) mod cache;
 pub(crate) mod eval;
 pub(crate) mod functions;
 pub(crate) mod lexer;
