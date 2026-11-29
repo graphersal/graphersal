@@ -199,6 +199,28 @@ impl Shape {
 
 /// The parts of a `Shaped` [`PropertyMap`] (crate-internal): the shared shape and the values in
 /// its key order. Invariant: `values.len() == shape.len()`.
+/// The position of one key in the last key list ([`Shape`]) it was looked up in
+/// ([`PropertyMap::get_cached`]).
+#[derive(Debug, Default)]
+pub(crate) struct KeyPositionCache {
+    /// The address of the list seen last (`0`: none yet); only compared, never read through.
+    shape: usize,
+    position: Option<usize>,
+}
+
+impl KeyPositionCache {
+    /// The position of `key` in `shape`, from the cache when `shape` is the list seen last.
+    #[inline]
+    fn position(&mut self, shape: &Arc<Shape>, key: &str) -> Option<usize> {
+        let address = Arc::as_ptr(shape) as usize;
+        if address != self.shape {
+            self.shape = address;
+            self.position = shape.position(key);
+        }
+        self.position
+    }
+}
+
 pub(crate) struct Shaped {
     /// The key list.
     pub(crate) shape: Arc<Shape>,
@@ -460,6 +482,28 @@ impl PropertyMap {
                 .layout
                 .shape
                 .position(key)
+                .and_then(|position| coded.value_at(position)),
+        }
+    }
+
+    /// [`Self::get`] for a scan that looks up the same `key` in many maps: the position of
+    /// `key` in the last key list seen is kept in `cache`, so a map that shares that list (the
+    /// maps of a `TraversalGraph` share one per set of keys) is read without comparing keys.
+    /// Same answer as [`Self::get`]. The cache compares list addresses only, so it must not
+    /// outlive a read of the graph (a freed list's address can be reused).
+    #[inline]
+    pub(crate) fn get_cached(
+        &self,
+        key: &str,
+        cache: &mut KeyPositionCache,
+    ) -> Option<&ElementProperty> {
+        match &self.0 {
+            Repr::Indexed(map) => map.get(key),
+            Repr::Shaped(shaped) => cache
+                .position(&shaped.shape, key)
+                .and_then(|position| shaped.values.get(position)),
+            Repr::Coded(coded) => cache
+                .position(&coded.layout.shape, key)
                 .and_then(|position| coded.value_at(position)),
         }
     }

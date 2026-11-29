@@ -541,7 +541,13 @@ g.e().has_label("knows").has("weight", P.gt(0.6)).count().profile()
 The profile shows the same steps. In a paged start the `Call` column counts a step's pages and
 `In`/`Out` add up over them; the `count()` after it runs once with the total as its input. A
 scan that fits one page (the 6 vertices of the modern graph above) runs as before, one call per
-step. Measured on a synthetic graph (persons with `id` and `age`, `KNOWS` edges with an integer
+step. The storage reads a scan once in every case: when it knows the size of the scan (its
+element count, or the count of the source's label in its statistics) a scan that fits one page is
+not paged at all, and otherwise a first page that ends the scan runs as the one page. A source
+followed directly by its `count()` (`g.v().has("level", "1").count()`: the equality `has()` is
+folded into the source) needs no page either: it counts while it scans, holding no traverser, so
+it runs under any `traversal.max_materialized_bytes`; its profile shows the source once with the
+matches as its output and the `count()` once with them as its input. Measured on a synthetic graph (persons with `id` and `age`, `KNOWS` edges with an integer
 `w`, the `graphersal` command line's tracked allocator, debug build, one run each):
 
 | Peak memory, 20 000 / 200 000 edges | before (fails under 1 MB) | paged, default 1 GiB | paged, under 1 MB |

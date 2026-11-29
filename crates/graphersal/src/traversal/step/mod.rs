@@ -1554,30 +1554,32 @@ impl SourceWindow {
 }
 
 /// The running count of a scan against its [`SourceWindow`].
+///
+/// The elements left to produce are a plain number, `u64::MAX` without a window (no scan
+/// produces that many), so the per-element check of every scan loop is one comparison and one
+/// subtraction, with no branch on whether a window exists.
 pub(crate) struct WindowCursor {
-    left: Option<u64>,
+    left: u64,
 }
 
 impl WindowCursor {
     /// A cursor at the start of `window`; no window admits everything.
     pub(crate) fn new(window: Option<&SourceWindow>) -> Self {
         Self {
-            left: window.map(|window| window.stop_after),
+            left: window.map_or(u64::MAX, |window| window.stop_after),
         }
     }
 
     /// Whether the scan has produced as many elements as the bound allows: it stops.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn done(&self) -> bool {
-        self.left == Some(0)
+        self.left == 0
     }
 
-    /// Counts one element the scan produces.
-    #[inline]
+    /// Counts one element the scan produces (only called while not [`Self::done`]).
+    #[inline(always)]
     pub(crate) fn admit(&mut self) {
-        if let Some(left) = self.left.as_mut() {
-            *left = left.saturating_sub(1);
-        }
+        self.left = self.left.saturating_sub(1);
     }
 }
 
@@ -1621,6 +1623,52 @@ impl PropertyFilter {
     ) -> Result<bool, crate::error::GraphError> {
         for filter in filters {
             if !filter.vertex_matches(storage, node)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// [`Self::all_vertex`] for a scan: `caches` (one per filter, see
+    /// [`crate::value::property_map::KeyPositionCache`]) keep each key's position in the key
+    /// list seen last. Same answer.
+    #[inline(always)]
+    pub(crate) fn all_vertex_cached<S: GraphStorage>(
+        filters: &[PropertyFilter],
+        caches: &mut [crate::value::property_map::KeyPositionCache],
+        storage: &S,
+        node: S::VertexId,
+    ) -> Result<bool, crate::error::GraphError> {
+        let Some(properties) = storage.vertex_properties(node)? else {
+            return Ok(filters.is_empty());
+        };
+        for (filter, cache) in filters.iter().zip(caches.iter_mut()) {
+            if !properties
+                .get_cached(&filter.key, cache)
+                .is_some_and(|stored| stored.eq(&filter.value))
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// The edge counterpart of [`Self::all_vertex_cached`].
+    #[inline(always)]
+    pub(crate) fn all_edge_cached<S: GraphStorage>(
+        filters: &[PropertyFilter],
+        caches: &mut [crate::value::property_map::KeyPositionCache],
+        storage: &S,
+        edge: S::EdgeId,
+    ) -> Result<bool, crate::error::GraphError> {
+        let Some(properties) = storage.edge_properties(edge)? else {
+            return Ok(filters.is_empty());
+        };
+        for (filter, cache) in filters.iter().zip(caches.iter_mut()) {
+            if !properties
+                .get_cached(&filter.key, cache)
+                .is_some_and(|stored| stored.eq(&filter.value))
+            {
                 return Ok(false);
             }
         }
