@@ -328,9 +328,23 @@ names = graph.query(
 # ['josh']
 ```
 
-`list`/`dict` values in `params` are not supported and raise `GraphersalError`, as does an `int`
-outside the int64 range (it is never widened to a float). A key that is not a `str` raises
-`TypeError`.
+A `list` or `tuple` is an array and a `dict` with `str` keys a map, nested to any depth up to the
+script's `max_value_depth` (128 by default, `graph.set_limits(max_value_depth=)`); the values
+inside follow the same rules. A batch of rows is one parameter:
+
+```python
+rows = [{"name": "ann", "age": 31}, {"name": "bob", "age": 42}]
+graph.execute('g.gql("UNWIND $rows AS r INSERT (:person {name: r.name, age: r.age})", #{rows: rows}).iterate()',
+              params={"rows": rows})
+graph.execute('for r in rows { g.add_v("person").property("name", r.name).iterate(); }',
+              params={"rows": rows})
+```
+
+Anything else (a `set`, `frozenset`, `bytes`, a `dict` key that is not a `str`, another object)
+raises `GraphersalError` naming its full path, such as
+`params['rows'][3]['x']: unsupported parameter type 'set'; ...`, as does an `int` outside the int64
+range (it is never widened to a float). A top-level key that is not a `str` raises `TypeError`.
+`graph.call_query` takes its arguments by the same rules.
 
 ## Dates and times
 
@@ -752,7 +766,6 @@ write lock for the whole script.
 - Commit hooks from Python (a Python callback on every commit); change sets are available only
   as data through `dry_run`.
 - Positional parameters (`$1`, `$2`, ...).
-- `list`/`dict` values in `params`.
 
 - Graph file formats other than GraphSON and GraphML (and Graphersal's own snapshots).
 

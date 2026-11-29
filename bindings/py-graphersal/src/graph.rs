@@ -22,7 +22,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::convert::{
-    change_set_to_pyobject, dynamic_to_pyobject, python_params_to_element_properties,
+    change_set_to_pyobject, dynamic_to_pyobject, python_params_to_element_properties_with_depth,
 };
 use crate::error::{map_diagnostic, map_eval_error, map_io_error};
 use crate::policy::AccessPolicy;
@@ -701,8 +701,10 @@ impl Graph {
     /// ``graph.execute(script, params=None, *, atomic=False, policy=None)``: evaluates a
     /// script against this graph and returns its result as native Python values.
     ///
-    /// - ``params``: a dict of scalar values bound as script variables (and as the ``params``
-    ///   map).
+    /// - ``params``: a dict of values bound as script variables (and as the ``params`` map): the
+    ///   scalars, ``Vector``, ``Vertex``/``Edge``, and lists, tuples and dicts (``str`` keys) of
+    ///   them, nested up to the script's ``max_value_depth``; another value raises
+    ///   ``GraphersalError`` naming its path (``params['rows'][3]['x']``).
     /// - ``atomic``: ``False`` (the default) makes every traversal its own unit: a failing
     ///   traversal rolls back only itself, and the statements before it stay. ``True`` makes the
     ///   whole script one unit: when it fails, everything it changed is rolled back; no other
@@ -1726,20 +1728,13 @@ impl Graph {
         // 8601 text); the parameter's schema turns it back.
         let args = match params {
             Some(args) => {
+                // The arguments follow the rules of every other script parameter (the one
+                // converter; a refusal names its path), and then travel as JSON.
+                let max_depth = self.script_limits()?.0.max_value_depth;
+                python_params_to_element_properties_with_depth(args, max_depth)?;
                 let texts = PyDict::new(py);
                 for (key, value) in args.iter() {
-                    if let Some(vector) = crate::vector::python_vector(&value) {
-                        // A vector travels as its list of values; a vector parameter's schema
-                        // turns it back (quantized to its element).
-                        let values: Vec<f64> =
-                            vector.iter_f32().map(crate::vector::short_f64).collect();
-                        texts.set_item(key, values)?;
-                        continue;
-                    }
-                    match crate::temporal::python_temporal_text(&value) {
-                        Some(text) => texts.set_item(key, text)?,
-                        None => texts.set_item(key, value)?,
-                    }
+                    texts.set_item(key, call_query_transport(py, &value)?)?;
                 }
                 let dumps = py.import("json")?.getattr("dumps")?;
                 let kwargs = PyDict::new(py);
@@ -1857,28 +1852,33 @@ struct ScriptRequest {
 }
 
 impl Graph {
-    fn request(
-        &self,
-        script: &str,
-        params: Option<&Bound<'_, PyDict>>,
-        policy: Option<&AccessPolicy>,
-    ) -> PyResult<ScriptRequest> {
-        // A poisoned lock is an error, never the default limits (which may be looser than the
-        // ones the host set).
-        let limits = self
-            .limits
+    /// The script limits and traversal presets of `set_limits`. A poisoned lock is an error,
+    /// never the default limits (which may be looser than the ones the host set).
+    #[allow(clippy::type_complexity)]
+    fn script_limits(&self) -> PyResult<(ScriptLimits, Vec<(&'static str, ElementProperty)>)> {
+        self.limits
             .lock()
             .map(|limits| (limits.script.clone(), limits.traversal_presets()))
             .map_err(|_| {
                 pyo3::exceptions::PyRuntimeError::new_err(
                     "the graph's limits lock is poisoned: a thread panicked while it held it",
                 )
-            })?;
+            })
+    }
+
+    fn request(
+        &self,
+        script: &str,
+        params: Option<&Bound<'_, PyDict>>,
+        policy: Option<&AccessPolicy>,
+    ) -> PyResult<ScriptRequest> {
+        let (limits, presets) = self.script_limits()?;
         let params = match params {
             None => Default::default(),
-            Some(params) => python_params_to_element_properties(params)?,
+            Some(params) => {
+                python_params_to_element_properties_with_depth(params, limits.max_value_depth)?
+            }
         };
-        let (limits, presets) = limits;
         Ok(ScriptRequest {
             script: script.to_string(),
             params,
@@ -2007,4 +2007,40 @@ fn warn_graphson_skips(py: Python<'_>, path: &str, report: &ImportReport) -> PyR
 enum IndexTransformArg {
     One(String),
     Chain(Vec<String>),
+}
+
+/// One `call_query` argument as it travels in the JSON text: a list, tuple or dict item by item
+/// (already checked by the parameter converter), a vector as its list of values (a vector
+/// parameter's schema turns it back, quantized to its element), a `uuid.UUID` or a date and time
+/// value as its text (its canonical ISO 8601 text for a date; the parameter's schema turns it
+/// back), anything else as it is.
+fn call_query_transport<'py>(
+    py: Python<'py>,
+    value: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyAny>> {
+    if value.is_instance_of::<pyo3::types::PyList>()
+        || value.is_instance_of::<pyo3::types::PyTuple>()
+    {
+        let items = pyo3::types::PyList::empty(py);
+        for item in value.try_iter()? {
+            items.append(call_query_transport(py, &item?)?)?;
+        }
+        return Ok(items.into_any());
+    }
+    if let Ok(dict) = value.cast::<PyDict>() {
+        let out = PyDict::new(py);
+        for entry in dict.items().iter() {
+            let (key, item): (Bound<'py, PyAny>, Bound<'py, PyAny>) = entry.extract()?;
+            out.set_item(key, call_query_transport(py, &item)?)?;
+        }
+        return Ok(out.into_any());
+    }
+    if let Some(vector) = crate::vector::python_vector(value) {
+        let values: Vec<f64> = vector.iter_f32().map(crate::vector::short_f64).collect();
+        return Ok(values.into_pyobject(py)?.into_any());
+    }
+    match crate::temporal::python_temporal_text(value) {
+        Some(text) => Ok(text.into_pyobject(py)?.into_any()),
+        None => Ok(value.clone()),
+    }
 }

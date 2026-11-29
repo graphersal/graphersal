@@ -5,7 +5,7 @@ traversal engine). Shipped in the wheel by maturin together with a `py.typed` ma
 import datetime
 import os
 import uuid
-from typing import Any, Callable, Dict, Literal, Mapping, Optional, Sequence, Union
+from typing import Any, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
 
 __all__ = [
     "Graph",
@@ -32,6 +32,10 @@ __all__ = [
 #: ``duration`` (a ``timedelta`` or an ``Interval``); a ``pandas.Timestamp`` / ``pandas.Timedelta``
 #: (subclasses of ``datetime`` / ``timedelta``) passes with its nanoseconds. A one-dimensional
 #: ``float32``/``float64`` buffer (a ``numpy.ndarray``) is accepted as an f32 ``Vector`` too.
+#: A ``list`` or ``tuple`` is an array and a ``dict`` with ``str`` keys a map, nested to any depth
+#: up to the script's ``max_value_depth`` (``set_limits``); anything else (a ``set``,
+#: ``frozenset``, ``bytes``, a ``dict`` key that is not a ``str``, another object) raises
+#: ``GraphersalError`` naming its full path, such as ``params['rows'][3]['x']``.
 #:
 #: A returned value with digits below the microsecond is a ``pandas.Timestamp`` (a ``datetime`` or
 #: ``localdatetime``) or ``pandas.Timedelta`` (a ``duration`` without months within an int64 of
@@ -52,6 +56,9 @@ _ParamValue = Union[
     "Vector",
     "Vertex",
     "Edge",
+    List["_ParamValue"],
+    Tuple["_ParamValue", ...],
+    Dict[str, "_ParamValue"],
 ]
 
 class Interval:
@@ -601,7 +608,8 @@ class Graph:
         policy: Optional[AccessPolicy] = None,
     ) -> Any:
         """Calls the saved query ``name`` with named arguments (``g.query(name, #{..})``) and
-        returns its result like ``execute``. A query whose body writes data (``writes`` in
+        returns its result like ``execute``. The arguments follow ``execute``'s parameter rules
+        (lists, tuples and dicts too). A query whose body writes data (``writes`` in
         ``queries()``) changes only its inferred ``effects``, as one transaction; a query
         written in GQL returns its rows as ``dict``s like ``g.gql()``."""
     def execute(

@@ -1,7 +1,7 @@
 //! `Dynamic` -> Python and Python -> `ElementProperty` conversion, per the design spec's Value
 //! conversion / Parameter conversion sections.
 
-use graphersal::prelude::{CompactString, ElementProperty, Number};
+use graphersal::prelude::{CompactString, ElementProperty, Number, PropertyMap};
 use graphersal::profile::TraversalMetrics;
 use graphersal::script::rhai::Dynamic;
 use graphersal::script::{
@@ -10,7 +10,7 @@ use graphersal::script::{
 use graphersal::temporal::{Date, DateTime, Duration, LocalDateTime, OffsetTime, Temporal, Time};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyDict, PyInt, PyList};
+use pyo3::types::{PyBool, PyDict, PyInt, PyIterator, PyList, PyTuple};
 use std::collections::HashMap;
 
 /// Converts one script result value into the closest native Python value.
@@ -213,26 +213,197 @@ fn type_name_error(value: &Dynamic) -> PyErr {
     ))
 }
 
-/// Converts the `params` keyword argument into named `ElementProperty` bindings.
-///
-/// Only scalars (`int`, `float`, `str`, `bool`, `None`, `uuid.UUID`, the `datetime` values and
-/// `Interval`, see `temporal.rs`) and a `Vertex` / `Edge` (by its
-/// id and label) are accepted; a
-/// `list`/`dict` value raises `GraphersalError` naming the offending key, per the design spec.
+/// Converts the `params` keyword argument into named `ElementProperty` bindings, with the
+/// default `max_value_depth` (see [`python_params_to_element_properties_with_depth`]); the
+/// unit tests' entry point.
+#[cfg(test)]
 pub(crate) fn python_params_to_element_properties(
     params: &Bound<'_, PyDict>,
 ) -> PyResult<HashMap<String, ElementProperty>> {
+    python_params_to_element_properties_with_depth(
+        params,
+        graphersal::script::ScriptLimits::default().max_value_depth,
+    )
+}
+
+/// Converts the `params` keyword argument into named `ElementProperty` bindings.
+///
+/// The scalars (`int`, `float`, `str`, `bool`, `None`, `uuid.UUID`, the `datetime` values and
+/// `Interval`, see `temporal.rs`), a `Vector` (or a float buffer) and a `Vertex` / `Edge` (by its
+/// id and label) keep their own rules; a `list` or `tuple` becomes an `Array` and a `dict` with
+/// `str` keys an `Object`, nested up to `max_depth` levels (the script's `max_value_depth`, which
+/// the engine checks again; `0` = the default). Everything else (a `set`, `bytes`, a `dict` key that is not a `str`,
+/// any other object) raises `GraphersalError` naming its full path, such as
+/// `params['rows'][3]['x']`. A top-level key that is not a `str` is a `TypeError`.
+pub(crate) fn python_params_to_element_properties_with_depth(
+    params: &Bound<'_, PyDict>,
+    max_depth: usize,
+) -> PyResult<HashMap<String, ElementProperty>> {
+    let max_depth = match max_depth {
+        0 => graphersal::script::ScriptLimits::default().max_value_depth,
+        n => n,
+    };
     let mut out = HashMap::with_capacity(params.len());
     for (key, value) in params.iter() {
         let key: String = key
             .extract()
             .map_err(|_| PyTypeError::new_err("params keys must be strings"))?;
-        let element = python_value_to_element_property(&value).map_err(|err| {
-            crate::error::GraphersalError::new_err(format!("params['{key}']: {err}"))
+        let mut path = format!("params['{key}']");
+        let element = python_param_value(&value, &mut path, max_depth).map_err(|err| {
+            crate::error::GraphersalError::new_err(format!("{}: {}", err.path, err.reason))
         })?;
         out.insert(key, element);
     }
     Ok(out)
+}
+
+/// A refused parameter value: where it is (`params['rows'][3]['x']`) and why.
+pub(crate) struct ParamError {
+    pub(crate) path: String,
+    pub(crate) reason: String,
+}
+
+/// A list, tuple or dict being converted by [`python_param_value`]: its items so far, where the
+/// next one is, and the length of `path` at the container itself.
+enum Pending<'py> {
+    List {
+        items: Bound<'py, PyIterator>,
+        out: Vec<ElementProperty>,
+        at: usize,
+        mark: usize,
+    },
+    Dict {
+        entries: Bound<'py, PyList>,
+        at: usize,
+        key: String,
+        map: PropertyMap,
+        mark: usize,
+    },
+}
+
+impl Pending<'_> {
+    fn mark(&self) -> usize {
+        match self {
+            Pending::List { mark, .. } | Pending::Dict { mark, .. } => *mark,
+        }
+    }
+}
+
+/// One parameter value at `path`: a list or tuple becomes an `Array` and a dict with `str` keys
+/// an `Object`, at most `max_depth` levels deep; anything else follows the scalar rules of
+/// [`python_value_to_element_property`]. The walk keeps its own stack (never the native one, so
+/// a deep value cannot overflow the caller's thread) and appends each item to `path` while it
+/// converts, so a refusal names it (`params['rows'][3]['x']`).
+fn python_param_value(
+    root: &Bound<'_, PyAny>,
+    path: &mut String,
+    max_depth: usize,
+) -> Result<ElementProperty, ParamError> {
+    let fail = |path: &String, reason: String| ParamError {
+        path: path.clone(),
+        reason,
+    };
+    let mut stack: Vec<Pending<'_>> = Vec::new();
+    let mut next = Some(root.clone());
+    let mut ready: Option<ElementProperty> = None;
+    loop {
+        if let Some(value) = next.take() {
+            let is_list = value.is_instance_of::<PyList>() || value.is_instance_of::<PyTuple>();
+            let dict = value.cast::<PyDict>().ok();
+            if !is_list && dict.is_none() {
+                ready = Some(python_value_to_element_property(&value).map_err(|r| fail(path, r))?);
+            } else if stack.len() >= max_depth {
+                return Err(fail(
+                    path,
+                    format!(
+                        "nested deeper than {max_depth} levels of lists and dicts \
+                         (script.max_value_depth; raise it with \
+                         graph.set_limits(max_value_depth=))"
+                    ),
+                ));
+            } else if let Some(dict) = dict {
+                // A snapshot of the items: the conversion may run Python code (a property of
+                // an object it inspects), which must not change the dict under an iterator.
+                let entries = dict.items();
+                stack.push(Pending::Dict {
+                    map: PropertyMap::with_capacity(entries.len()),
+                    entries,
+                    at: 0,
+                    key: String::new(),
+                    mark: path.len(),
+                });
+            } else {
+                let items = value.try_iter().map_err(|e| fail(path, e.to_string()))?;
+                stack.push(Pending::List {
+                    items,
+                    out: Vec::with_capacity(value.len().unwrap_or(0)),
+                    at: 0,
+                    mark: path.len(),
+                });
+            }
+        }
+        let Some(top) = stack.last_mut() else {
+            return ready.ok_or_else(|| fail(path, "the parameter has no value".to_string()));
+        };
+        path.truncate(top.mark());
+        if let Some(value) = ready.take() {
+            match top {
+                Pending::List { out, .. } => out.push(value),
+                Pending::Dict { map, key, .. } => {
+                    map.insert(std::mem::take(key), value);
+                }
+            }
+        }
+        let child = match top {
+            Pending::List { items, at, .. } => match items.next() {
+                Some(item) => {
+                    let item = item.map_err(|e| fail(path, e.to_string()))?;
+                    path.push_str(&format!("[{at}]"));
+                    *at += 1;
+                    Some(item)
+                }
+                None => None,
+            },
+            Pending::Dict {
+                entries, at, key, ..
+            } => match entries.get_item(*at) {
+                Ok(entry) => {
+                    *at += 1;
+                    let (k, item): (Bound<'_, PyAny>, Bound<'_, PyAny>) = entry
+                        .extract()
+                        .map_err(|e: PyErr| fail(path, e.to_string()))?;
+                    let Ok(k) = k.extract::<String>() else {
+                        return Err(fail(
+                            path,
+                            format!("dict keys must be str, not '{}'", python_type_name(&k)),
+                        ));
+                    };
+                    path.push_str(&format!("['{k}']"));
+                    *key = k;
+                    Some(item)
+                }
+                Err(_) => None,
+            },
+        };
+        match child {
+            Some(child) => next = Some(child),
+            None => {
+                ready = stack.pop().map(|done| match done {
+                    Pending::List { out, .. } => ElementProperty::Array(out),
+                    Pending::Dict { map, .. } => ElementProperty::Object(Box::new(map)),
+                });
+            }
+        }
+    }
+}
+
+/// The type name of a Python value, for messages.
+fn python_type_name(value: &Bound<'_, PyAny>) -> String {
+    value
+        .get_type()
+        .name()
+        .map(|n| n.to_string())
+        .unwrap_or_else(|_| "<unknown>".to_string())
 }
 
 fn python_value_to_element_property(value: &Bound<'_, PyAny>) -> Result<ElementProperty, String> {
@@ -275,12 +446,8 @@ fn python_value_to_element_property(value: &Bound<'_, PyAny>) -> Result<ElementP
         return Ok(ElementProperty::Vector(vector));
     }
     Err(format!(
-        "unsupported parameter type '{}'; only int, float, str, bool, None, uuid.UUID, datetime.datetime, datetime.date, datetime.time, datetime.timedelta (pandas.Timestamp and pandas.Timedelta too), graphersal.Interval, graphersal.Vector (or a float32/float64 numpy array), Vertex and Edge are accepted",
-        value
-            .get_type()
-            .name()
-            .map(|n| n.to_string())
-            .unwrap_or_else(|_| "<unknown>".to_string())
+        "unsupported parameter type '{}'; only int, float, str, bool, None, uuid.UUID, datetime.datetime, datetime.date, datetime.time, datetime.timedelta (pandas.Timestamp and pandas.Timedelta too), graphersal.Interval, graphersal.Vector (or a float32/float64 numpy array), Vertex and Edge, and lists, tuples and dicts (with str keys) of them are accepted",
+        python_type_name(value)
     ))
 }
 
@@ -466,13 +633,88 @@ mod tests {
     }
 
     #[test]
-    fn params_reject_list_values() {
+    fn params_reject_set_values_naming_the_path() {
         with_gil(|py| {
             let dict = PyDict::new(py);
-            let list = PyList::new(py, [1, 2, 3]).unwrap();
+            let list = py.eval(c"[1, {2, 3}]", None, None).unwrap();
             dict.set_item("bad", list).unwrap();
             let err = python_params_to_element_properties(&dict).unwrap_err();
-            assert!(err.to_string().contains("bad"));
+            assert!(
+                err.to_string()
+                    .contains("params['bad'][1]: unsupported parameter type 'set'"),
+                "{err}"
+            );
+        });
+    }
+
+    #[test]
+    fn params_convert_lists_tuples_and_dicts_to_arrays_and_objects() {
+        with_gil(|py| {
+            let dict = PyDict::new(py);
+            let rows = py
+                .eval(
+                    c"[{'a': 1, 'b': [True, None]}, (2.5, 'x'), [], {}]",
+                    None,
+                    None,
+                )
+                .unwrap();
+            dict.set_item("rows", rows).unwrap();
+            let params = python_params_to_element_properties(&dict).unwrap();
+            let ElementProperty::Array(rows) = &params["rows"] else {
+                panic!("{:?}", params["rows"]);
+            };
+            assert_eq!(rows.len(), 4);
+            let ElementProperty::Object(first) = &rows[0] else {
+                panic!("{:?}", rows[0]);
+            };
+            assert!(matches!(first.get("a"), Some(ElementProperty::Number(_))));
+            assert!(
+                matches!(first.get("b"), Some(ElementProperty::Array(items)) if items.len() == 2)
+            );
+            assert!(matches!(&rows[1], ElementProperty::Array(items) if items.len() == 2));
+            assert!(matches!(&rows[2], ElementProperty::Array(items) if items.is_empty()));
+            assert!(matches!(&rows[3], ElementProperty::Object(map) if map.is_empty()));
+        });
+    }
+
+    #[test]
+    fn params_refuse_non_str_dict_keys_and_too_deep_values_naming_the_path() {
+        with_gil(|py| {
+            let dict = PyDict::new(py);
+            let value = py.eval(c"[{'x': {1: 'a'}}]", None, None).unwrap();
+            dict.set_item("rows", value).unwrap();
+            let err = python_params_to_element_properties(&dict).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("params['rows'][0]['x']: dict keys must be str, not 'int'"),
+                "{err}"
+            );
+
+            let dict = PyDict::new(py);
+            let deep = py
+                .eval(
+                    c"__import__('functools').reduce(lambda v, _: [v], range(5000), 0)",
+                    None,
+                    None,
+                )
+                .unwrap();
+            dict.set_item("deep", deep).unwrap();
+            let err = python_params_to_element_properties(&dict).unwrap_err();
+            assert!(err.to_string().contains("nested deeper than 128"), "{err}");
+            // The walk keeps its own stack: a deep value never overflows the caller's thread.
+            let params = python_params_to_element_properties_with_depth(&dict, 10_000).unwrap();
+            let mut depth = 0;
+            let mut at = &params["deep"];
+            while let ElementProperty::Array(items) = at {
+                depth += 1;
+                at = &items[0];
+            }
+            assert_eq!(depth, 5000);
+            // Dropped iteratively too (the engine's drop of so deep a value is recursive).
+            let mut value = params.into_values().next().unwrap();
+            while let ElementProperty::Array(mut items) = value {
+                value = items.pop().unwrap();
+            }
         });
     }
 }
