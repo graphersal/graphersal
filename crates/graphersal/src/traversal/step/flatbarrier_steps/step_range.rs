@@ -118,6 +118,16 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepRange {
         }
     }
 
+    fn source_window_part(&self) -> Option<crate::traversal::step::WindowPart> {
+        // An invalid range stays a step, so it still fails with `InvalidRange` when it runs.
+        let low = u64::try_from(self.low).ok()?;
+        let high = match self.high {
+            -1 => None,
+            high => Some(u64::try_from(high).ok().filter(|high| *high >= low)?),
+        };
+        Some(crate::traversal::step::WindowPart::Range(low, high))
+    }
+
     fn clone_box(&self) -> Box<dyn GraphStepFlatBarrier<'g, S> + 'g> {
         Box::new(self.clone())
     }

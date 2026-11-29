@@ -1484,6 +1484,103 @@ pub(crate) trait GraphStepAs<'g, S: GraphStorage + 'g>: Send + Sync + fmt::Displ
     fn clone_box(&self) -> Box<dyn GraphStepAs<'g, S> + 'g>;
 }
 
+/// One `limit(n)`, valid `range(low, high)` or `skip(n)` step, as the `source_filter_pushdown`
+/// rule reads it to bound the scan of a leading `v()`/`e()` before it
+/// ([`GraphStepFlatBarrier::source_window_part`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WindowPart {
+    /// `limit(n)`.
+    Limit(u64),
+    /// `range(low, high)`; `high == None` is TinkerPop's `-1` (unbounded).
+    Range(u64, Option<u64>),
+    /// `skip(n)`.
+    Skip(u64),
+}
+
+impl WindowPart {
+    /// `(skip, take)` of the step on its own; `take == None` is unbounded.
+    fn bounds(self) -> (u64, Option<u64>) {
+        match self {
+            WindowPart::Limit(n) => (0, Some(n)),
+            WindowPart::Range(low, high) => (low, high.map(|high| high.saturating_sub(low))),
+            WindowPart::Skip(n) => (n, None),
+        }
+    }
+}
+
+/// The scan bound of a leading `v()`/`e()` that a run of `limit()`/`range()`/`skip()` steps
+/// directly follows (issue #39): those steps keep at most the first `stop_after` elements of the
+/// source's stream, so the scan stops once it has produced that many, and its cost no longer
+/// grows with the graph. The steps themselves stay in the plan and take their slice exactly as
+/// before; the source emits traversers of bulk 1, so counting elements is counting units. A
+/// source that receives traversers (mid-traversal) ignores the bound: the steps slice the cross
+/// product.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SourceWindow {
+    /// The most elements the scan produces.
+    pub(crate) stop_after: u64,
+}
+
+impl SourceWindow {
+    /// The bound of the slice `parts` (in plan order) take; `None` when they keep an unbounded
+    /// tail (only `skip()` / `range(low, -1)`), which no scan can stop early for.
+    pub(crate) fn of(parts: &[WindowPart]) -> Option<Self> {
+        let mut skip: u64 = 0;
+        let mut take: Option<u64> = None;
+        for part in parts {
+            let (more_skip, more_take) = part.bounds();
+            let remaining = take.map(|take| take.saturating_sub(more_skip));
+            skip = skip.saturating_add(more_skip);
+            take = match (remaining, more_take) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, b) => b,
+            };
+        }
+        take.map(|take| Self {
+            stop_after: skip.saturating_add(take),
+        })
+    }
+
+    /// The source's rendering suffix: ` [stops after 10]`.
+    pub(crate) fn render(&self) -> String {
+        format!(" [stops after {}]", self.stop_after)
+    }
+
+    /// The most elements the scan can produce, capped at `n` (a reservation hint).
+    pub(crate) fn cap(&self, n: usize) -> usize {
+        n.min(usize::try_from(self.stop_after).unwrap_or(usize::MAX))
+    }
+}
+
+/// The running count of a scan against its [`SourceWindow`].
+pub(crate) struct WindowCursor {
+    left: Option<u64>,
+}
+
+impl WindowCursor {
+    /// A cursor at the start of `window`; no window admits everything.
+    pub(crate) fn new(window: Option<&SourceWindow>) -> Self {
+        Self {
+            left: window.map(|window| window.stop_after),
+        }
+    }
+
+    /// Whether the scan has produced as many elements as the bound allows: it stops.
+    #[inline]
+    pub(crate) fn done(&self) -> bool {
+        self.left == Some(0)
+    }
+
+    /// Counts one element the scan produces.
+    #[inline]
+    pub(crate) fn admit(&mut self) {
+        if let Some(left) = self.left.as_mut() {
+            *left = left.saturating_sub(1);
+        }
+    }
+}
+
 /// A `has(key, value)` condition folded into a `v()`/`e()` source step: the element must carry
 /// the property `key` (a literal name, never a jpath) equal to `value`, with exactly the equality
 /// of the `has` step ([`filter_steps::step_has::vertex_has`]/`edge_has`), so folding never changes
@@ -1774,6 +1871,16 @@ pub(crate) trait GraphStepInit<'g, S: GraphStorage + 'g>:
         false
     }
     fn set_group_count_by_label(&mut self, _group_count_by_label: bool) {}
+    /// The scan bound the `limit()`/`range()`/`skip()` steps after this source set (see
+    /// [`SourceWindow`]). Default: none.
+    fn window(&self) -> Option<&SourceWindow> {
+        None
+    }
+    /// Sets the scan bound. Returns `false` for a step that cannot stop its scan early (the
+    /// default).
+    fn set_window(&mut self, _window: SourceWindow) -> bool {
+        false
+    }
     /// Attaches a `from()`/`to()` modulator argument list. The default rejects it: only a
     /// step that overrides this and returns [`ArgsModulation::Accepted`] takes `from()`/
     /// `to()` (TinkerPop's `FromToModulating`: `add_e()` today), so a step can never swallow
@@ -2310,6 +2417,12 @@ pub(crate) trait GraphStepFlatBarrier<'g, S: GraphStorage + 'g>:
         context: &mut TraverserContext<'_, S>,
         source: Vec<Traverser<S>>,
     ) -> TraverserResult<Option<Vec<Traverser<S>>>>;
+    /// This step as a slice that bounds the scan of a leading `v()`/`e()` before it (`limit(n)`,
+    /// a valid `range(low, high)`, `skip(n)`; read by the `source_filter_pushdown` rule, the step
+    /// stays). Default: none.
+    fn source_window_part(&self) -> Option<WindowPart> {
+        None
+    }
     /// The data a GQL `DELETE` step (`gql:delete`) removes, from its own static target facts,
     /// never from the flow (the current object is not the target): one `(element kind,
     /// label)` per request, in target order ([`GraphStep::for_each_access_in`]). Empty by
