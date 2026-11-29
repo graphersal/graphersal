@@ -368,7 +368,9 @@ grouping key, is the Gremlin `count()` followed by the row (`gql:project`), what
 before it: one row per match is never built. A pattern of one node with its labels and pushed
 properties is then answered from the statistics (or an index), like `g.v().has_label(..).count()`,
 and one directed edge between two nodes without labels or conditions is scanned as `e()`, so
-`MATCH ()-[r:T]->() RETURN count(r)` is `g.e().has_label("T").count()`:
+`MATCH ()-[r:T]->() RETURN count(r)` is `g.e().has_label("T").count()`; conditions on the edge
+alone go onto that scan, so `MATCH ()-[r:T]->() WHERE r.w > 90 RETURN count(r)` is
+`g.e().has_label("T").has("w", P.gt(90)).count()`:
 
 ```rhai,graph=modern
 g.gql("MATCH (n:person) RETURN count(n) AS people").profile()
@@ -402,11 +404,16 @@ variable. `count(DISTINCT x)`, `count(x)` of a variable that may be `NULL`
 (an `OPTIONAL MATCH`, a `WITH` column, a `FOR` item, a `?` singleton) and every other aggregate
 read their argument as written.
 
-The executor runs one step over all its input before the next, so a count that walks still
-holds every traverser of its pattern at once, just not a row per match nor the counted
-variable's label: on 1 000 000
-edges `MATCH (a)-[r]->(b) WHERE a.id < b.id RETURN count(r)` needs about 92 MiB (the edge level
-and the label of `a`), under a `traversal.max_materialized_bytes` of 100 000 000 bytes.
+The executor runs one step over all its input before the next, but a count after a scan, its
+filters and one-at-a-time steps (hops, `gql:filter`) runs page by page (issue #37,
+[paged starts](../users_guide/memory_and_profiling.md#paged-starts)): it holds one page of the
+scan and that page's matches, never every match. `MATCH ()-[r:KNOWS]->() WHERE r.w > 90 RETURN
+count(r)` peaks at 21.7 KiB on 20 000 as on 200 000 edges under a 1 MB limit (a page of 256
+edges; 1.3 MiB under the default 1 GiB, a page of 16 384), and `MATCH (a:Person)-[:KNOWS]->(b:Person)
+WHERE a.age > b.age RETURN count(*)` holds a page of persons and their out-edges at a time (347 KiB
+under 1 MB at degree 10, on 2 000 as on 20 000 persons). A grouping aggregation is fed the same pages and
+holds one entry per group, never the rows. A count after a merge point between two hops
+(`MATCH (a)-->(b)-->(c)`) still holds each level at once.
 
 ## OPTIONAL MATCH
 

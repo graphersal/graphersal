@@ -506,6 +506,47 @@ pub trait GraphStorage: Send + Sync {
         Ok(Box::new(found.into_iter()))
     }
 
+    /// One page of a vertex scan: appends at most `max` vertex handles to `out`, continuing the
+    /// scan at `cursor` (`0` starts it), and answers the cursor of the next page, `None` when
+    /// the scan is done. Without `label` the pages together hold every vertex of
+    /// [`Self::vertices`], with it every vertex of [`Self::vertices_by_label`], each exactly
+    /// once, as long as the storage does not change between the calls (a cursor means nothing
+    /// to a changed storage). The cursor is the storage's own number (a position, a slot);
+    /// only the storage reads it.
+    ///
+    /// The engine pages the source scan of a reading traversal through it, so a filter or an
+    /// expansion followed by a count or a GQL aggregation holds one page at a time instead of
+    /// every scanned element (issue #37). `Err` when the backend cannot answer.
+    ///
+    /// Default: `Err(`[`GraphError::Unsupported`]`)`: the engine then scans with
+    /// [`Self::vertices`] / [`Self::vertices_by_label`] at once, as without paging. A storage
+    /// that can resume a scan cheaply overrides it.
+    fn vertex_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<Self::VertexId>,
+    ) -> Result<Option<usize>, GraphError> {
+        let _ = (label, cursor, max, out);
+        Err(GraphError::unsupported("vertex_scan_page"))
+    }
+
+    /// One page of an edge scan: the edges of [`Self::edges`] (without `label`) or of
+    /// [`Self::edges_by_label`] (with it); see [`Self::vertex_scan_page`].
+    ///
+    /// Default: `Err(`[`GraphError::Unsupported`]`)`, as [`Self::vertex_scan_page`].
+    fn edge_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<Self::EdgeId>,
+    ) -> Result<Option<usize>, GraphError> {
+        let _ = (label, cursor, max, out);
+        Err(GraphError::unsupported("edge_scan_page"))
+    }
+
     /// Where the vertex `node` comes from in a layered storage ([`LayerOrigin`]: `Base`,
     /// `Added`, `Modified`); `Ok(None)` for a removed vertex (a stale handle), as the other
     /// element reads answer. `Err` when the backend cannot answer.
@@ -2228,6 +2269,41 @@ fn write_path_stored(
     written
 }
 
+/// One scan page of a label's member list ([`GraphStorage::vertex_scan_page`] of a
+/// `TraversalGraph`): the cursor is the position in the list, which `skip` reaches without
+/// walking (a slice iterator); `Some(next)` only when a member follows the page.
+fn member_page<H>(
+    members: impl Iterator<Item = H>,
+    cursor: usize,
+    max: usize,
+    out: &mut Vec<H>,
+) -> Option<usize> {
+    // A page of nothing would never end the scan.
+    let max = max.max(1);
+    let mut members = members.skip(cursor);
+    let before = out.len();
+    out.extend(members.by_ref().take(max));
+    let taken = out.len() - before;
+    (taken == max && members.next().is_some()).then(|| cursor.saturating_add(taken))
+}
+
+/// One scan page of the live slots `(slot, handle)` from the cursor's slot on: `Some(slot)` of
+/// the first live element after the page, `None` when the page reached the end.
+fn slot_page<H>(
+    slots: impl Iterator<Item = (usize, H)>,
+    max: usize,
+    out: &mut Vec<H>,
+) -> Option<usize> {
+    let max = max.max(1);
+    for (taken, (slot, handle)) in slots.enumerate() {
+        if taken == max {
+            return Some(slot);
+        }
+        out.push(handle);
+    }
+    None
+}
+
 impl GraphStorage for TraversalGraph {
     type VertexId = VertexHandle;
     type EdgeId = EdgeHandle;
@@ -2386,6 +2462,53 @@ impl GraphStorage for TraversalGraph {
         Ok(match self.index.get_edges_by_label(label) {
             Some(edges) => Box::new(edges),
             None => Box::new(std::iter::empty()),
+        })
+    }
+
+    /// A label's page is a run of its member list (the cursor its position), the full scan's
+    /// a run of vertex slots (the cursor a slot): both skip to the cursor at no cost.
+    fn vertex_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<VertexHandle>,
+    ) -> Result<Option<usize>, GraphError> {
+        Ok(match label {
+            Some(label) => match self.index.get_nodes_by_label(label) {
+                Some(members) => member_page(members, cursor, max, out),
+                None => None,
+            },
+            None => slot_page(
+                self.graph
+                    .node_slots_from(cursor)
+                    .map(|(slot, index, vertex)| (slot, VertexHandle::new(index, vertex.3))),
+                max,
+                out,
+            ),
+        })
+    }
+
+    /// See [`Self::vertex_scan_page`].
+    fn edge_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<EdgeHandle>,
+    ) -> Result<Option<usize>, GraphError> {
+        Ok(match label {
+            Some(label) => match self.index.get_edges_by_label(label) {
+                Some(members) => member_page(members, cursor, max, out),
+                None => None,
+            },
+            None => slot_page(
+                self.graph
+                    .edge_slots_from(cursor)
+                    .map(|(slot, edge)| (slot, EdgeHandle::new(edge.id(), edge.weight().3.own))),
+                max,
+                out,
+            ),
         })
     }
 
@@ -3873,6 +3996,26 @@ impl<G: GraphStorage> GraphStorage for &G {
         (**self).edges_by_label(label)
     }
     #[inline]
+    fn vertex_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<Self::VertexId>,
+    ) -> Result<Option<usize>, GraphError> {
+        (**self).vertex_scan_page(label, cursor, max, out)
+    }
+    #[inline]
+    fn edge_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<Self::EdgeId>,
+    ) -> Result<Option<usize>, GraphError> {
+        (**self).edge_scan_page(label, cursor, max, out)
+    }
+    #[inline]
     fn vertex_id(&self, node: Self::VertexId) -> Result<Option<&str>, GraphError> {
         (**self).vertex_id(node)
     }
@@ -4296,6 +4439,26 @@ impl<G: GraphStorage> GraphStorage for Box<G> {
         label: &'b str,
     ) -> Result<Box<dyn Iterator<Item = Self::EdgeId> + 'b>, GraphError> {
         (**self).edges_by_label(label)
+    }
+    #[inline]
+    fn vertex_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<Self::VertexId>,
+    ) -> Result<Option<usize>, GraphError> {
+        (**self).vertex_scan_page(label, cursor, max, out)
+    }
+    #[inline]
+    fn edge_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<Self::EdgeId>,
+    ) -> Result<Option<usize>, GraphError> {
+        (**self).edge_scan_page(label, cursor, max, out)
     }
     #[inline]
     fn vertex_id(&self, node: Self::VertexId) -> Result<Option<&str>, GraphError> {
@@ -4848,6 +5011,26 @@ impl<G: GraphStorage> GraphStorage for &mut G {
         label: &'b str,
     ) -> Result<Box<dyn Iterator<Item = Self::EdgeId> + 'b>, GraphError> {
         (**self).edges_by_label(label)
+    }
+    #[inline]
+    fn vertex_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<Self::VertexId>,
+    ) -> Result<Option<usize>, GraphError> {
+        (**self).vertex_scan_page(label, cursor, max, out)
+    }
+    #[inline]
+    fn edge_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<Self::EdgeId>,
+    ) -> Result<Option<usize>, GraphError> {
+        (**self).edge_scan_page(label, cursor, max, out)
     }
     #[inline]
     fn vertex_id(&self, node: Self::VertexId) -> Result<Option<&str>, GraphError> {
@@ -5462,6 +5645,28 @@ impl GraphStorage for Arc<TraversalGraph> {
         label: &'b str,
     ) -> Result<Box<dyn Iterator<Item = EdgeHandle> + 'b>, GraphError> {
         self.as_ref().edges_by_label(label)
+    }
+
+    #[inline]
+    fn vertex_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<Self::VertexId>,
+    ) -> Result<Option<usize>, GraphError> {
+        self.as_ref().vertex_scan_page(label, cursor, max, out)
+    }
+
+    #[inline]
+    fn edge_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<Self::EdgeId>,
+    ) -> Result<Option<usize>, GraphError> {
+        self.as_ref().edge_scan_page(label, cursor, max, out)
     }
 
     #[inline]

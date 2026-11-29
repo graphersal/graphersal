@@ -44,6 +44,36 @@ pub(crate) struct LevelAt {
     pub(crate) first: usize,
 }
 
+/// Where [`GraphTraversalSource::execute_span`] starts: the first step (physical and logical
+/// position), whether the stream it gets is untracked, the count a fused `count()` at the start
+/// reads, and the level's charges to the run's estimated memory so far. The default is the
+/// start of a level.
+///
+/// [`GraphTraversalSource::execute_span`]: crate::GraphTraversalSource
+#[derive(Debug, Clone, Copy, Default)]
+struct SpanStart {
+    physical: usize,
+    logical: usize,
+    untracked: bool,
+    counted_in: Option<usize>,
+    buffer_charge: u64,
+    values_charge: u64,
+}
+
+/// What [`GraphTraversalSource::execute_span`] ends with: the stream, the count a fused
+/// `count()` at its stop reads (`None` when the last step did not fold its output into a count),
+/// and the level's charges to the run's estimated memory.
+///
+/// [`GraphTraversalSource::execute_span`]: crate::GraphTraversalSource
+struct SpanEnd<S: GraphStorage> {
+    source: Vec<Traverser<S>>,
+    counted_in: Option<usize>,
+    buffer_charge: u64,
+    values_charge: u64,
+}
+
+mod paged;
+
 /// Adds the bulk of `source` to the input count of top-level step `index`.
 #[inline(never)]
 fn note_step_input<S: GraphStorage>(inputs: &mut Vec<u64>, index: usize, source: &[Traverser<S>]) {
@@ -3503,6 +3533,12 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         // A plan that mutates never merges: one logical traverser must stay one mutation.
         context.bulk_merge = context.options.bulk_merge && !effects.mutates;
         context.reads_only = !effects.mutates;
+        // A reading plan whose start can run page by page (issue #37, `source/paged.rs`).
+        context.paged_terminal = if context.reads_only {
+            paged::terminal(steps)
+        } else {
+            None
+        };
         // A sack merge operator or `bulk.one` makes merging visible: only an explicit barrier
         // merges then, so the result never depends on where the optimizer put a merge point.
         context.bulk_one = context.options.bulk_one;
@@ -4381,7 +4417,9 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         result
     }
 
-    /// The step loop of [`Self::execute_optimized_steps`].
+    /// The step loop of [`Self::execute_optimized_steps`]. At the top level of a reading plan
+    /// whose start qualifies (`execute_steps` set `paged_terminal`), the start runs page by page
+    /// first (`source/paged.rs`, issue #37); the loop continues after it.
     fn execute_level(
         steps: &[GraphStep<'g, S>],
         initial_source: Vec<Traverser<S>>,
@@ -4390,28 +4428,69 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         level: Option<&LevelPlan<'g, S>>,
         path_modes: &[PathMode],
     ) -> TraverserResult<Vec<Traverser<S>>> {
+        let mut source = initial_source;
+        let mut start = SpanStart::default();
+        if at == LevelAt::TOP
+            && source.is_empty()
+            && let Some(terminal) = context.paged_terminal.take()
+            && let Some((paged, resumed)) =
+                Self::execute_paged(steps, context, level, path_modes, terminal)?
+        {
+            source = paged;
+            start = resumed;
+        }
+        Ok(Self::execute_span(
+            steps,
+            source,
+            context,
+            at,
+            level,
+            path_modes,
+            start,
+            steps.len(),
+        )?
+        .source)
+    }
+
+    /// The step loop from `start` up to (not including) the step at physical position `stop`:
+    /// [`Self::execute_level`] runs the whole level, the paged start one page of its steps.
+    /// Answers the stream and what a fused `count()` at `stop` would read
+    /// ([`SpanEnd::counted_in`]).
+    #[allow(clippy::too_many_arguments)]
+    fn execute_span(
+        steps: &[GraphStep<'g, S>],
+        initial_source: Vec<Traverser<S>>,
+        context: &mut TraverserContext<'_, S>,
+        at: LevelAt,
+        level: Option<&LevelPlan<'g, S>>,
+        path_modes: &[PathMode],
+        start: SpanStart,
+        stop: usize,
+    ) -> TraverserResult<SpanEnd<S>> {
         let strategy = context.strategy;
         let is_profile = strategy.contains(TraversalStrategy::ProfileEnabled);
         let profile_memory = is_profile && context.profile_type.contains(ProfileType::Memory);
 
         let mut source: Vec<Traverser<S>> = initial_source;
 
-        let mut physical = 0;
-        let mut logical_step_idx = 0;
+        let mut physical = start.physical;
+        let mut logical_step_idx = start.logical;
         // Whether every incoming traverser already carries an empty path. Traversers handed in by
         // an enclosing level may carry one, so this starts out `false`.
-        let mut incoming_untracked = false;
+        let mut incoming_untracked = start.untracked;
 
         // The traversers a step folded into one count for the fused `count()` after it: that
         // step's real output, and the real input of the `count()` (see `note_collapsed`).
-        let mut counted_in: Option<usize> = None;
+        let mut counted_in: Option<usize> = start.counted_in;
 
         // The level's charges to the run's estimated memory: its stream buffer (by capacity)
         // and the values the steps since the last value-replacing step built.
-        let mut buffer_charge: u64 = 0;
-        let mut values_charge: u64 = 0;
+        let mut buffer_charge: u64 = start.buffer_charge;
+        let mut values_charge: u64 = start.values_charge;
 
-        while let Some(current_step) = steps.get(physical) {
+        while physical < stop
+            && let Some(current_step) = steps.get(physical)
+        {
             let mode = path_mode_at(path_modes, physical);
             let mut collapsed: Option<usize> = None;
             // Whether this step has path work to do on each output: record (`Full`), or drop an
@@ -4918,6 +4997,24 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                         )?;
                     }
                     count_out = source.len();
+                    // A fused `count()` reads what the step before it folded (its own arm counts
+                    // only a `count()` that starts a level): `g.v().as("a").count()` is a count.
+                    if is_count_next_step {
+                        let total = bulk::total_bulk(context, &source, "count")?;
+                        source = vec![
+                            Traverser::start(
+                                context,
+                                TraverserValue::Computed(
+                                    bulk::count_property(
+                                        note_collapsed(&mut collapsed, total),
+                                        "count",
+                                    )?,
+                                    None,
+                                ),
+                            )
+                            .start_path(&mut context.paths, mode)?,
+                        ];
+                    }
                 }
                 GraphStep::SideEffect(_, step) => {
                     step.declare_side_effect(&mut context.side_effect);
@@ -5169,7 +5266,12 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             physical = next_physical;
         }
 
-        Ok(source)
+        Ok(SpanEnd {
+            source,
+            counted_in,
+            buffer_charge,
+            values_charge,
+        })
     }
 
     pub(crate) fn execute_optimized_steps_exists(

@@ -5518,7 +5518,27 @@ impl TraverserError {
                         .innermost_failed_step()
                         .is_some_and(|step| step.starts_with("gql:")) =>
                 {
-                    Some(gql_materialized_limit_help(*max, *observed))
+                    Some(gql_materialized_limit_help(
+                        *max,
+                        *observed,
+                        self.innermost_failed_step().is_some_and(groups_by_keys),
+                    ))
+                }
+                // A grouping query over the limit at another step (the paged start that feeds
+                // the aggregation, issue #37): its groups are held all the while, so they are
+                // the likely cause.
+                #[cfg(feature = "gql")]
+                TraverserError::ResourceLimitExceeded {
+                    limit,
+                    max,
+                    observed,
+                    ..
+                } if limit == "traversal.max_materialized_bytes"
+                    && self
+                        .outermost_steps()
+                        .is_some_and(|steps| steps.iter().any(|step| groups_by_keys(step))) =>
+                {
+                    Some(gql_materialized_limit_help(*max, *observed, true))
                 }
                 TraverserError::RepeatLimitExceeded {
                     max_loops,
@@ -9218,17 +9238,36 @@ fn gql_traverser_limit_help(
     )
 }
 
+/// Whether the step rendering `step` is a GQL aggregation with grouping keys
+/// (`gql:aggregate(["p.id"], ..)`): it holds one entry per group.
+#[cfg(feature = "gql")]
+fn groups_by_keys(step: &str) -> bool {
+    step.starts_with("gql:aggregate([\"")
+}
+
 /// Advice for `traversal.max_materialized_bytes` exceeded by an internal `gql:*` step: a
 /// function result that can outgrow its arguments, a `collect_list()` list or the list of a pattern
 /// comprehension or a `COLLECT { }` subquery, refused before it
-/// was built (design F6). Names the GQL fixes and raising the limit for the `gql()` call.
+/// was built (design F6). Names the GQL fixes and raising the limit for the `gql()` call. When
+/// the step is an aggregation (`grouping`), it first names the cause a paged aggregation keeps:
+/// one entry per group (issue #37), so grouping by a key with many distinct values.
 #[cfg(feature = "gql")]
-fn gql_materialized_limit_help(max: Option<u64>, observed: Option<u64>) -> String {
+fn gql_materialized_limit_help(max: Option<u64>, observed: Option<u64>, grouping: bool) -> String {
     let raised = max.map_or(1_000_000, |max| max.saturating_mul(2).max(1));
+    let groups = if grouping {
+        "An aggregation holds one entry per group (its key, its first row and its counters), \
+         never the matched rows themselves: grouping by a key with many distinct values, such \
+         as one group per vertex in g.gql(\"MATCH (p:person)-->() RETURN p.name, count(*) AS \
+         d\"), holds one entry per value. Group by fewer distinct values, or narrow the \
+         pattern before it groups, as in g.gql(\"MATCH (p:person)-->() WHERE p.age > 30 \
+         RETURN p.name, count(*) AS d\"). "
+    } else {
+        ""
+    };
     format!(
         "The gql() query held more memory at once than 'traversal.max_materialized_bytes' \
          allows{}{} ({}). Memory a step frees is given back, so only what is held at the same \
-         time counts. A function whose result can be larger than \
+         time counts. {groups}A function whose result can be larger than \
          its arguments (range(), split(), replace(), || and CAST(x AS STRING) of a list or map) and \
          the list of collect_list() are checked before they are built, as is the list of a \
          pattern comprehension [(a)-->(b) | b.name], so the query stops instead of running out \

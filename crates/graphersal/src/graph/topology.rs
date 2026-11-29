@@ -474,6 +474,42 @@ impl<N, E> Topology<N, E> {
             .map(|slot| (slot.node[0], slot.node[1]))
     }
 
+    /// The live vertices from slot `start` on, each with its slot (the scan page of
+    /// `GraphStorage::vertex_scan_page`); skipping to `start` costs nothing.
+    pub(crate) fn node_slots_from(
+        &self,
+        start: usize,
+    ) -> impl Iterator<Item = (usize, NodeIndex, &N)> + '_ {
+        self.nodes
+            .iter()
+            .enumerate()
+            .skip(start)
+            .filter_map(|(i, slot)| slot.weight.as_ref().map(|w| (i, NodeIndex::new(i), w)))
+    }
+
+    /// The live edges from slot `start` on, each with its slot; see [`Self::node_slots_from`].
+    pub(crate) fn edge_slots_from(
+        &self,
+        start: usize,
+    ) -> impl Iterator<Item = (usize, EdgeRef<'_, E>)> + '_ {
+        self.edges
+            .iter()
+            .enumerate()
+            .skip(start)
+            .filter_map(|(i, slot)| {
+                slot.weight.as_ref().map(|weight| {
+                    (
+                        i,
+                        EdgeRef {
+                            index: EdgeIndex::new(i),
+                            node: slot.node,
+                            weight,
+                        },
+                    )
+                })
+            })
+    }
+
     /// The live vertices in slot order, with their indices.
     pub(crate) fn node_references(&self) -> impl Iterator<Item = (NodeIndex, &N)> + '_ {
         self.nodes

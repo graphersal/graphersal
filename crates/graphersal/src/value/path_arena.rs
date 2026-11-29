@@ -113,9 +113,28 @@ impl<S: GraphStorage> PathArena<S> {
     }
 
     /// Number of nodes pushed so far.
-    #[allow(dead_code)]
     pub(crate) fn node_count(&self) -> usize {
         self.len
+    }
+
+    /// Drops every node pushed after the first `len` ([`Self::node_count`] at that point):
+    /// the paged start of a count drops the paths of a finished page, which no traverser refers
+    /// to any more (issue #37), so the arena holds one page, not the whole scan.
+    pub(crate) fn truncate(&mut self, len: usize) {
+        while self.len > len {
+            let Some(chunk) = self.chunks.last_mut() else {
+                break;
+            };
+            if let Some(node) = chunk.pop() {
+                self.value_bytes = self.value_bytes.saturating_sub(
+                    crate::traversal::step::profile::estimate_traverser_value_bytes(&node.value),
+                );
+                self.len -= 1;
+            }
+            if chunk.is_empty() {
+                self.chunks.pop();
+            }
+        }
     }
 
     #[inline]

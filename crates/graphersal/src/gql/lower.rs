@@ -115,9 +115,12 @@
 //! [`Lowered::whole_count`]), which the optimizer's `count_pushdown` answers from the
 //! statistics or an index: `MATCH (n:L) RETURN count(n)` is
 //! `v(labels: ["L"]).count().gql:project("..")`. After a scan of an unconstrained node, one
-//! directed hop with nothing on the edge and an unconstrained node reached, the scan and the
-//! hop become `e()` plus the edge labels: `MATCH ()-[r:T]->() RETURN count(r)` is
-//! `e(labels: ["T"]).count().gql:project("..")`; it reads edges only (`Read` on edges, like
+//! directed hop with nothing on the edge but pushed `has()` conditions and an unconstrained node
+//! reached, the scan and the hop become `e()` plus the edge labels and those conditions:
+//! `MATCH ()-[r:T]->() RETURN count(r)` is `e(labels: ["T"]).count().gql:project("..")`, and
+//! `MATCH ()-[r:T]->() WHERE r.w > 90 RETURN count(r)` is
+//! `e(labels: ["T"]).has("w", P.gt(90)).count().gql:project("..")` (issue #37: a paged scan of
+//! edges, `traversal/source/paged.rs`); it reads edges only (`Read` on edges, like
 //! `g.e().count()`), never the endpoints. Every other aggregation stays `gql:aggregate`
 //! (either direction: a self-loop counts once, every other edge twice; longer patterns,
 //! subquery and `CALL` bodies, writing queries).
@@ -767,8 +770,10 @@ enum CountScan {
     /// The instructions before the aggregation as lowered (a node scan and its filters, hops,
     /// joins, `OPTIONAL MATCH`, `UNWIND`, `WITH`, ...).
     Walk,
-    /// `e()` with these labels (`None`: any edge) in place of the scan and the hop.
-    Edges(Option<Vec<String>>),
+    /// `e()` with these labels (`None`: any edge) in place of the scan and the hop, then the
+    /// hop's pushed `has()` conditions on the edge (issue #37), from the instruction at this
+    /// position (the hop).
+    Edges(Option<Vec<String>>, usize),
 }
 
 /// The lowered query, ready to be emitted onto a source.
@@ -980,12 +985,22 @@ impl<S: GraphStorage> Lowered<S> {
         rest[0] = Instr::CountRow { columns, returning };
         rest.insert(0, Instr::Count);
         let source = match edge {
-            CountScan::Edges(labels) => {
+            CountScan::Edges(labels, hop_at) => {
                 let source = source.e(ArgStrings::None);
-                match labels {
+                let source = match labels {
                     Some(labels) => source.has_label(labels),
                     None => source,
-                }
+                };
+                // The edge's own conditions, on the edge as in the hop.
+                let conditions: Vec<Instr<S>> = match instrs.into_iter().nth(hop_at) {
+                    Some(Instr::Hop(hop)) => hop
+                        .steps
+                        .into_iter()
+                        .filter(|instr| matches!(instr, Instr::Has(..)))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                self.emit_into(source, conditions)
             }
             CountScan::Walk => self.emit_into(source, instrs),
         };
@@ -996,10 +1011,13 @@ impl<S: GraphStorage> Lowered<S> {
     /// first aggregation of the query when it only counts rows ([`Instr::Aggregate`] with
     /// `counting`). Every step before it passes one traverser per row (bulk counted), so the
     /// lazy `count()` gives the aggregation's number without building a row per match:
-    /// - a scan of an unconstrained node, one directed hop with nothing on the edge and an
-    ///   unconstrained node reached (`MATCH ()-[r:T]->() RETURN count(r)`): every edge of the
-    ///   labels is counted exactly once (a self-loop too), so `e().has_label(T).count()` gives
-    ///   the same number: [`CountScan::Edges`] with the hop's labels;
+    /// - a scan of an unconstrained node, one directed hop with nothing on the edge but pushed
+    ///   `has()` conditions and an unconstrained node reached (`MATCH ()-[r:T]->() RETURN
+    ///   count(r)`, `MATCH ()-[r:T]->() WHERE r.w > 90 RETURN count(r)`): every edge of the
+    ///   labels is counted exactly once (a self-loop too), so
+    ///   `e().has_label(T).has("w", P.gt(90)).count()` gives the same number:
+    ///   [`CountScan::Edges`] with the hop's labels (issue #37: the conditions on `e()`, so the
+    ///   paged scan holds a page of edges, never a vertex's whole fan-out);
     /// - any other walk ([`CountScan::Walk`]): `count()` after it, answered from the
     ///   statistics or an index after a node scan and its filters (`count_pushdown`), counted
     ///   lazily after hops (G1 option E).
@@ -1033,13 +1051,18 @@ impl<S: GraphStorage> Lowered<S> {
                 hop_at += 1;
             }
             if let Some(Instr::Hop(hop)) = instrs.get(hop_at) {
+                // The edge may carry pushed `has()` conditions (`WHERE r.w > 90`, `{w: 5}`):
+                // they read the edge only, so `e()` checks them on the same edges (issue #37).
                 let plain = hop.quantifier.is_none()
                     && hop.inner.is_none()
                     && matches!(hop.direction, EdgeDirection::Right | EdgeDirection::Left)
-                    && hop.steps.iter().all(unlabelled)
+                    && hop
+                        .steps
+                        .iter()
+                        .all(|instr| unlabelled(instr) || matches!(instr, Instr::Has(..)))
                     && instrs[hop_at + 1..at].iter().all(unlabelled);
                 if plain {
-                    return Some((CountScan::Edges(hop.labels.clone()), at));
+                    return Some((CountScan::Edges(hop.labels.clone(), hop_at), at));
                 }
             }
         }
