@@ -259,6 +259,7 @@ mod simple_steps_tests;
 mod single_file_store_tests;
 mod source_count_pushdown_tests;
 mod source_group_count_pushdown_tests;
+mod source_range_pushdown_tests;
 mod source_step_tests;
 mod start_filter_pushdown_tests;
 mod statistics_tests;

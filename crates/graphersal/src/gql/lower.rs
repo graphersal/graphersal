@@ -33,7 +33,7 @@
 //! | `RETURN` / `RETURN *` | `gql:project(columns)` (written order, `NULL` columns kept) |
 //! | `DISTINCT` | `gql:distinct()` after `gql:project` (GQL equality, decision C3: `1` and `1.0` are one value, `NULL`s are equal) |
 //! | `ORDER BY` | `gql:order(keys)` after `gql:project` (and `gql:distinct()`): a returned column is read from the row, any other variable through its path label; an alias is read only where the key names it (a substituted `LET` / `WITH` variable of the same name stays the variable). After `gql:aggregate` (a fresh path, no labels before it) a variable a column holds (`WITH p, count(*) AS c ORDER BY p.name`) is read from that column (`Site::ordered`), and a subquery body in a key reaches it through the row label (`as("#w<k>")`, `as("#r")` for `RETURN`, set before `gql:order` only when read) |
-//! | `OFFSET n` / `LIMIT m` | `skip(n)` / `limit(m)`; a `$param` value must be a non-negative integer (checked before the run) |
+//! | `OFFSET n` / `LIMIT m` | `skip(n)` / `limit(m)`; a `$param` value must be a non-negative integer (checked before the run); without aggregation, `DISTINCT` and `ORDER BY` they come before `gql:project` (issue #39: one row per row, so the same slice; directly after a node scan they bound it, `v(labels: ["L"]) [stops after m]`, so the scan stops early) |
 //! | `LET x = expr`, a `WITH` that only projects | no step: the binder substitutes the definition, so the query lowers like the same query written without it (pushdown included) |
 //! | `FILTER cond`, the `WHERE` of a projecting `WITH` | conjuncts like `WHERE`: `has()` / `gql:filter` where their bindings are bound |
 //! | materializing `WITH` (aggregate, `DISTINCT`, `ORDER BY`, `OFFSET`, `LIMIT`; decision C2) | its result pipeline as for `RETURN` (`gql:project`, `gql:distinct()`, `gql:order`, `skip`, `limit`), then its `WHERE` as `gql:filter` on the row map (after `LIMIT`), then `as("#w<k>")` only when a later step reads the row after leaving it |
@@ -3998,7 +3998,26 @@ impl<'q> Lowering<'q> {
         let n = self.bound.bindings.len();
         let aggregated = ops.contains(&ResultOp::Aggregate);
         let mut row_labelled = false;
-        for op in ops {
+        // Issue #39: without an aggregation, `DISTINCT` or `ORDER BY` the row projection maps
+        // one row to one row, so `OFFSET` / `LIMIT` slice the same rows before it: they follow
+        // the pattern directly, where they bound a leading scan (`v(labels: ["L"]) [stops
+        // after k]`), which then stops early, and only the kept rows are projected.
+        let slice_first = !ops.iter().any(|op| {
+            matches!(
+                op,
+                ResultOp::Aggregate | ResultOp::Distinct | ResultOp::Order
+            )
+        });
+        let is_slice = |op: &&ResultOp| matches!(op, ResultOp::Offset(_) | ResultOp::Limit(_));
+        let ordered: Vec<&ResultOp> = if slice_first {
+            ops.iter()
+                .filter(is_slice)
+                .chain(ops.iter().filter(|op| !is_slice(op)))
+                .collect()
+        } else {
+            ops.iter().collect()
+        };
+        for op in ordered {
             match op {
                 ResultOp::Project => {
                     let hooks = Hooks::default();

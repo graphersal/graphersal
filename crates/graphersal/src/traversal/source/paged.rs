@@ -51,9 +51,13 @@ fn page_size<S: GraphStorage>(limit: u64) -> usize {
 /// The position of the step that ends a paged start of `steps` (the top level of a reading
 /// plan), `None` when the plan does not qualify (see the module docs).
 pub(super) fn terminal<'g, S: GraphStorage + 'g>(steps: &mut [GraphStep<'g, S>]) -> Option<usize> {
+    // A source bounded by the `limit()`/`range()` after it (`SourceWindow`, issue #39) stops at
+    // its bound by itself; the slice step after it is a barrier anyway, so the start never pages.
     match steps.first() {
         Some(GraphStep::Init(_, init))
-            if !init.is_count_only() && !init.is_group_count_by_label() => {}
+            if !init.is_count_only()
+                && !init.is_group_count_by_label()
+                && init.window().is_none() => {}
         _ => return None,
     }
     for (position, step) in steps.iter_mut().enumerate().skip(1) {
@@ -420,7 +424,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         init: &(dyn crate::traversal::step::GraphStepInit<'g, S> + 'g),
         context: &mut TraverserContext<'_, S>,
     ) -> Option<(GraphNodeType, Option<String>)> {
-        if init.ids().is_some() || init.index_access().is_some() {
+        if init.ids().is_some() || init.index_access().is_some() || init.window().is_some() {
             return None;
         }
         let label = match init.labels() {

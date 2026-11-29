@@ -3669,6 +3669,12 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         // step finds, as in TinkerPop; only the first step of a traversal that
         // receives nothing is a start step.
         let incoming = (physical > 0 || !source.is_empty()).then(|| std::mem::take(source));
+        // The scan bound of the `limit()`/`range()`/`skip()` steps after a start step
+        // (`SourceWindow`, issue #39): the scan stops once it has produced what they can keep.
+        // Mid-traversal it is ignored: the steps slice the cross product.
+        let window = step.window();
+        let mut cursor =
+            crate::traversal::step::WindowCursor::new(window.filter(|_| incoming.is_none()));
         let init_result: (GraphNodeType, &Option<Vec<String>>) = step.process(context);
         let init_labels = step.labels();
         let init_ids = step.ids();
@@ -3890,6 +3896,9 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                     count_out = count;
                 } else if let Some(ids) = init_ids {
                     for id_value in ids {
+                        if cursor.done() {
+                            break;
+                        }
                         if let Some(node_index) =
                             located!(context.storage.get_vertex_by_id(id_value))?
                         {
@@ -3916,6 +3925,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                             {
                                 continue;
                             }
+                            cursor.admit();
                             let v1 = TraverserValue::Vertex(node_index);
                             source.push(Traverser::start(context, v1));
                         }
@@ -3940,6 +3950,9 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                         None => std::borrow::Cow::Borrowed(property_filters),
                     };
                     for node_index in candidates {
+                        if cursor.done() {
+                            break;
+                        }
                         tick_deadline(&mut context.deadline).with_step_frame(
                             || step.get_name(),
                             step_at,
@@ -3954,6 +3967,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                         {
                             continue;
                         }
+                        cursor.admit();
                         let v1 = TraverserValue::Vertex(node_index);
                         source.push(Traverser::start(context, v1));
                     }
@@ -3973,7 +3987,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                                 .map(|label| stats.vertex_label_count(label))
                                 .sum(),
                         };
-                        source.reserve(expected);
+                        source.reserve(window.map_or(expected, |window| window.cap(expected)));
                     }
                     // D5, Bug 2: a vertex carrying more than one requested label must
                     // be pushed exactly once, not once per matching label — otherwise
@@ -3985,8 +3999,11 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                         Some(_) => &labels[..1],
                         None => labels,
                     };
-                    for label in labels {
+                    'scan: for label in labels {
                         for node_index in located!(context.storage.vertices_by_label(label))? {
+                            if cursor.done() {
+                                break 'scan;
+                            }
                             if single.is_none() && !seen.insert(node_index) {
                                 continue;
                             }
@@ -4004,6 +4021,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                             {
                                 continue;
                             }
+                            cursor.admit();
                             let v1 = TraverserValue::Vertex(node_index);
                             source.push(Traverser::start(context, v1));
                         }
@@ -4012,9 +4030,12 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 } else {
                     let v_count = located!(context.storage.vertex_count())?;
                     if property_filters.is_empty() {
-                        source.reserve(v_count);
+                        source.reserve(window.map_or(v_count, |window| window.cap(v_count)));
                     }
                     for node_index in located!(context.storage.vertices())? {
+                        if cursor.done() {
+                            break;
+                        }
                         tick_deadline(&mut context.deadline).with_step_frame(
                             || step.get_name(),
                             step_at,
@@ -4029,6 +4050,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                         {
                             continue;
                         }
+                        cursor.admit();
                         let v1 = TraverserValue::Vertex(node_index);
                         source.push(Traverser::start(context, v1));
                     }
@@ -4203,6 +4225,9 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                     count_out = count;
                 } else if let Some(ids) = init_ids {
                     for id_value in ids {
+                        if cursor.done() {
+                            break;
+                        }
                         if let Some(edge_index) =
                             located!(context.storage.get_edge_by_id(id_value))?
                         {
@@ -4226,6 +4251,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                             {
                                 continue;
                             }
+                            cursor.admit();
                             let v1 = TraverserValue::Edge(edge_index);
                             source.push(Traverser::start(context, v1));
                         }
@@ -4248,6 +4274,9 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                         None => std::borrow::Cow::Borrowed(property_filters),
                     };
                     for edge_index in candidates {
+                        if cursor.done() {
+                            break;
+                        }
                         tick_deadline(&mut context.deadline).with_step_frame(
                             || step.get_name(),
                             step_at,
@@ -4262,13 +4291,17 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                         {
                             continue;
                         }
+                        cursor.admit();
                         let v1 = TraverserValue::Edge(edge_index);
                         source.push(Traverser::start(context, v1));
                     }
                     count_out = source.len();
                 } else if let Some(labels) = init_labels {
-                    for label in labels {
+                    'scan: for label in labels {
                         for edge_index in located!(context.storage.edges_by_label(label))? {
+                            if cursor.done() {
+                                break 'scan;
+                            }
                             tick_deadline(&mut context.deadline).with_step_frame(
                                 || step.get_name(),
                                 step_at,
@@ -4283,6 +4316,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                             {
                                 continue;
                             }
+                            cursor.admit();
                             let v1 = TraverserValue::Edge(edge_index);
                             source.push(Traverser::start(context, v1));
                         }
@@ -4291,9 +4325,12 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 } else {
                     let e_count = located!(context.storage.edge_count())?;
                     if property_filters.is_empty() {
-                        source.reserve(e_count);
+                        source.reserve(window.map_or(e_count, |window| window.cap(e_count)));
                     }
                     for edge_index in located!(context.storage.edges())? {
+                        if cursor.done() {
+                            break;
+                        }
                         tick_deadline(&mut context.deadline).with_step_frame(
                             || step.get_name(),
                             step_at,
@@ -4308,6 +4345,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                         {
                             continue;
                         }
+                        cursor.admit();
                         let v1 = TraverserValue::Edge(edge_index);
                         source.push(Traverser::start(context, v1));
                     }
@@ -4373,6 +4411,17 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             context.profile.rename_current(|name| {
                 access.declined_name(name, element, init_labels, count_only, declined)
             });
+        }
+        // A fused count followed by another `count()` (`g.v().count().count()`): the count
+        // traversers it stands for (one per pass, `fused_factor` passes mid-traversal) are
+        // counted, not their value.
+        if is_count_next_step && count_only {
+            // The profile keeps the elements counted as the fused step's output.
+            let passes = fused_factor.unwrap_or(1);
+            *source = vec![Traverser::start(
+                context,
+                TraverserValue::Computed(bulk::count_property(passes, "count")?, None),
+            )];
         }
         if is_count_next_step && !count_only && !group_count_by_label {
             let materialized = bulk::total_bulk(context, source, "count")?;
@@ -5186,6 +5235,25 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                         }
                     }
                     count_out = 1;
+                    // Another `count()` after this one counts its one traverser
+                    // (`g.v().out().count().count()` is 1), as every other step before a
+                    // fused count folds its output.
+                    if is_count_next_step {
+                        let total = bulk::total_bulk(context, &source, "count")?;
+                        source = vec![
+                            Traverser::start(
+                                context,
+                                TraverserValue::Computed(
+                                    bulk::count_property(
+                                        note_collapsed(&mut collapsed, total),
+                                        "count",
+                                    )?,
+                                    None,
+                                ),
+                            )
+                            .start_path(&mut context.paths, mode)?,
+                        ];
+                    }
                 }
                 GraphStep::Modulator(_, step) => {
                     // A modulator was handed to its step at build time; only a `by()` no step took

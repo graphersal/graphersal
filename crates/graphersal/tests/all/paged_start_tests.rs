@@ -488,3 +488,95 @@ fn a_count_after_a_label_counts() {
         .expect("count");
     assert_eq!(counted, Some(ElementProperty::from(6_i64)));
 }
+
+/// A `count()` after a count (fused into the source, after a hop, after `as()`, after `is()`)
+/// counts the one count traverser: 1, not the count before it.
+#[test]
+fn a_count_after_a_count_is_one() {
+    let graph = GraphSource::tinkerpop_modern();
+    let lock = graph.read();
+    let one = Some(ElementProperty::from(1_i64));
+    let g = || lock.traversal();
+    assert_eq!(g().v(None).count().count().next().expect("count"), one);
+    assert_eq!(
+        g().v(None)
+            .has_label("person")
+            .count()
+            .count()
+            .next()
+            .expect("count"),
+        one
+    );
+    assert_eq!(g().e(None).count().count().next().expect("count"), one);
+    assert_eq!(
+        g().v(None).out(None).count().count().next().expect("count"),
+        one
+    );
+    assert_eq!(
+        g().v(None).count().count().count().next().expect("count"),
+        one
+    );
+    assert_eq!(
+        g().v(None).as_("a").count().count().next().expect("count"),
+        one
+    );
+    assert_eq!(
+        g().inject(vec![1_i64, 2, 3])
+            .count()
+            .count()
+            .next()
+            .expect("count"),
+        one
+    );
+    // The fused step still reports the elements it counted.
+    let profile = g().v(None).count().count().profile().expect("profile");
+    assert_eq!(
+        profile.metrics()[0].counts().traverser_count(),
+        6,
+        "{profile}"
+    );
+}
+
+/// A scan bounded by the `limit()`/`range()` after it (issue #39) is not paged: it stops at its
+/// bound by itself (the profile shows `[stops after n]` with one call), and a count after the
+/// slice is right under a small limit.
+#[test]
+fn a_bounded_scan_stops_at_its_bound_and_is_not_paged() {
+    let graph = knows_graph(2_000, 20_000);
+    let profile = graph
+        .traversal()
+        .with(LIMIT, 1_000_000)
+        .e(None)
+        .has_label("KNOWS")
+        .limit(10)
+        .out_v()
+        .count()
+        .profile()
+        .expect("profile");
+    let source = &profile.metrics()[0];
+    assert!(source.name().ends_with("[stops after 10]"), "{profile}");
+    assert_eq!(source.calls(), 1, "{profile}");
+    assert_eq!(source.counts().traverser_count(), 10, "{profile}");
+    let counted = graph
+        .traversal()
+        .with(LIMIT, 1_000_000)
+        .v(None)
+        .has_label("Person")
+        .range(5, 300)
+        .out(vec!["KNOWS"])
+        .count()
+        .next()
+        .expect("count");
+    assert_eq!(number(counted), 295 * 10);
+    // The same hop without the slice pages, and counts every edge.
+    let counted = graph
+        .traversal()
+        .with(LIMIT, 1_000_000)
+        .v(None)
+        .has_label("Person")
+        .out(vec!["KNOWS"])
+        .count()
+        .next()
+        .expect("count");
+    assert_eq!(number(counted), 20_000);
+}

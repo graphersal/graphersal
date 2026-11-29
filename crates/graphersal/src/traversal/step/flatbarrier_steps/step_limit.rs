@@ -93,6 +93,12 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepLimit {
         }
     }
 
+    fn source_window_part(&self) -> Option<crate::traversal::step::WindowPart> {
+        // A bounded visualizer's limit stays a step of its own: `.profile()` and error frames
+        // mark it as not written by the user.
+        (!self.display).then_some(crate::traversal::step::WindowPart::Limit(self.limit as u64))
+    }
+
     fn clone_box(&self) -> Box<dyn GraphStepFlatBarrier<'g, S> + 'g> {
         Box::new(self.clone())
     }
