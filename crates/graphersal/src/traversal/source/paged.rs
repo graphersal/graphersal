@@ -23,6 +23,17 @@
 //! The profile shows the same steps; a paged step's `Call` column counts its pages, its `In` and
 //! `Out` columns add up over them. A scan that fits one page runs as before (the profile is
 //! unchanged).
+//!
+//! The storage reads a scan once, whichever way it runs (stage E1b: reading the first page and
+//! then the whole scan again doubled the cost of a small filtered count):
+//! - a plain scan followed directly by its `count()` (the source's folded `has()`s checked while
+//!   scanning) is counted while it scans, with no page and no traverser
+//!   (`count_passing`): constant memory, the cheapest form of issue #37's repro; the profile
+//!   records the source once with the matches as its output, as the scan that hands its
+//!   traversers to the `count()` records it;
+//! - a scan the storage knows to fit one page (its element count, a label's count in its
+//!   statistics) is not paged: the start runs as before;
+//! - otherwise the first page is read, and when it ends the scan it runs as the only page.
 
 use super::*;
 use crate::traversal::step::PropertyFilter;
@@ -89,8 +100,76 @@ fn logical_of<'g, S: GraphStorage + 'g>(steps: &[GraphStep<'g, S>], physical: us
         .count()
 }
 
+/// A storage failure as a traverser error.
+fn boxed(error: crate::error::GraphError) -> Box<TraverserError> {
+    Box::new(TraverserError::from(error))
+}
+
+/// One key-position cache per folded filter (see `PropertyFilter::all_vertex_cached`).
+fn key_caches(filters: &[PropertyFilter]) -> Vec<crate::value::property_map::KeyPositionCache> {
+    filters.iter().map(|_| Default::default()).collect()
+}
+
+/// The elements of `scan` that `keep` accepts, counted; the deadline ticked per element.
+fn count_passing<T>(
+    scan: impl Iterator<Item = T>,
+    deadline: &mut Option<crate::Deadline>,
+    mut keep: impl FnMut(T) -> Result<bool, crate::error::GraphError>,
+) -> TraverserResult<u64> {
+    let mut counted: u64 = 0;
+    for element in scan {
+        tick_deadline(deadline)?;
+        if keep(element).map_err(boxed)? {
+            counted += 1;
+        }
+    }
+    Ok(counted)
+}
+
+/// The traversers of the scanned `ids` that `keep` accepts (every one with `all`), without
+/// paths. The page's work is counted against the deadline at once (`tick_n`, which checks it at
+/// each 1 024-unit boundary, as the per-element ticks of the scan do), so the loop that builds
+/// the traversers is the plain push of the unpaged scan.
+fn fill_page<S: GraphStorage, Id: Copy>(
+    context: &mut TraverserContext<'_, S>,
+    ids: &[Id],
+    value: impl Fn(Id) -> TraverserValue<S>,
+    mut keep: impl FnMut(&S, Id) -> Result<bool, crate::error::GraphError>,
+    all: bool,
+) -> TraverserResult<Vec<Traverser<S>>> {
+    context.tick_n(ids.len())?;
+    if all {
+        return Ok(ids
+            .iter()
+            .map(|&id| Traverser::start(context, value(id)))
+            .collect());
+    }
+    let mut page = Vec::new();
+    for &id in ids {
+        if keep(&*context.storage, id).map_err(boxed)? {
+            page.push(Traverser::start(context, value(id)));
+        }
+    }
+    Ok(page)
+}
+
 /// One page of a scan: its traversers and the cursor of the next page (`None`: done).
 type ScanPage<S> = (Vec<Traverser<S>>, Option<usize>);
+
+/// The id buffers the storage fills page by page, kept across the pages of one scan.
+struct PageIds<S: GraphStorage> {
+    vertices: Vec<S::VertexId>,
+    edges: Vec<S::EdgeId>,
+}
+
+impl<S: GraphStorage> PageIds<S> {
+    fn new() -> Self {
+        Self {
+            vertices: Vec::new(),
+            edges: Vec::new(),
+        }
+    }
+}
 
 /// Where the pages come from.
 enum Pages<S: GraphStorage> {
@@ -101,6 +180,7 @@ enum Pages<S: GraphStorage> {
         label: Option<String>,
         next: Option<usize>,
         first: Option<Vec<Traverser<S>>>,
+        ids: PageIds<S>,
     },
     /// The source step ran at once: its output, handed on a page of traversers at a time.
     Chunks(std::vec::IntoIter<Traverser<S>>),
@@ -133,6 +213,32 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         let init_at = at.step(0);
         let mut pages = match Self::scan_of(&**init, context) {
             Some((kind, label)) => {
+                // A plain scan with the `count()` right after it (its folded `has()`s, if any,
+                // checked while scanning) is counted while it scans: no page, no traverser.
+                if terminal == 1 && matches!(steps.get(1), Some(GraphStep::Count(_, _))) {
+                    let counted = Self::stream_count(
+                        steps,
+                        level,
+                        context,
+                        kind,
+                        label.as_deref(),
+                        source_mode,
+                    )?;
+                    return Self::resume_at_count(
+                        steps,
+                        context,
+                        path_modes,
+                        terminal,
+                        counted,
+                        SpanStart::default(),
+                    )
+                    .map(Some);
+                }
+                // A scan the storage knows to fit one page runs as before, unread here.
+                if Self::scan_fits(steps, level, context, kind, label.as_deref(), page_size)? {
+                    return Ok(None);
+                }
+                let mut ids = PageIds::new();
                 match Self::scan_page(
                     steps,
                     level,
@@ -141,14 +247,16 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                     label.as_deref(),
                     (0, page_size),
                     source_mode,
+                    &mut ids,
                 )? {
-                    // A scan that fits one page runs as before.
-                    Some((_, None)) => return Ok(None),
+                    // A first page that ends the scan is not read again: it runs as the one
+                    // page of the paged start.
                     Some((first, next)) => Pages::Storage {
                         kind,
                         label,
                         next,
                         first: Some(first),
+                        ids,
                     },
                     None => Pages::Chunks(Vec::new().into_iter()),
                 }
@@ -210,6 +318,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                     label,
                     next,
                     first,
+                    ids,
                 } => {
                     let started = Instant::now();
                     if is_profile {
@@ -232,6 +341,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                                     label.as_deref(),
                                     (cursor, page_size),
                                     source_mode,
+                                    ids,
                                 )? {
                                     Some((page, after)) => {
                                         *next = after;
@@ -365,28 +475,8 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
 
         if !matches!(terminal_step, Some(GraphStep::FlatBarrier(_, _))) {
             // Resume at the `count()`, which reads the pages' count.
-            let before = steps
-                .iter()
-                .take(terminal)
-                .rposition(|step| !matches!(step, GraphStep::Modulator(_, _)))
-                .unwrap_or(0);
-            let mode = path_mode_at(path_modes, before);
-            let count = Traverser::start(
-                context,
-                TraverserValue::Computed(bulk::count_property(counted, "count")?, None),
-            )
-            .start_path(&mut context.paths, mode)?;
-            return Ok(Some((
-                vec![count],
-                SpanStart {
-                    physical: terminal,
-                    logical: logical_of(steps, terminal),
-                    untracked: mode.is_none(),
-                    counted_in: Some(usize::try_from(counted).unwrap_or(usize::MAX)),
-                    buffer_charge: held.buffer_charge,
-                    values_charge: held.values_charge,
-                },
-            )));
+            return Self::resume_at_count(steps, context, path_modes, terminal, counted, held)
+                .map(Some);
         }
         // Resume after the barrier, with its output as the stream.
         let result = output.take().unwrap_or_default();
@@ -418,6 +508,146 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         )))
     }
 
+    /// The stream and the place the step loop goes on from at the `count()` at `terminal`,
+    /// which reads `counted` as its input (`held`: what the source that ran at once charged).
+    fn resume_at_count(
+        steps: &[GraphStep<'g, S>],
+        context: &mut TraverserContext<'_, S>,
+        path_modes: &[PathMode],
+        terminal: usize,
+        counted: u64,
+        held: SpanStart,
+    ) -> TraverserResult<(Vec<Traverser<S>>, SpanStart)> {
+        let before = steps
+            .iter()
+            .take(terminal)
+            .rposition(|step| !matches!(step, GraphStep::Modulator(_, _)))
+            .unwrap_or(0);
+        let mode = path_mode_at(path_modes, before);
+        let count = Traverser::start(
+            context,
+            TraverserValue::Computed(bulk::count_property(counted, "count")?, None),
+        )
+        .start_path(&mut context.paths, mode)?;
+        Ok((
+            vec![count],
+            SpanStart {
+                physical: terminal,
+                logical: logical_of(steps, terminal),
+                untracked: mode.is_none(),
+                counted_in: Some(usize::try_from(counted).unwrap_or(usize::MAX)),
+                buffer_charge: held.buffer_charge,
+                values_charge: held.values_charge,
+            },
+        ))
+    }
+
+    /// Whether the storage knows that the source's scan (`kind`, `label`) fits one page of
+    /// `size` elements: its element count, or with a label the statistics' count of the label.
+    /// `false` when it does not know (no statistics).
+    fn scan_fits(
+        steps: &[GraphStep<'g, S>],
+        level: Option<&LevelPlan<'g, S>>,
+        context: &TraverserContext<'_, S>,
+        kind: GraphNodeType,
+        label: Option<&str>,
+        size: usize,
+    ) -> TraverserResult<bool> {
+        let storage = &*context.storage;
+        let known = match (kind, label) {
+            (GraphNodeType::Vertex, None) => storage.vertex_count().map(Some),
+            (GraphNodeType::Edge, None) => storage.edge_count().map(Some),
+            (GraphNodeType::Vertex, Some(label)) => storage
+                .statistics()
+                .map(|stats| stats.map(|stats| stats.vertex_label_count(label))),
+            (GraphNodeType::Edge, Some(label)) => storage
+                .statistics()
+                .map(|stats| stats.map(|stats| stats.edge_label_count(label))),
+        };
+        let init_at = LevelAt::TOP.step(0);
+        let known = known.with_step_frame(
+            || steps[0].get_name(),
+            init_at,
+            || plan_frame(steps, level, 0),
+        )?;
+        Ok(known.is_some_and(|count| count <= size))
+    }
+
+    /// Counts the elements of the source's scan (`kind`, `label`) that pass its folded `has()`
+    /// conditions, without a traverser: the source step of a plain scan followed directly by
+    /// `count()`. The profile records the source as one call whose output is the count, as the
+    /// scan that hands its traversers to the `count()` records it.
+    fn stream_count(
+        steps: &[GraphStep<'g, S>],
+        level: Option<&LevelPlan<'g, S>>,
+        context: &mut TraverserContext<'_, S>,
+        kind: GraphNodeType,
+        label: Option<&str>,
+        mode: &PathMode,
+    ) -> TraverserResult<u64> {
+        let Some(GraphStep::Init(_, init)) = steps.first() else {
+            return Ok(0);
+        };
+        let init_at = LevelAt::TOP.step(0);
+        let is_profile = context.strategy.contains(TraversalStrategy::ProfileEnabled);
+        let profile_memory = is_profile && context.profile_type.contains(ProfileType::Memory);
+        context.check_deadline().with_step_frame(
+            || init.get_name(),
+            init_at,
+            || plan_frame(steps, level, 0),
+        )?;
+        let started = Instant::now();
+        if is_profile {
+            context
+                .profile
+                .enter_step(init_at.child, init_at.index, || {
+                    profile_step(&steps[0], mode)
+                });
+        }
+        let alloc_before = AllocSnapshot::capture(profile_memory);
+        let filters = init.property_filters();
+        let mut caches = key_caches(filters);
+        let storage = &*context.storage;
+        let deadline = &mut context.deadline;
+        let counted = match (kind, label) {
+            (GraphNodeType::Vertex, None) => storage.vertices().map_err(boxed).and_then(|scan| {
+                count_passing(scan, deadline, |node| {
+                    PropertyFilter::all_vertex_cached(filters, &mut caches, storage, node)
+                })
+            }),
+            (GraphNodeType::Vertex, Some(label)) => storage
+                .vertices_by_label(label)
+                .map_err(boxed)
+                .and_then(|scan| {
+                    count_passing(scan, deadline, |node| {
+                        PropertyFilter::all_vertex_cached(filters, &mut caches, storage, node)
+                    })
+                }),
+            (GraphNodeType::Edge, None) => storage.edges().map_err(boxed).and_then(|scan| {
+                count_passing(scan, deadline, |edge| {
+                    PropertyFilter::all_edge_cached(filters, &mut caches, storage, edge)
+                })
+            }),
+            (GraphNodeType::Edge, Some(label)) => storage
+                .edges_by_label(label)
+                .map_err(boxed)
+                .and_then(|scan| {
+                    count_passing(scan, deadline, |edge| {
+                        PropertyFilter::all_edge_cached(filters, &mut caches, storage, edge)
+                    })
+                }),
+        }
+        .with_step_frame(|| init.get_name(), init_at, || plan_frame(steps, level, 0))?;
+        if is_profile {
+            let memory = Self::step_memory_metrics(&steps[0], &[], alloc_before, profile_memory);
+            let out = usize::try_from(counted).unwrap_or(usize::MAX);
+            context
+                .profile
+                .exit_step(started.elapsed(), 0, out, 0, memory);
+        }
+        Ok(counted)
+    }
+
     /// The plain scan the source step `init` reads (its element kind and its one label, `None`
     /// for every element), or `None` when it reads ids, an index or several labels.
     fn scan_of(
@@ -446,6 +676,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         label: Option<&str>,
         (cursor, size): (usize, usize),
         mode: &PathMode,
+        buffers: &mut PageIds<S>,
     ) -> TraverserResult<Option<ScanPage<S>>> {
         let Some(GraphStep::Init(_, init)) = steps.first() else {
             return Ok(None);
@@ -459,75 +690,58 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             )
         };
         let filters = init.property_filters();
-        let mut page = Vec::new();
-        let next = match kind {
+        let mut caches = key_caches(filters);
+        let (page, next) = match kind {
             GraphNodeType::Vertex => {
-                let mut ids = Vec::with_capacity(size);
-                let next = match context
-                    .storage
-                    .vertex_scan_page(label, cursor, size, &mut ids)
-                {
+                let ids = &mut buffers.vertices;
+                ids.clear();
+                let next = match context.storage.vertex_scan_page(label, cursor, size, ids) {
                     Ok(next) => next,
                     Err(crate::error::GraphError::Unsupported { .. }) => return Ok(None),
                     Err(error) => return located(error).map(|()| None),
                 };
-                page.reserve(ids.len());
-                for id in ids {
-                    if let Err(error) = tick_deadline(&mut context.deadline) {
-                        return Err(error).with_step_frame(
-                            || init.get_name(),
-                            init_at,
-                            || plan_frame(steps, level, 0),
-                        );
-                    }
-                    let keep = filters.is_empty()
-                        || match PropertyFilter::all_vertex(filters, &*context.storage, id) {
-                            Ok(keep) => keep,
-                            Err(error) => return located(error).map(|()| None),
-                        };
-                    if keep {
-                        page.push(
-                            Traverser::start(context, TraverserValue::Vertex(id))
-                                .start_path(&mut context.paths, mode)?,
-                        );
-                    }
-                }
-                next
+                let page = fill_page(
+                    context,
+                    ids,
+                    TraverserValue::Vertex,
+                    |storage, id| {
+                        PropertyFilter::all_vertex_cached(filters, &mut caches, storage, id)
+                    },
+                    filters.is_empty(),
+                );
+                (page, next)
             }
             GraphNodeType::Edge => {
-                let mut ids = Vec::with_capacity(size);
-                let next = match context
-                    .storage
-                    .edge_scan_page(label, cursor, size, &mut ids)
-                {
+                let ids = &mut buffers.edges;
+                ids.clear();
+                let next = match context.storage.edge_scan_page(label, cursor, size, ids) {
                     Ok(next) => next,
                     Err(crate::error::GraphError::Unsupported { .. }) => return Ok(None),
                     Err(error) => return located(error).map(|()| None),
                 };
-                page.reserve(ids.len());
-                for id in ids {
-                    if let Err(error) = tick_deadline(&mut context.deadline) {
-                        return Err(error).with_step_frame(
-                            || init.get_name(),
-                            init_at,
-                            || plan_frame(steps, level, 0),
-                        );
-                    }
-                    let keep = filters.is_empty()
-                        || match PropertyFilter::all_edge(filters, &*context.storage, id) {
-                            Ok(keep) => keep,
-                            Err(error) => return located(error).map(|()| None),
-                        };
-                    if keep {
-                        page.push(
-                            Traverser::start(context, TraverserValue::Edge(id))
-                                .start_path(&mut context.paths, mode)?,
-                        );
-                    }
-                }
-                next
+                let page = fill_page(
+                    context,
+                    ids,
+                    TraverserValue::Edge,
+                    |storage, id| {
+                        PropertyFilter::all_edge_cached(filters, &mut caches, storage, id)
+                    },
+                    filters.is_empty(),
+                );
+                (page, next)
             }
         };
+        let mut page =
+            page.with_step_frame(|| init.get_name(), init_at, || plan_frame(steps, level, 0))?;
+        // A path recorded from the source on: one node per traverser, after the page is built.
+        if matches!(mode, PathMode::Full) {
+            for traverser in page.iter_mut() {
+                traverser.path =
+                    context
+                        .paths
+                        .push(PathRef::NONE, traverser.value.clone(), None)?;
+            }
+        }
         Ok(Some((page, next)))
     }
 }
