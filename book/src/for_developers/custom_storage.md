@@ -118,6 +118,19 @@ the Divan bench before the change). The conformance suite has a storage that fai
 groups on purpose (`graphersal-storage-tests`, `failing`: element scans, property reads,
 adjacency, the unit clock, and the methods beyond single elements).
 
+**Paged scans** (optional). `vertex_scan_page` / `edge_scan_page` hand a scan out in pages:
+at most `max` handles from a cursor (`0` starts it), answering the cursor of the next page or
+`None` when the scan is done; without a label the pages hold every element of
+`vertices()`/`edges()`, with one every element of `vertices_by_label`/`edges_by_label`, each
+once, while the storage does not change (the cursor is the storage's own number, only it reads
+it). The engine pages the source scan of a reading query through them, so a filter or an
+expansion followed by a count or a GQL aggregation holds one page instead of every scanned
+element ([Memory Inspection](../users_guide/memory_and_profiling.md#paged-starts), issue #37).
+The default answers `GraphError::Unsupported`: the engine then scans at once as before, which
+is correct and only holds more. Override them when your storage can resume a scan cheaply
+(`TraversalGraph` pages a label's member list and its slots; the shipped `&G`, `&mut G`,
+`Box<G>` and `Arc<TraversalGraph>` impls and `Forwarding` forward them).
+
 Units and transactions come for free: the `Transactional` extension trait (`transaction`,
 `transaction_with`, `dry_run`) is implemented for every `GraphStorage` on top of the trait's
 unit methods. `dry_run` needs `change_capture`.

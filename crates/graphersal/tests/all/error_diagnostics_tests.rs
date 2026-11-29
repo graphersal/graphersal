@@ -9166,6 +9166,55 @@ mod gql {
         );
     }
 
+    /// `traversal.max_materialized_bytes` exceeded by a grouping GQL query (issue #37): an
+    /// aggregation with keys holds one entry per group, so the help names grouping by a key
+    /// with many distinct values as the cause, with runnable examples, before the GQL advice; an
+    /// aggregation without keys does not get that sentence.
+    #[test]
+    fn gql_grouping_over_the_materialization_limit_names_the_groups() {
+        let (err, _) = gql_failure(|g| {
+            g.with("traversal.max_materialized_bytes", 1_000)
+                .gql("MATCH (p:person)-->() RETURN p.name, count(*) AS d")
+                .to_list()
+        });
+        match err.root_cause() {
+            TraverserError::ResourceLimitExceeded { limit, .. } => {
+                assert_eq!(limit, "traversal.max_materialized_bytes")
+            }
+            other => panic!("expected the limit error, got {other}"),
+        }
+        let help = err.help().expect("help");
+        assert!(
+            help.starts_with(
+                "The gql() query held more memory at once than \
+                 'traversal.max_materialized_bytes' allows (1000 bytes); it reached "
+            ),
+            "{help}"
+        );
+        assert!(
+            help.contains(
+                "Memory a step frees is given back, so only what is held at the same time \
+                 counts. An aggregation holds one entry per group (its key, its first row and \
+                 its counters), never the matched rows themselves: grouping by a key with many \
+                 distinct values, such as one group per vertex in g.gql(\"MATCH \
+                 (p:person)-->() RETURN p.name, count(*) AS d\"), holds one entry per value. \
+                 Group by fewer distinct values, or narrow the pattern before it groups, as in \
+                 g.gql(\"MATCH (p:person)-->() WHERE p.age > 30 RETURN p.name, count(*) AS \
+                 d\"). A function whose result can be larger"
+            ),
+            "{help}"
+        );
+        assert_examples_run(&help);
+        // Without keys there are no groups to name.
+        let (err, _) = gql_failure(|g| {
+            g.with("traversal.max_materialized_bytes", 1_000)
+                .gql("MATCH (p) RETURN count(range(1, 100000)) AS c")
+                .to_list()
+        });
+        let help = err.help().expect("help");
+        assert!(!help.contains("one entry per group"), "{help}");
+    }
+
     /// A value a GQL function or `collect_list()` would build over
     /// `traversal.max_materialized_bytes` is the resource-limit error (not a GQL root cause:
     /// the limit and its option are the engine's), with advice on the GQL query instead of

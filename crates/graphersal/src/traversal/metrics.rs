@@ -288,7 +288,9 @@ impl Metrics {
     }
 
     /// How many times the step completed: `1` for a top-level step, once per traverser (or per
-    /// batch) for a step inside a child traversal; `0` for a step that failed on its first call.
+    /// batch) for a step inside a child traversal, once per page for a step of a paged start
+    /// (a count or GQL aggregation over a large scan, issue #37); `0` for a step that failed on
+    /// its first call.
     pub fn calls(&self) -> u64 {
         self.calls
     }

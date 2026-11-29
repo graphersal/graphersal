@@ -169,21 +169,21 @@ impl<'g, S: GraphStorage + 'g> StepGqlAggregate<'g, S> {
         self.calls.iter().map(AggregateCall::accumulator).collect()
     }
 
-    /// `bulk.max_expansion` over the input when a `collect_list` repeats values by their bulk,
-    /// as `group()` checks it for its value lists.
+    /// Whether a `collect_list` repeats values by their bulk.
+    fn repeats(&self) -> bool {
+        self.calls
+            .iter()
+            .any(|call| call.aggregate == Aggregate::CollectList && !call.distinct)
+    }
+
+    /// `bulk.max_expansion` over the input so far (`total`, its bulk) when a `collect_list`
+    /// repeats values by their bulk ([`Self::repeats`]), as `group()` checks it for its value
+    /// lists.
     fn check_expansion(
         &self,
-        context: &mut TraverserContext<'_, S>,
-        source: &[Traverser<S>],
+        context: &TraverserContext<'_, S>,
+        total: u64,
     ) -> TraverserResult<()> {
-        let repeats = self
-            .calls
-            .iter()
-            .any(|call| call.aggregate == Aggregate::CollectList && !call.distinct);
-        if !repeats || !context.bulk_active {
-            return Ok(());
-        }
-        let total = bulk::total_bulk(context, source, "gql:aggregate")?;
         let limit = context.options.bulk_max_expansion;
         if total > limit {
             return Err(Box::new(TraverserError::BulkExpansionLimit {
@@ -220,6 +220,210 @@ impl<'g, S: GraphStorage + 'g> StepGqlAggregate<'g, S> {
         context.check_memory(bytes)?;
         context.memory.charge(bytes);
         Ok(())
+    }
+}
+
+/// The groups of one `gql:aggregate` run, fed a page of rows at a time
+/// ([`GraphStepFlatBarrier::feed`]; `process` is one page): only the groups are held (each
+/// group's key, its first row and its accumulators), never the rows, so a paged plan's memory
+/// grows with the number of groups, not with the matches (issue #37).
+struct AggregateFeed<'s, 'g, S: GraphStorage + 'g> {
+    step: &'s StepGqlAggregate<'g, S>,
+    groups: IndexMap<Vec<GroupKey<GqlElement<S>>>, Group<S>, FnvBuildHasher>,
+    /// The key of the current row, reused: stored only when it starts a new group.
+    key: Vec<GroupKey<GqlElement<S>>>,
+    /// The bulk seen so far, for `bulk.max_expansion` of a repeating `collect_list`.
+    total_bulk: u64,
+    /// What the groups charged to the run's estimated memory (released by `finish`).
+    charged: u64,
+}
+
+impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
+    fn new(step: &'s StepGqlAggregate<'g, S>) -> Self {
+        Self {
+            step,
+            groups: IndexMap::default(),
+            key: Vec::with_capacity(step.grouping.len()),
+            total_bulk: 0,
+            charged: 0,
+        }
+    }
+
+    /// The estimated bytes one new group holds: its entry, its key values, its first row and
+    /// its accumulators (their own lists are checked by `check_lists`).
+    fn group_bytes(&self) -> u64 {
+        let entry = std::mem::size_of::<(Vec<GroupKey<GqlElement<S>>>, Group<S>)>();
+        let key = self.step.grouping.len() * std::mem::size_of::<GroupKey<GqlElement<S>>>();
+        let accumulators =
+            self.step.calls.len() * std::mem::size_of::<Accumulator<GqlElement<S>>>();
+        (entry + key + accumulators) as u64
+    }
+
+    fn add_rows(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        let step = self.step;
+        if step.repeats() && context.bulk_active {
+            self.total_bulk = self.total_bulk.saturating_add(bulk::total_bulk(
+                context,
+                &source,
+                "gql:aggregate",
+            )?);
+            step.check_expansion(context, self.total_bulk)?;
+        }
+        let failed = |error| Box::new(eval_error(&step.query, error));
+        let group_bytes = self.group_bytes();
+        let mut added: u64 = 0;
+        for traverser in source {
+            context.tick()?;
+            let mut answers = SubqueryAnswers::default();
+            self.key.clear();
+            for &column in step.grouping.iter() {
+                let Some(expr) = step.columns.get(column) else {
+                    continue;
+                };
+                // A limit error the row kept (a refused `Env::reserve`) wins over the
+                // evaluator's fallback error (`SubqueryHost::evaluate`).
+                let value = step.host.evaluate(
+                    context,
+                    &traverser,
+                    &step.bindings,
+                    &mut answers,
+                    |row| expr.eval(row),
+                )?;
+                self.key.push(GroupKey(value.map_err(failed)?));
+            }
+            let index = match self.groups.get_index_of(self.key.as_slice()) {
+                Some(index) => index,
+                None => {
+                    let group = Group {
+                        first: traverser.clone(),
+                        accumulators: step.fresh(),
+                    };
+                    added = added.saturating_add(group_bytes);
+                    self.groups
+                        .insert_full(std::mem::take(&mut self.key), group)
+                        .0
+                }
+            };
+            if let Some((_, group)) = self.groups.get_index_mut(index) {
+                for (call, accumulator) in step.calls.iter().zip(group.accumulators.iter_mut()) {
+                    // The argument is evaluated before anything is added, so a row stopped at
+                    // a subquery adds nothing before it runs again.
+                    let added = step.host.evaluate(
+                        context,
+                        &traverser,
+                        &step.bindings,
+                        &mut answers,
+                        |row| call.add(accumulator, row, traverser.bulk),
+                    )?;
+                    added.map_err(failed)?;
+                }
+            }
+        }
+        // The new groups are held until the end: charged, then checked with everything else
+        // the run holds (the rows of this page are given back by the caller).
+        if added > 0 {
+            context.memory.charge(added);
+            self.charged = self.charged.saturating_add(added);
+        }
+        context.check_memory_boundary()
+    }
+
+    fn finish_groups(
+        mut self,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        let step = self.step;
+        let failed = |error| Box::new(eval_error(&step.query, error));
+        if self.groups.is_empty() && step.grouping.is_empty() {
+            // No input and no keys: one row of the empty aggregates; every variable is NULL.
+            let first = Traverser::start(
+                context,
+                TraverserValue::Computed(ElementProperty::Null, None),
+            );
+            self.groups.insert(
+                Vec::new(),
+                Group {
+                    first,
+                    accumulators: step.fresh(),
+                },
+            );
+        }
+        step.check_lists(context, &self.groups)?;
+
+        let mode = context.path_mode.clone();
+        let mut output = Vec::with_capacity(self.groups.len());
+        for (_, group) in std::mem::take(&mut self.groups) {
+            context.tick()?;
+            let results = group
+                .accumulators
+                .into_iter()
+                .map(Accumulator::finish)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(failed)?;
+            let values = {
+                let mut answers = SubqueryAnswers::default();
+                let mut values = Vec::with_capacity(step.columns.len());
+                for expr in step.columns.iter() {
+                    let value = step.host.evaluate(
+                        context,
+                        &group.first,
+                        &step.bindings,
+                        &mut answers,
+                        |row| match expr.as_variable() {
+                            Some(slot) => Ok(match row.bound(slot) {
+                                Some(value) => value.into_owned(),
+                                None => TraverserValue::Computed(ElementProperty::Null, None),
+                            }),
+                            None => expr
+                                .eval(&WithAggregates {
+                                    env: row,
+                                    results: &results,
+                                })
+                                .map(into_traverser_value),
+                        },
+                    )?;
+                    values.push(value.map_err(failed)?);
+                }
+                values
+            };
+            if step.returning {
+                for value in &values {
+                    check_returned(context, value)?;
+                }
+            }
+            let traverser = Traverser::start(
+                context,
+                TraverserValue::Record {
+                    keys: Arc::clone(&step.keys),
+                    values,
+                },
+            );
+            output.push(traverser.start_path(&mut context.paths, &mode)?);
+        }
+        context.memory.release(self.charged);
+        context.check_deadline()?;
+        Ok(Some(output))
+    }
+}
+
+impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for AggregateFeed<'s, 'g, S> {
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        self.add_rows(context, source)
+    }
+
+    fn finish(
+        self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        self.finish_groups(context)
     }
 }
 
@@ -357,124 +561,13 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepGqlAggregate<
         context: &mut TraverserContext<'_, S>,
         source: Vec<Traverser<S>>,
     ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
-        self.check_expansion(context, &source)?;
-        let failed = |error| Box::new(eval_error(&self.query, error));
-        let mut groups: IndexMap<Vec<GroupKey<GqlElement<S>>>, Group<S>, FnvBuildHasher> =
-            IndexMap::default();
-        // The key of the current row, reused: stored only when it starts a new group.
-        let mut key: Vec<GroupKey<GqlElement<S>>> = Vec::with_capacity(self.grouping.len());
-        for traverser in source {
-            context.tick()?;
-            let mut answers = SubqueryAnswers::default();
-            key.clear();
-            for &column in self.grouping.iter() {
-                let Some(expr) = self.columns.get(column) else {
-                    continue;
-                };
-                // A limit error the row kept (a refused `Env::reserve`) wins over the
-                // evaluator's fallback error (`SubqueryHost::evaluate`).
-                let value = self.host.evaluate(
-                    context,
-                    &traverser,
-                    &self.bindings,
-                    &mut answers,
-                    |row| expr.eval(row),
-                )?;
-                key.push(GroupKey(value.map_err(failed)?));
-            }
-            let index = match groups.get_index_of(key.as_slice()) {
-                Some(index) => index,
-                None => {
-                    let group = Group {
-                        first: traverser.clone(),
-                        accumulators: self.fresh(),
-                    };
-                    groups.insert_full(std::mem::take(&mut key), group).0
-                }
-            };
-            if let Some((_, group)) = groups.get_index_mut(index) {
-                for (call, accumulator) in self.calls.iter().zip(group.accumulators.iter_mut()) {
-                    // The argument is evaluated before anything is added, so a row stopped at
-                    // a subquery adds nothing before it runs again.
-                    let added = self.host.evaluate(
-                        context,
-                        &traverser,
-                        &self.bindings,
-                        &mut answers,
-                        |row| call.add(accumulator, row, traverser.bulk),
-                    )?;
-                    added.map_err(failed)?;
-                }
-            }
-        }
-        if groups.is_empty() && self.grouping.is_empty() {
-            // No input and no keys: one row of the empty aggregates; every variable is NULL.
-            let first = Traverser::start(
-                context,
-                TraverserValue::Computed(ElementProperty::Null, None),
-            );
-            groups.insert(
-                Vec::new(),
-                Group {
-                    first,
-                    accumulators: self.fresh(),
-                },
-            );
-        }
-        self.check_lists(context, &groups)?;
+        let mut feed = AggregateFeed::new(self);
+        feed.add_rows(context, source)?;
+        feed.finish_groups(context)
+    }
 
-        let mode = context.path_mode.clone();
-        let mut output = Vec::with_capacity(groups.len());
-        for (_, group) in groups {
-            context.tick()?;
-            let results = group
-                .accumulators
-                .into_iter()
-                .map(Accumulator::finish)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(failed)?;
-            let values = {
-                let mut answers = SubqueryAnswers::default();
-                let mut values = Vec::with_capacity(self.columns.len());
-                for expr in self.columns.iter() {
-                    let value = self.host.evaluate(
-                        context,
-                        &group.first,
-                        &self.bindings,
-                        &mut answers,
-                        |row| match expr.as_variable() {
-                            Some(slot) => Ok(match row.bound(slot) {
-                                Some(value) => value.into_owned(),
-                                None => TraverserValue::Computed(ElementProperty::Null, None),
-                            }),
-                            None => expr
-                                .eval(&WithAggregates {
-                                    env: row,
-                                    results: &results,
-                                })
-                                .map(into_traverser_value),
-                        },
-                    )?;
-                    values.push(value.map_err(failed)?);
-                }
-                values
-            };
-            if self.returning {
-                for value in &values {
-                    check_returned(context, value)?;
-                }
-            }
-            let traverser = Traverser::start(
-                context,
-                TraverserValue::Record {
-                    keys: Arc::clone(&self.keys),
-                    values,
-                },
-            );
-            output.push(traverser.start_path(&mut context.paths, &mode)?);
-        }
-        context.check_deadline()?;
-        Ok(Some(output))
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
+        Some(Box::new(AggregateFeed::new(self)))
     }
 
     fn path_requirement(&self) -> PathRequirement {

@@ -515,6 +515,58 @@ that doesn't opt in, stay exactly zero-cost. `ProfileType::Memory` gates a furth
 `alloc-tracking` build, a query profiled without `ProfileType::Memory` (or not profiled at all)
 skips `AllocSnapshot::capture`/`step_memory_metrics` completely for every step.
 
+## Paged starts
+
+The engine runs a traversal one step at a time, each step over its whole input. A count over a
+filtered or expanded scan would therefore hold every scanned element and every match at once:
+`g.e().has_label("KNOWS").has("w", P.gt(90)).count()` held all `KNOWS` edges, and failed under
+the default `traversal.max_materialized_bytes` on 10 million edges (issue #37). The start of a
+reading query runs **page by page** instead when it is a source step (`v()`, `e()`) followed only
+by steps that treat each traverser on its own (filters such as `has()`, `has_label()`,
+`where()`, `is()`; maps; `as()`; expansions such as `out()`, `in_e()`, `in_v()`; GQL's
+`gql:filter`), and that run ends in a `count()` or in a GQL aggregation (`gql:aggregate`). The
+storage hands the scan out a page at a time, each page runs through those steps, and only the
+count (or the aggregation's groups) is kept between pages. A page holds a 256th of
+`traversal.max_materialized_bytes` in traversers, at least 256 and at most 16 384 elements
+(16 384 under the default 1 GiB, 256 under 1 MB): a smaller limit gets smaller pages, a larger one
+fewer page boundaries. A step with a write or a side effect (`aggregate()`, `side_effect()`, a
+mutation), a barrier (`dedup()`, `order()`, `limit()`, `fold()`, a lazy merge point between two
+expansions) or a branching step that reads the whole stream ends the paged start; then the query
+runs as before.
+
+```rhai,graph=modern
+g.e().has_label("knows").has("weight", P.gt(0.6)).count().profile()
+```
+
+The profile shows the same steps. In a paged start the `Call` column counts a step's pages and
+`In`/`Out` add up over them; the `count()` after it runs once with the total as its input. A
+scan that fits one page (the 6 vertices of the modern graph above) runs as before, one call per
+step. Measured on a synthetic graph (persons with `id` and `age`, `KNOWS` edges with an integer
+`w`, the `graphersal` command line's tracked allocator, debug build, one run each):
+
+| Peak memory, 20 000 / 200 000 edges | before (fails under 1 MB) | paged, default 1 GiB | paged, under 1 MB |
+|---|---|---|---|
+| `g.e().has_label("KNOWS").has("w", P.gt(90)).count()` | 2.5 / 20 MiB | 1.3 / 1.3 MiB | 21.7 / 21.7 KiB |
+| `MATCH ()-[r:KNOWS]->() WHERE r.w > 90 RETURN count(r)` | 1.5 / 20 MiB | 1.3 / 1.3 MiB | 21.7 / 21.7 KiB |
+| `MATCH (a:Person)-[:KNOWS]->(b:Person) WHERE a.age > b.age RETURN count(*)` | 1.7 / 21.9 MiB | 1.7 / 21.5 MiB | 347 / 347 KiB |
+| `MATCH (p:Person)-[:KNOWS]->() RETURN p.id, count(*) AS d ORDER BY d DESC LIMIT 10` | 1.7 / 21.9 MiB | 1.7 / 21.5 MiB | fails at 1.08 MB (its groups) |
+
+Under the default limit a page holds 16 384 elements, so the join and the grouping over 2 000 or
+20 000 persons run in one or two pages: the same as before at this size, bounded by the page on a
+larger graph. Under 1 MB the pages hold 256 elements and the counts stay at the same peak at
+both sizes. The last query groups by person, one group per person, which it holds whatever the
+paging (see below).
+
+What a paged start still holds: one page of the source (and, after an expansion, the page's
+fan-out: a page of 256 vertices of degree 10 is 2 560 traversers) with the paths it records, the
+count, and for a GQL aggregation one entry per group (its key, its first row, its counters). An aggregation that groups by a key
+with many distinct values (`MATCH (p:Person)-[:KNOWS]->() RETURN p.id, count(*) AS d`, one group
+per person) therefore needs memory in proportion to its groups, never to its rows; when that is
+over the limit, the error's help names grouping by many keys as the cause. A storage that does
+not page its scans ([Custom Storages](../for_developers/custom_storage.md)) or a source that is
+not a plain scan (ids, an index lookup, several labels) runs its scan at once and hands its output
+on in pieces, so the steps after it still hold a page at a time.
+
 ## The `Bulk` column
 
 When equal traversers were merged (`barrier()`, the `repeat()` frontier, the optimizer's

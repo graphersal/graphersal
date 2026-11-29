@@ -161,6 +161,30 @@ impl GraphStorage for Forwarding {
             GraphStorage::edges_by_label(&self.0, label)?.map(ForwardEdgeId),
         ))
     }
+    fn vertex_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<ForwardVertexId>,
+    ) -> Result<Option<usize>, GraphError> {
+        let mut page = Vec::new();
+        let next = GraphStorage::vertex_scan_page(&self.0, label, cursor, max, &mut page)?;
+        out.extend(page.into_iter().map(ForwardVertexId));
+        Ok(next)
+    }
+    fn edge_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<ForwardEdgeId>,
+    ) -> Result<Option<usize>, GraphError> {
+        let mut page = Vec::new();
+        let next = GraphStorage::edge_scan_page(&self.0, label, cursor, max, &mut page)?;
+        out.extend(page.into_iter().map(ForwardEdgeId));
+        Ok(next)
+    }
     fn statistics(&self) -> Result<Option<&GraphStatistics>, GraphError> {
         GraphStorage::statistics(&self.0)
     }

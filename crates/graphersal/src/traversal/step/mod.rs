@@ -2409,6 +2409,22 @@ pub(crate) trait GraphStepBarrier<'g, S: GraphStorage + 'g>:
     fn clone_box(&self) -> Box<dyn GraphStepBarrier<'g, S> + 'g>;
 }
 
+/// A reducing barrier fed in pieces ([`GraphStepFlatBarrier::feed`]): [`Self::add`] per page of
+/// input, then [`Self::finish`] once, which answers what `process` of the whole input answers.
+pub(crate) trait BarrierFeed<'g, S: GraphStorage + 'g> {
+    /// Adds one page of input.
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()>;
+    /// The result of every page added.
+    fn finish(
+        self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>>;
+}
+
 pub(crate) trait GraphStepFlatBarrier<'g, S: GraphStorage + 'g>:
     Send + Sync + fmt::Display
 {
@@ -2417,6 +2433,14 @@ pub(crate) trait GraphStepFlatBarrier<'g, S: GraphStorage + 'g>:
         context: &mut TraverserContext<'_, S>,
         source: Vec<Traverser<S>>,
     ) -> TraverserResult<Option<Vec<Traverser<S>>>>;
+    /// The same reduction fed in pieces: `Some` for a reducing barrier whose result does not
+    /// depend on how its input is cut (`gql:aggregate`), so the paged start of a plan
+    /// (`traversal/source/paged.rs`, issue #37) hands it one page of rows at a time and holds
+    /// only its state (the groups), never every row. `None` (the default): it needs the whole
+    /// stream.
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
+        None
+    }
     /// This step as a slice that bounds the scan of a leading `v()`/`e()` before it (`limit(n)`,
     /// a valid `range(low, high)`, `skip(n)`; read by the `source_filter_pushdown` rule, the step
     /// stays). Default: none.

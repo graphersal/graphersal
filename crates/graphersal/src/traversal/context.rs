@@ -118,6 +118,10 @@ pub(crate) struct TraverserContext<'a, S: GraphStorage> {
     /// effects; `false` until known). Only then does a `within` index over a side effect hash a
     /// lazily read property value by its value: it cannot change during the run.
     pub(crate) reads_only: bool,
+    /// The position of the step that ends the paged start of the top-level plan (a `count()` or
+    /// a reducing barrier that takes its input in pieces), set by `execute_steps` when the
+    /// plan qualifies, taken by the top-level step loop (`traversal/paged.rs`, issue #37).
+    pub(crate) paged_terminal: Option<usize>,
     /// Whether a merge actually merged something. Invariant: no traverser has a bulk above 1
     /// unless this is `true`, so count and expansion fast paths may use `len()` while it is
     /// `false`.
@@ -249,6 +253,7 @@ impl<'a, S: GraphStorage> TraverserContext<'a, S> {
             loop_persist: false,
             bulk_merge: false,
             reads_only: false,
+            paged_terminal: None,
             bulk_active: false,
             sack_merge: None,
             bulk_one: false,
