@@ -77,10 +77,10 @@ def test_int_param_outside_int64_is_rejected():
     assert graph.execute("params.n", params={"n": 2**63 - 1}) == 2**63 - 1
 
 
-def test_dict_param_is_rejected_naming_the_key():
+def test_dict_param_with_non_str_key_is_rejected_naming_the_key():
     graph = graphersal.Graph()
-    with pytest.raises(graphersal.GraphersalError, match=r"params\['d'\]"):
-        graph.execute("params.d", params={"d": {"a": 1}})
+    with pytest.raises(graphersal.GraphersalError, match=r"params\['d'\].*dict keys must be str"):
+        graph.execute("params.d", params={"d": {1: "a"}})
 
 
 def test_non_string_param_key_raises_type_error():
