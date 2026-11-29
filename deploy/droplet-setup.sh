@@ -3,6 +3,8 @@
 #   graphersal.dev        the book (mdBook output), plus /schema/v1 (the schema meta-schema)
 #   play.graphersal.dev   the WebAssembly playground
 #   memory.graphersal.dev the graphersal-memory site (a static page; noindex while it is a draft)
+#   server.graphersal.dev the graphersal-server site: its promo page at /, its book at /docs/
+#                         (deployed from the graphersal-server repository: its deploy/README.md)
 #   www.*, graphersal.com, graphersal.org   permanent redirects to https://graphersal.dev
 #
 # Paste it into "Startup Scripts" (user data) when creating the droplet (Ubuntu 24.04 LTS, with an
@@ -23,6 +25,7 @@ LETSENCRYPT_EMAIL=""
 PRIMARY="graphersal.dev"
 PLAY="play.graphersal.dev"
 MEMORY="memory.graphersal.dev"
+SERVER="server.graphersal.dev"
 REDIRECTS="www.graphersal.dev graphersal.com www.graphersal.com graphersal.org www.graphersal.org"
 WEB_ROOT="/var/www/graphersal"
 DEPLOY_USER="deploy"
@@ -87,8 +90,9 @@ if [ -f /root/.ssh/authorized_keys ]; then
 fi
 
 # --- web root with placeholder pages until the first deploy -------------------------------------
-install -d -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$WEB_ROOT" "$WEB_ROOT/book" "$WEB_ROOT/play" "$WEB_ROOT/schema" "$WEB_ROOT/memory"
-for site in book play memory; do
+install -d -o "$DEPLOY_USER" -g "$DEPLOY_USER" "$WEB_ROOT" "$WEB_ROOT/book" "$WEB_ROOT/play" "$WEB_ROOT/schema" "$WEB_ROOT/memory" \
+  "$WEB_ROOT/server" "$WEB_ROOT/server/docs"
+for site in book play memory server; do
   if [ ! -e "$WEB_ROOT/$site/index.html" ]; then
     printf '<!doctype html><meta charset="utf-8"><title>Graphersal</title><p>Graphersal: coming soon.</p>\n' \
       > "$WEB_ROOT/$site/index.html"
@@ -171,6 +175,34 @@ server {
 }
 EOF
 ln -sf /etc/nginx/sites-available/graphersal-memory /etc/nginx/sites-enabled/graphersal-memory
+# The graphersal-server site: its own file and its own certificate (graphersal-certs), as the
+# memory site; the same as graphersal-server's deploy/nginx-graphersal-server.conf.
+cat > /etc/nginx/sites-available/graphersal-server <<EOF
+server {
+    listen 80;
+    listen [::]:80;
+    server_name $SERVER;
+    root $WEB_ROOT/server;
+
+    # Pages and every unversioned file: revalidated on each load. Fonts and images: a week.
+    location ~* \.(woff2?|ttf|otf|eot|png|jpe?g|svg|webp|ico)\$ {
+        add_header Cache-Control "public, max-age=604800";
+    }
+    location = /docs {
+        return 301 /docs/;
+    }
+    location /docs/ {
+        add_header Cache-Control "no-cache";
+        try_files \$uri \$uri/ =404;
+        error_page 404 /docs/404.html;
+    }
+    location / {
+        add_header Cache-Control "no-cache";
+        try_files \$uri \$uri/ =404;
+    }
+}
+EOF
+ln -sf /etc/nginx/sites-available/graphersal-server /etc/nginx/sites-enabled/graphersal-server
 rm -f /etc/nginx/sites-enabled/default
 # compress text; .wasm too (nginx leaves it out by default)
 cat > /etc/nginx/conf.d/graphersal-gzip.conf <<'EOF'
@@ -219,6 +251,14 @@ if [ -n "\$ip4" ] && [ "\$a" = "\$ip4" ]; then
     --cert-name graphersal-memory -d $MEMORY
 else
   waiting+=("$MEMORY")
+fi
+# The graphersal-server site has a certificate of its own too.
+a=\$(dig +short A $SERVER @1.1.1.1 | tail -n1)
+if [ -n "\$ip4" ] && [ "\$a" = "\$ip4" ]; then
+  certbot --nginx --non-interactive --agree-tos "\${email_args[@]}" --redirect \\
+    --cert-name graphersal-server -d $SERVER
+else
+  waiting+=("$SERVER")
 fi
 if [ \${#waiting[@]} -gt 0 ]; then
   echo "Not covered yet (DNS does not point at \$ip4\${ip6:+ / \$ip6}): \${waiting[*]}"
