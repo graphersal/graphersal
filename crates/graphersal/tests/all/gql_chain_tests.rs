@@ -164,6 +164,8 @@ fn pattern(hops: &[Hop], start: i64, named: bool, closed: bool) -> String {
 /// sequences with pairwise distinct edges (GQL trail semantics; two edges of disjoint label
 /// sets differ anyway), each hop leaving the vertex reached before in its direction.
 fn trails(edges: &[Edge], hops: &[Hop], start: i64, closed: bool, distinct: bool) -> Vec<i64> {
+    // A brute-force reference walk: the state is passed explicitly on purpose.
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         edges: &[Edge],
         hops: &[Hop],
