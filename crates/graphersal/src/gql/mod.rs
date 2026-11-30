@@ -42,7 +42,8 @@
 //!    marker; for stage 1b `gql:aggregate`, `gql:distinct`, `gql:bind`, `gql:trail`; for stage 2a
 //!    `gql:for` (`FOR` / `UNWIND`), `gql:lookup` (a component that is not the root scan found
 //!    per row by id or property index) and the unit row `inject(0)` of a query that does not
-//!    start with `MATCH`; their shared
+//!    start with `MATCH`; `gql:chain` (a run of hops with only trail checks between them,
+//!    issue #38); their shared
 //!    run-time part is `runtime.rs`, the aggregation semantics `aggregate.rs`), handed to the
 //!    optimizer like any other plan.
 

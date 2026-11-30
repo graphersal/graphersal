@@ -133,7 +133,15 @@ Files appear as their stage lands; this table is the target layout.
   traversers, `resets_path`), `gql:distinct` (FlatBarrier, GQL equality via
   `aggregate::GroupKey`), `gql:bind` (FlatMap, continues a pattern from a `Label` / `RowColumn`
   source; stage 3f: with a `GqlBindCheck` for a `LET` / `WITH` value written as a node or edge,
-  `bind::Binding::checked` set by `Binder::materialize_values`, a value of another kind is 22G03), `gql:trail` (Filter, the trail check of a quantified edge); stage 2a: `gql:for`
+  `bind::Binding::checked` set by `Binder::materialize_values`, a value of another kind is 22G03), `gql:trail` (Filter, the trail check of a quantified edge); issue #38: `gql:chain`
+  (FlatMap, `flatmap_steps/step_gql_chain.rs`: a run of single hops walked depth first with the
+  edges on a stack, the trail checks between them exact, `cycle` in place of the join back to the run's
+  first node; two hops or more (`MIN_CHAIN_HOPS`); `count()` after it counts the last hop; under a full path it pushes the edges and
+  vertices the replaced hops recorded; access like `out()`; built by `Lowering::fuse_chains`, a
+  pass after the labelling that fuses only when every hidden binding (the run's edges and inner
+  nodes) is labelled for nothing but the run's own trail checks, read by no expression and named
+  by no other instruction; tests `tests/all/gql_chain_tests.rs`, brute-force trails on a graph with
+  2-cycles and self-loops); stage 2a: `gql:for`
   (FlatMap, `flatmap_steps/step_gql_for.rs`, in `MAP_PRODUCING_KINDS`: one derived traverser
   per list item, the item itself or the record `{x, i}` with an ordinal; `NULL` no row, a
   non-list one row, E1), `gql:lookup` (FlatMap, `flatmap_steps/step_gql_lookup.rs`: a component that
@@ -206,6 +214,9 @@ Files appear as their stage lands; this table is the target layout.
   so earlier occurrences survive in labels-only mode (a plain `select()` reads only the latest).
 - **Edge forms** (table in `lower.rs`): `out()`/`in()` when nothing runs on the edge, else
   `out_e()..in_v()`; either direction is `union(out.., in_e().gql:not_self_loop()..)`, never
-  `both_e().other_v()` (full paths) or plain `both()` (a self-loop twice).
+  `both_e().other_v()` (full paths) or plain `both()` (a self-loop twice). A run of directed hops
+  whose only reason to label is its own trail checks becomes one `gql:chain` (issue #38). Never
+  drop a trail check as "impossible": a 2-cycle or a self-loop repeats an edge in any chain of
+  two or more hops (triangles: only with self-loops).
 - **Merge points:** the lowering places its own `lazy_barrier()` between hops; never change
   `LazyBarrierRule` or another global rule for GQL (it would move existing Gremlin plans).

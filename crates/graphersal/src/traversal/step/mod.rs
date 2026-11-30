@@ -453,7 +453,8 @@ impl<'g, S: GraphStorage + 'g> GraphStep<'g, S> {
     /// - `schema()`: `Read` on `Schema`;
     /// - `v()` / `e()`: `Read` on `Data { Vertex | Edge, None }`; `out`/`in`/`both` and
     ///   `shortest_path()`: `Read` on edges and on vertices; `out_e`/`in_e`/`both_e`: `Read` on edges;
-    ///   `out_v`/`in_v`/`both_v`/`other_v`: `Read` on vertices; `subgraph()`: `Read` on
+    ///   `out_v`/`in_v`/`both_v`/`other_v`: `Read` on vertices; `gql:chain` (GQL hops walked
+    ///   in one step) like `out`; `subgraph()`: `Read` on
     ///   vertices (it copies the endpoints of the edges it receives);
     /// - every other step: nothing. Only steps that reach graph data (sources, adjacency) ask
     ///   for a read; a value-only step (`has`, `values`, `limit`, `count`, `inject`, `math`,
@@ -656,7 +657,9 @@ impl<'g, S: GraphStorage + 'g> GraphStep<'g, S> {
             }
             // `shortest_path()` walks edges to vertices like `both()` (its children's own
             // reads, the target scan's `v()` among them, come from the walk over children).
-            GraphStep::FlatMap("out" | "in" | "both" | "shortest_path", _) => {
+            // `gql:chain` (a run of GQL hops walked in one step, issue #38) reads what the
+            // `out()` / `in()` steps it stands for read.
+            GraphStep::FlatMap("out" | "in" | "both" | "shortest_path" | "gql:chain", _) => {
                 visit(read(edge))?;
                 visit(read(vertex))
             }
@@ -748,7 +751,8 @@ impl<'g, S: GraphStorage + 'g> GraphStep<'g, S> {
             GraphStep::Init("v", _) => of(ElementKind::Vertex, None),
             GraphStep::Init("e", step) => of(ElementKind::Edge, step.labels()),
             GraphStep::FlatMap(
-                "out" | "in" | "both" | "out_v" | "in_v" | "both_v" | "other_v" | "gql:lookup",
+                "out" | "in" | "both" | "out_v" | "in_v" | "both_v" | "other_v" | "gql:lookup"
+                | "gql:chain",
                 _,
             ) => of(ElementKind::Vertex, None),
             GraphStep::FlatMap("out_e" | "in_e" | "both_e", step) => {

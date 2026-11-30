@@ -377,9 +377,19 @@ fn the_read_source_refuses_a_gql_write() {
 
 #[test]
 fn a_writing_query_has_no_merge_point_of_the_lowering() {
-    // Without the optimizer's own rule, the read query keeps the lowering's merge point.
+    // Without the optimizer's own rule, the read query keeps the lowering's merge point (hops
+    // with disjoint labels: no trail check, so no `gql:chain`, issue #38).
     let off = ["lazy_barrier"];
     let read = TraversalGraph::tinkerpop_modern();
+    let plan = read
+        .traversal()
+        .with("optimizer.disabled", off.to_vec())
+        .gql("MATCH (a)-[:knows]->(b)-[:created]->(c) RETURN count(*) AS n")
+        .profile()
+        .unwrap()
+        .to_string();
+    assert!(plan.contains("lazy_barrier()"), "{plan}");
+    // With a trail check the read hops are one `gql:chain` step, which has no merge point.
     let plan = read
         .traversal()
         .with("optimizer.disabled", off.to_vec())
@@ -387,7 +397,7 @@ fn a_writing_query_has_no_merge_point_of_the_lowering() {
         .profile()
         .unwrap()
         .to_string();
-    assert!(plan.contains("lazy_barrier()"), "{plan}");
+    assert!(plan.contains("gql:chain(out(), out())"), "{plan}");
     let plan = write_plan(
         "MATCH (a)-->(b)-->(c) INSERT (:T) RETURN count(*) AS n",
         &off,
@@ -426,7 +436,8 @@ const READ_QUERIES: &[&str] = &[
 ];
 
 /// The plans of [`READ_QUERIES`] before stage 3a (main at 5fe9005 plus the 3a parser, binder and
-/// steps, which change no read plan).
+/// steps, which change no read plan); since issue #38 a run of hops with a trail check between
+/// them is one `gql:chain` step.
 const READ_PLANS: &str = r##"=== MATCH (p:person)-[:knows]->(f) WHERE f.age > 26 RETURN p.name AS n, f.name AS m
 v(labels: ["person"])
 as("p") [path: labels(p)]
@@ -436,13 +447,7 @@ gql:project("n", "m")
 
 === MATCH (a)-->(b)-->(c) RETURN count(*) AS n
 v()
-out_e()
-as("#1") [path: labels(#1)]
-in_v() [path: labels(#1)]
-lazy_barrier() [path: labels(#1)]
-out_e() [path: labels(#1)]
-where(P.neq("#1"))
-in_v()
+gql:chain(out(), out())
 count()
 gql:project("n")
 
