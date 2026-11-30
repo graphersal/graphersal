@@ -21,6 +21,12 @@
 
 use core::fmt;
 
+// getrandom 0.3 is a dependency only to enable its browser backend for the crates that reach it
+// (`rhai` through `ahash`, feature `script`); nothing names it, so without `script` Cargo's
+// `unused_dependencies` lint would report it. Referencing it here keeps the lint quiet.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+use getrandom03 as _;
+
 #[cfg(feature = "alloc-tracking")]
 pub mod alloc_tracking;
 pub mod auth;
