@@ -28,6 +28,7 @@
 //! | an edge variable repeated in a later `MATCH` | `where(P.eq("e"))` on the edge traverser, no second `as("e")` |
 //! | branch: the next hop starts at an earlier binding | `select("x")`, then the hop |
 //! | trail (per `MATCH` clause) | `where(P.neq("e1"))` on the edge traverser for every earlier edge of the clause whose label set may overlap (anonymous edges get `#<id>` labels); skipped for disjoint label sets (Phase 0 Q8) |
+//! | a run of single hops whose inner nodes are unread and unfiltered and whose edges are read only by the run's own trail checks (issue #38, [`Lowering::fuse_chains`]) | `gql:chain(out("T"), in("T"), ..)` in place of the hops, merge points, trail checks and labels: one step walking the hops depth first with the edges on a stack (trail checks exact, the same pairs as `where(P.neq(..))`), one traverser per match at the last node; `, cycle` when the join back to the run's first node follows (`(a)-[:T]->()-[:T]->()-[:T]->(a)`: the step emits only the matches that close the cycle, the join `where(P.eq("a"))` stays after it). [`MIN_CHAIN_HOPS`] (3) to [`MAX_CHAIN_HOPS`] hops, directed, at least one trail check between them (two hops keep the forms above); not in a writing query nor inside `OPTIONAL MATCH`, subquery, `CALL` or loop bodies. `count(*)` after it counts the last hop without building traversers |
 //! | merge point | `lazy_barrier()` right after a hop that yields vertices when the next hop continues from them (before the target's filters and `as()`); merges only traversers with equal path labels, so it is invisible (see below) |
 //! | several patterns / components | another `v()` per component (a Cartesian product, not optimized yet) |
 //! | `RETURN` / `RETURN *` | `gql:project(columns)` (written order, `NULL` columns kept) |
@@ -83,7 +84,8 @@
 //! `bulk.one`, and it merges only where the next hop's fan-out pays for it. It pays off where the
 //! middle node is not read and no edge before it is labelled; a trail check against an earlier
 //! edge of the same `MATCH` (edges with overlapping label sets) labels that edge and keeps the
-//! traversers apart.
+//! traversers apart, unless the hops become one `gql:chain` (issue #38: the edges then live on
+//! the step's stack, never on a path).
 //!
 //! A materializing `WITH` column is read from its row: `Binding::Column` while the row is the
 //! current object, `Binding::RowColumn` through the row label after a later step left it.
@@ -142,9 +144,10 @@ use super::eval::{Kind, Scope, Value, check_condition, compile};
 use super::lexer::Span;
 use super::parser::parse;
 use super::plan::{
-    CallStage, CompositePlan, ElementFilters, Expand, ForStage, GroupExpand, LogicalPlan, Lookup,
-    LookupBy, Materialize, Op, PipelinePlan, PushOp, PushOperand, Pushdown, ResultOp, Stage,
-    SubqueryUse, UnionPlan, WriteStage, and_factors, exists_conjunct, label_disjuncts,
+    CallStage, CompositePlan, ElementFilters, Expand, ForStage, GroupExpand, Labelling,
+    LogicalPlan, Lookup, LookupBy, Materialize, Op, PipelinePlan, PushOp, PushOperand, Pushdown,
+    ResultOp, Stage, SubqueryUse, UnionPlan, WriteStage, and_factors, exists_conjunct,
+    label_disjuncts,
 };
 #[cfg(feature = "script")]
 use super::planner::NoFacts;
@@ -164,6 +167,9 @@ use crate::traversal::step::flatbarrier_steps::step_gql_delete::GqlDeleteTarget;
 use crate::traversal::step::flatbarrier_steps::step_gql_order::GqlSortKey;
 use crate::traversal::step::flatmap_steps::step_gql_bind::GqlBindCheck;
 use crate::traversal::step::flatmap_steps::step_gql_call_query::GqlCallQuery;
+use crate::traversal::step::flatmap_steps::step_gql_chain::{
+    GqlChainHop, MAX_CHAIN_HOPS, gql_chain_step,
+};
 use crate::traversal::step::flatmap_steps::step_gql_for::GqlOrdinal;
 use crate::traversal::step::flatmap_steps::step_gql_lookup::{GqlLookup, GqlLookupKey};
 use crate::traversal::step::map_steps::step_gql_project::GqlColumn;
@@ -550,6 +556,15 @@ enum Instr<S: GraphStorage> {
     Limit(usize),
     /// One pattern edge walked from the current vertex ([`Op::Expand`]); see [`Hop`].
     Hop(Hop<S>),
+    /// `gql:chain(hops)`: a run of single hops walked in one step, with their trail checks and
+    /// the join closing a cycle back to the run's first node (issue #38,
+    /// [`Lowering::fuse_chains`]); `original` is what it replaced, emitted instead when the
+    /// step cannot be built.
+    Chain {
+        hops: Vec<GqlChainHop>,
+        closed: bool,
+        original: Vec<Instr<S>>,
+    },
     /// `repeat(__.<body>)` with the modulators of `quantifier` (as for a quantified edge,
     /// [`Lowered::looped`]): the body of a quantified parenthesized path pattern (stage 2e,
     /// [`Op::Group`]), one iteration from the node the iteration before ended on.
@@ -760,6 +775,8 @@ type Bodies<S> = Vec<Vec<Instr<S>>>;
 /// `in_e(labels)..out_v()`). Either direction is a `union` of both, the incoming branch without
 /// self-loops, so a self-loop matches once.
 struct Hop<S: GraphStorage> {
+    /// The node the hop starts from (`None` in the body of a parenthesized path pattern).
+    from: Option<BindingId>,
     /// The direction as seen from the current vertex.
     direction: EdgeDirection,
     /// The labels of the adjacency step (`None`: any edge).
@@ -1207,6 +1224,14 @@ impl<S: GraphStorage> Lowered<S> {
                     Some(quantifier) => self.quantified(g, hop, quantifier),
                     None => self.hop(g, hop),
                 },
+                Instr::Chain {
+                    hops,
+                    closed,
+                    original,
+                } => match gql_chain_step(hops, closed) {
+                    Some(step) => g.push_step(step),
+                    None => self.emit_into(g, original),
+                },
                 Instr::Repeat { body, quantifier } => {
                     let body = self.emit_into(AnonymousTraversal::<'g, S>::new(), body);
                     self.looped(g, body, quantifier)
@@ -1638,6 +1663,7 @@ impl<S: GraphStorage> Lowered<S> {
             | Instr::Skip(_)
             | Instr::Limit(_)
             | Instr::Hop(_)
+            | Instr::Chain { .. }
             | Instr::Repeat { .. }
             | Instr::Select(_)
             | Instr::Bind { .. }
@@ -2603,6 +2629,9 @@ impl<'q> Lowering<'q> {
         let inner_labels = self.inner_labels(&labels);
         let paths = self.paths(&labels, &inner_labels, &reversed, &anchors);
         let created_paths = self.created_paths(&labels);
+        if !bound.writes() {
+            self.fuse_chains(&mut instrs, &labels, &labelled, &columns, &ordered);
+        }
         Ok(Lowered {
             query: self.shared,
             instrs,
@@ -3688,12 +3717,219 @@ impl<'q> Lowering<'q> {
         }
         steps.extend(exists);
         Ok(Hop {
+            from: Some(expand.from),
             direction: expand.direction,
             labels,
             steps,
             quantifier: expand.quantifier,
             inner: expand.quantifier.map(|_| id),
         })
+    }
+
+    /// Fuses each run of hops at the top of the query whose trail checks are its only reason
+    /// to label anything into one [`Instr::Chain`] (`gql:chain`, issue #38): the run walks
+    /// with its edges on a stack instead of the traversers' paths, so no traverser is built
+    /// per intermediate vertex and the matches leave it as plain derived traversers.
+    ///
+    /// A run is [`MIN_CHAIN_HOPS`] or more consecutive single hops (no quantifier, a
+    /// direction, at most [`MAX_CHAIN_HOPS`]) with at least one trail check between them, each
+    /// node between two of them unlabelled and without a filter (`Hop, Merge, Label(n), Hop,
+    /// ..`), each hop's edge steps nothing but its unset or trail-only label and
+    /// `where(P.neq(..))` checks against edges of the same run. When the join back to the run's
+    /// first node follows (a cycle, `where(P.eq("a"))`), the step emits only the matches that
+    /// close it (`cycle`) and the join stays after it. Exact conditions on what it hides (the edges and the
+    /// inner nodes), [`Self::hides_nothing_read`]. Not in a writing query, nor inside
+    /// `OPTIONAL MATCH`, subquery, `CALL` or loop bodies (they keep the lowering's own form).
+    fn fuse_chains<S: GraphStorage>(
+        &self,
+        instrs: &mut Vec<Instr<S>>,
+        labels: &[CompactString],
+        labelled: &[bool],
+        columns: &[Option<ColumnRef>],
+        ordered: &[Vec<Option<BindingId>>],
+    ) {
+        let mut at = 0;
+        while at < instrs.len() {
+            let Some(run) = self.chain_at(instrs, at, labels, labelled) else {
+                at += 1;
+                continue;
+            };
+            let ChainRun {
+                end,
+                hops,
+                closed,
+                hidden,
+            } = run;
+            let original: Vec<Instr<S>> = instrs.splice(at..end, std::iter::empty()).collect();
+            instrs.insert(
+                at,
+                Instr::Chain {
+                    hops,
+                    closed,
+                    original,
+                },
+            );
+            if !self.hides_nothing_read(instrs, &hidden, columns, ordered) {
+                // Something else reads a hidden binding: put the hops back as lowered.
+                if let Some(Instr::Chain { original, .. }) = instrs.get_mut(at) {
+                    let original = std::mem::take(original);
+                    let len = original.len();
+                    instrs.splice(at..=at, original);
+                    at += len;
+                    continue;
+                }
+            }
+            at += 1;
+        }
+    }
+
+    /// The run of hops starting at `instrs[at]` that [`Self::fuse_chains`] may fuse, if any.
+    fn chain_at<S: GraphStorage>(
+        &self,
+        instrs: &[Instr<S>],
+        at: usize,
+        labels: &[CompactString],
+        labelled: &[bool],
+    ) -> Option<ChainRun> {
+        let is_labelled = |id: BindingId| labelled.get(id.0).copied().unwrap_or(false);
+        let mut hops: Vec<GqlChainHop> = Vec::new();
+        let mut edges: Vec<BindingId> = Vec::new();
+        let mut nodes: Vec<BindingId> = Vec::new();
+        let mut first_from = None;
+        let mut end = at;
+        let mut i = at;
+        while let Some(Instr::Hop(hop)) = instrs.get(i) {
+            if hops.len() == MAX_CHAIN_HOPS
+                || hop.quantifier.is_some()
+                || hop.inner.is_some()
+                || hop.from.is_none()
+            {
+                break;
+            }
+            let outgoing = match hop.direction {
+                EdgeDirection::Right => true,
+                EdgeDirection::Left => false,
+                EdgeDirection::Any => break,
+            };
+            let mut edge = None;
+            let mut distinct_from = Vec::new();
+            let mut plain = true;
+            for step in &hop.steps {
+                match step {
+                    Instr::Label(id) if edge.is_none() => edge = Some(*id),
+                    Instr::Differs(other) => match edges.iter().position(|e| e == other) {
+                        Some(index) => distinct_from.push(index),
+                        None => plain = false,
+                    },
+                    _ => plain = false,
+                }
+            }
+            let Some(edge) = edge.filter(|_| plain) else {
+                break;
+            };
+            let on_edge = hop.steps.iter().any(|step| match step {
+                Instr::Label(id) => is_labelled(*id),
+                _ => true,
+            });
+            let path_label = is_labelled(edge)
+                .then(|| labels.get(edge.0).cloned())
+                .flatten()
+                .map(|label| Arc::<[CompactString]>::from(vec![label]));
+            if hops.is_empty() {
+                first_from = hop.from;
+            }
+            hops.push(GqlChainHop {
+                outgoing,
+                labels: hop.labels.clone(),
+                distinct_from,
+                path_edge: on_edge.then_some(path_label),
+            });
+            edges.push(edge);
+            end = i + 1;
+            // The next hop of the run: after the merge point and the unlabelled node reached,
+            // with nothing on that node.
+            match (instrs.get(i + 1), instrs.get(i + 2), instrs.get(i + 3)) {
+                (Some(Instr::Merge { .. }), Some(Instr::Label(node)), Some(Instr::Hop(_)))
+                    if !is_labelled(*node) =>
+                {
+                    nodes.push(*node);
+                    i += 3;
+                }
+                _ => break,
+            }
+        }
+        // Inner nodes are those before the last hop accepted.
+        nodes.truncate(hops.len().saturating_sub(1));
+        if hops.len() < MIN_CHAIN_HOPS || hops.iter().all(|hop| hop.distinct_from.is_empty()) {
+            return None;
+        }
+        // The join closing a cycle back to the run's first node stays after the step (it
+        // passes every match the step emits); the step only stops emitting the others.
+        let closed = matches!(
+            (instrs.get(end), first_from),
+            (Some(Instr::Same(id)), Some(from)) if *id == from
+        );
+        // Exact conditions from the plan: an edge needs a label only for the run's own trail
+        // checks, an inner node none at all, and neither is read by any expression or filter.
+        let hidden_ok = edges.iter().all(|&e| {
+            let l = self.plan.labelling.get(e.0).copied().unwrap_or_default();
+            Labelling { trail: false, ..l } == Labelling::default() && self.unread(e)
+        }) && nodes.iter().all(|&n| {
+            self.plan.labelling.get(n.0).copied().unwrap_or_default() == Labelling::default()
+                && self.unread(n)
+        });
+        if !hidden_ok {
+            return None;
+        }
+        let hidden = edges.into_iter().chain(nodes).collect();
+        Some(ChainRun {
+            end,
+            hops,
+            closed,
+            hidden,
+        })
+    }
+
+    /// Whether binding `id` is a single-occurrence node or edge of the query's own pattern that
+    /// no expression reads (no conjunct of its own, never read away from its position, not a
+    /// group, column or subquery local).
+    fn unread(&self, id: BindingId) -> bool {
+        self.bound.binding(id).is_some_and(|b| {
+            matches!(b.kind, BindingKind::Node | BindingKind::Edge)
+                && !b.read
+                && !b.group
+                && b.column.is_none()
+                && b.subquery.is_none()
+                && b.predicates.is_empty()
+                && b.occurrences.len() == 1
+        })
+    }
+
+    /// Whether nothing outside the fused runs of `instrs` refers to the `hidden` bindings: no
+    /// trail check, join, step label, `select()` or bind of one, and no expression reading one
+    /// (the reads the labelling pass records, recomputed from scratch).
+    fn hides_nothing_read<S: GraphStorage>(
+        &self,
+        instrs: &[Instr<S>],
+        hidden: &[BindingId],
+        columns: &[Option<ColumnRef>],
+        ordered: &[Vec<Option<BindingId>>],
+    ) -> bool {
+        if mentions(instrs, hidden) {
+            return false;
+        }
+        let mut labelled = vec![false; self.bound.bindings.len()];
+        let mut rows = vec![false; self.bound.segments.len() + self.linears.len()];
+        let mut marks = Marks {
+            columns,
+            ordered,
+            labelled: &mut labelled,
+            rows: &mut rows,
+        };
+        mark_reads_outside_chains(instrs, &mut marks);
+        hidden
+            .iter()
+            .all(|id| !labelled.get(id.0).copied().unwrap_or(false))
     }
 
     /// Whether `id` is a group variable (the edge of a quantified edge, a variable of a
@@ -3791,6 +4027,7 @@ impl<'q> Lowering<'q> {
             steps.push(Instr::Label(hop.edge));
             steps.extend(exists);
             body.push(Instr::Hop(Hop {
+                from: None,
                 direction: hop.direction,
                 labels,
                 steps,
@@ -4260,6 +4497,7 @@ impl<'q> Lowering<'q> {
                     }
                 }
                 Instr::Hop(hop) => self.in_order(&mut hop.steps, result)?,
+                Instr::Chain { original, .. } => self.in_order(original, result)?,
                 Instr::Optional(part)
                 | Instr::Exists { body: part, .. }
                 | Instr::Call(part)
@@ -5108,6 +5346,7 @@ fn mark_reads<S: GraphStorage>(instrs: &[Instr<S>], marks: &mut Marks<'_>) {
                     .for_each(|body| mark_reads(body, marks));
             }
             Instr::Hop(hop) => mark_reads(&hop.steps, marks),
+            Instr::Chain { original, .. } => mark_reads(original, marks),
             Instr::Optional(part)
             | Instr::Exists { body: part, .. }
             | Instr::Call(part)
@@ -5193,6 +5432,7 @@ fn in_part<S: GraphStorage>(instrs: &mut [Instr<S>], segment: usize) {
                     .for_each(|body| in_part(body, segment));
             }
             Instr::Hop(hop) => in_part(&mut hop.steps, segment),
+            Instr::Chain { original, .. } => in_part(original, segment),
             Instr::Optional(part)
             | Instr::Exists { body: part, .. }
             | Instr::Call(part)
@@ -5264,6 +5504,83 @@ fn ordered_column(ordered: &[Vec<Option<BindingId>>], site: Site, slot: usize) -
 
 /// The next expansion after `ops[at]` when it continues from the vertex `ops[at]` reached
 /// (only join checks and filters between them): the place of a merge point (Phase 0 outcome 1).
+/// The fewest hops [`Lowering::fuse_chains`] fuses. Two-hop runs keep the lowering's own form
+/// for now: plan guards of the earlier stages pin it (`gql_tests.rs`
+/// `edge_patterns_record_only_the_labels_they_read`, `gql_write_tests.rs`
+/// `read_plans_are_unchanged` and `a_writing_query_has_no_merge_point_of_the_lowering`).
+const MIN_CHAIN_HOPS: usize = 3;
+
+/// A run of hops [`Lowering::fuse_chains`] fuses: it ends before `instrs[end]`.
+struct ChainRun {
+    end: usize,
+    hops: Vec<GqlChainHop>,
+    closed: bool,
+    /// The bindings the fused step no longer labels: the run's edges and inner nodes.
+    hidden: Vec<BindingId>,
+}
+
+/// Whether an instruction of `instrs` outside a fused run (or anywhere inside a nested body)
+/// names one of `ids` as a trail check, join, step label, `select()` or bind target.
+fn mentions<S: GraphStorage>(instrs: &[Instr<S>], ids: &[BindingId]) -> bool {
+    instrs.iter().any(|instr| match instr {
+        Instr::Label(id)
+        | Instr::Same(id)
+        | Instr::Differs(id)
+        | Instr::Select(id)
+        | Instr::Bind { id, .. } => ids.contains(id),
+        Instr::Trail(list) => list.iter().any(|id| ids.contains(id)),
+        Instr::Hop(hop) => mentions(&hop.steps, ids),
+        Instr::Chain { .. } => false,
+        Instr::Optional(part)
+        | Instr::Exists { body: part, .. }
+        | Instr::Call(part)
+        | Instr::Repeat { body: part, .. } => mentions(part, ids),
+        Instr::Union(operands) => operands.iter().any(|operand| mentions(operand, ids)),
+        Instr::Scan
+        | Instr::Lookup { .. }
+        | Instr::Unit
+        | Instr::HasLabel(_)
+        | Instr::Has(..)
+        | Instr::Filter { .. }
+        | Instr::RowCheck(..)
+        | Instr::RowLabel(_)
+        | Instr::Project { .. }
+        | Instr::For { .. }
+        | Instr::Aggregate { .. }
+        | Instr::Distinct
+        | Instr::Order { .. }
+        | Instr::Skip(_)
+        | Instr::Limit(_)
+        | Instr::PartLabel(_)
+        | Instr::Merge { .. }
+        | Instr::CallQuery(_)
+        | Instr::Value { .. }
+        | Instr::Count
+        | Instr::CountRow { .. }
+        | Instr::Collect(_)
+        | Instr::InsertNode { .. }
+        | Instr::InsertEdge { .. }
+        | Instr::Set { .. }
+        | Instr::Remove { .. }
+        | Instr::Delete { .. }
+        | Instr::Upsert(_)
+        | Instr::Discard => false,
+    })
+}
+
+/// [`mark_reads`] over `instrs` without entering the fused runs (their hops read nothing but
+/// their own trail labels).
+fn mark_reads_outside_chains<S: GraphStorage>(instrs: &[Instr<S>], marks: &mut Marks<'_>) {
+    let mut start = 0;
+    for (at, instr) in instrs.iter().enumerate() {
+        if matches!(instr, Instr::Chain { .. }) {
+            mark_reads(instrs.get(start..at).unwrap_or_default(), marks);
+            start = at + 1;
+        }
+    }
+    mark_reads(instrs.get(start..).unwrap_or_default(), marks);
+}
+
 fn next_hop(ops: &[Op], at: usize) -> Option<&Expand> {
     for op in ops.get(at + 1..)? {
         match op {
