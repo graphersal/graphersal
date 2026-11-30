@@ -350,6 +350,10 @@ pub(super) fn register(registry: &mut Registry) {
             &["cyclic_path", "cyclicPath"],
             ScriptGraphTraversalSource::cyclic_path,
         )
+        .register_fn_as(
+            &["shortest_path", "shortestPath"],
+            ScriptGraphTraversalSource::shortest_path,
+        )
         .register_fn_as(&["is", "is_"], ScriptGraphTraversalSource::is)
         .register_fn("where", ScriptGraphTraversalSource::where_step)
         .register_fn("where", ScriptGraphTraversalSource::where_label_p)

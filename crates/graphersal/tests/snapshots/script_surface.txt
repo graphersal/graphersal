@@ -44,6 +44,8 @@
 {"displayName":"ScopeTokens","typeName":"graphersal::script::tokens::scope::ScriptScope"}
 {"displayName":"Set","typeName":"graphersal::script::tokens::set::ScriptSet"}
 {"displayName":"SetTokens","typeName":"graphersal::script::tokens::set::ScriptSetTokens"}
+{"displayName":"ShortestPath","typeName":"graphersal::value::shortest_path::ShortestPath"}
+{"displayName":"ShortestPathTokens","typeName":"graphersal::script::tokens::shortest_path::ScriptShortestPath"}
 {"displayName":"TTokens","typeName":"graphersal::script::tokens::t::ScriptT"}
 {"displayName":"TextP","typeName":"graphersal::script::tokens::predicate::ScriptTextP"}
 {"displayName":"TraversalMetrics","typeName":"graphersal::traversal::metrics::TraversalMetrics"}
@@ -213,6 +215,10 @@ Set::{"access":"public","name":"of","namespace":"internal","numParams":8}
 Set::{"access":"public","name":"of","namespace":"internal","numParams":9}
 Set::{"access":"public","name":"ofList","namespace":"internal","numParams":1}
 Set::{"access":"public","name":"of_list","namespace":"internal","numParams":1}
+ShortestPath::{"access":"public","docComments":["/// Equality"],"name":"==","namespace":"global","numParams":2,"params":[{"name":"left","type":"&mut ShortestPath"},{"name":"right","type":"ShortestPath"}],"returnType":"bool"}
+ShortestPath::{"access":"public","docComments":["/// Inequality"],"name":"!=","namespace":"global","numParams":2,"params":[{"name":"left","type":"&mut ShortestPath"},{"name":"right","type":"ShortestPath"}],"returnType":"bool"}
+ShortestPath::{"access":"public","docComments":["/// Printing"],"name":"to_debug","namespace":"global","numParams":1,"params":[{"name":"option","type":"&mut ShortestPath"}],"returnType":"String"}
+ShortestPath::{"access":"public","docComments":["/// Printing"],"name":"to_string","namespace":"global","numParams":1,"params":[{"name":"option","type":"&mut ShortestPath"}],"returnType":"String"}
 TextP::{"access":"public","name":"Containing","namespace":"internal","numParams":1,"params":[{"name":"val","type":"Dynamic"}],"returnType":"ArgP"}
 TextP::{"access":"public","name":"EndingWith","namespace":"internal","numParams":1,"params":[{"name":"val","type":"Dynamic"}],"returnType":"ArgP"}
 TextP::{"access":"public","name":"NotContaining","namespace":"internal","numParams":1,"params":[{"name":"val","type":"Dynamic"}],"returnType":"ArgP"}
@@ -878,9 +884,12 @@ WithOptions::{"access":"public","docComments":["/// Printing"],"name":"to_string
 {"access":"public","docComments":["/// Moves to the outgoing edges, optionally only edges with the given labels.","///","/// Example: `g.v(1).out_e().count().next()` returns `3`"],"name":"out_e","namespace":"global","numParams":9,"params":[{"type":"&mut GraphTraversalSource"},{"type":"types::dynamic::Dynamic"},{"type":"types::dynamic::Dynamic"},{"type":"types::dynamic::Dynamic"},{"type":"types::dynamic::Dynamic"},{"type":"types::dynamic::Dynamic"},{"type":"types::dynamic::Dynamic"},{"type":"types::dynamic::Dynamic"},{"type":"types::dynamic::Dynamic"}],"returnType":"core::result::Result<graphersal::script::source::ScriptGraphTraversalSource,alloc::boxed::Box<rhai::types::error::EvalAltResult>>"}
 {"access":"public","docComments":["/// Not equal to the value.","///","/// Example: `g.v().values(\"age\").is(P.neq(29)).to_list()` returns `[27, 32, 35]`"],"name":"neq","namespace":"global","numParams":1,"params":[{"type":"types::dynamic::Dynamic"}],"returnType":"Predicate"}
 {"access":"public","docComments":["/// Not equal to the value.","///","/// Example: `g.v().values(\"age\").is(P.neq(29)).to_list()` returns `[27, 32, 35]`"],"name":"neq","namespace":"global","numParams":2,"params":[{"type":"P"},{"type":"types::dynamic::Dynamic"}],"returnType":"Predicate"}
-{"access":"public","docComments":["/// On g sets an execution option (g.with(\"key\", value), see the book page Execution Options Reference); after a step a WithOptions token configures it.","///","/// Example: `g.with(\"random.seed\", 7).v().count().next()` returns `6`"],"name":"with","namespace":"global","numParams":2,"params":[{"type":"&mut GraphTraversalSource"},{"type":"WithOptions"}],"returnType":"GraphTraversalSource"}
-{"access":"public","docComments":["/// On g sets an execution option (g.with(\"key\", value), see the book page Execution Options Reference); after a step a WithOptions token configures it.","///","/// Example: `g.with(\"random.seed\", 7).v().count().next()` returns `6`"],"name":"with","namespace":"global","numParams":3,"params":[{"type":"&mut GraphTraversalSource"},{"type":"WithOptions"},{"type":"WithOptions"}],"returnType":"GraphTraversalSource"}
-{"access":"public","docComments":["/// On g sets an execution option (g.with(\"key\", value), see the book page Execution Options Reference); after a step a WithOptions token configures it.","///","/// Example: `g.with(\"random.seed\", 7).v().count().next()` returns `6`"],"name":"with","namespace":"global","numParams":3,"params":[{"type":"&mut GraphTraversalSource"},{"type":"string"},{"type":"types::dynamic::Dynamic"}],"returnType":"core::result::Result<graphersal::script::source::ScriptGraphTraversalSource,alloc::boxed::Box<rhai::types::error::EvalAltResult>>"}
+{"access":"public","docComments":["/// On g sets an execution option (g.with(\"key\", value), see the book page Execution Options Reference); after a step a WithOptions token configures it, and after shortest_path() a ShortestPath key (or its TinkerPop string) sets one of its options.","///","/// Example: `g.with(\"random.seed\", 7).v().count().next()` returns `6`"],"name":"with","namespace":"global","numParams":2,"params":[{"type":"&mut GraphTraversalSource"},{"type":"ShortestPath"}],"returnType":"GraphTraversalSource"}
+{"access":"public","docComments":["/// On g sets an execution option (g.with(\"key\", value), see the book page Execution Options Reference); after a step a WithOptions token configures it, and after shortest_path() a ShortestPath key (or its TinkerPop string) sets one of its options.","///","/// Example: `g.with(\"random.seed\", 7).v().count().next()` returns `6`"],"name":"with","namespace":"global","numParams":2,"params":[{"type":"&mut GraphTraversalSource"},{"type":"WithOptions"}],"returnType":"GraphTraversalSource"}
+{"access":"public","docComments":["/// On g sets an execution option (g.with(\"key\", value), see the book page Execution Options Reference); after a step a WithOptions token configures it, and after shortest_path() a ShortestPath key (or its TinkerPop string) sets one of its options.","///","/// Example: `g.with(\"random.seed\", 7).v().count().next()` returns `6`"],"name":"with","namespace":"global","numParams":2,"params":[{"type":"&mut GraphTraversalSource"},{"type":"string"}],"returnType":"GraphTraversalSource"}
+{"access":"public","docComments":["/// On g sets an execution option (g.with(\"key\", value), see the book page Execution Options Reference); after a step a WithOptions token configures it, and after shortest_path() a ShortestPath key (or its TinkerPop string) sets one of its options.","///","/// Example: `g.with(\"random.seed\", 7).v().count().next()` returns `6`"],"name":"with","namespace":"global","numParams":3,"params":[{"type":"&mut GraphTraversalSource"},{"type":"ShortestPath"},{"type":"types::dynamic::Dynamic"}],"returnType":"core::result::Result<graphersal::script::source::ScriptGraphTraversalSource,alloc::boxed::Box<rhai::types::error::EvalAltResult>>"}
+{"access":"public","docComments":["/// On g sets an execution option (g.with(\"key\", value), see the book page Execution Options Reference); after a step a WithOptions token configures it, and after shortest_path() a ShortestPath key (or its TinkerPop string) sets one of its options.","///","/// Example: `g.with(\"random.seed\", 7).v().count().next()` returns `6`"],"name":"with","namespace":"global","numParams":3,"params":[{"type":"&mut GraphTraversalSource"},{"type":"WithOptions"},{"type":"WithOptions"}],"returnType":"GraphTraversalSource"}
+{"access":"public","docComments":["/// On g sets an execution option (g.with(\"key\", value), see the book page Execution Options Reference); after a step a WithOptions token configures it, and after shortest_path() a ShortestPath key (or its TinkerPop string) sets one of its options.","///","/// Example: `g.with(\"random.seed\", 7).v().count().next()` returns `6`"],"name":"with","namespace":"global","numParams":3,"params":[{"type":"&mut GraphTraversalSource"},{"type":"string"},{"type":"types::dynamic::Dynamic"}],"returnType":"core::result::Result<graphersal::script::source::ScriptGraphTraversalSource,alloc::boxed::Box<rhai::types::error::EvalAltResult>>"}
 {"access":"public","docComments":["/// One field as a number (PostgreSQL extract).","///","/// Example: `g.inject(date(\"2023-08-17\")).date_part(DT.day_of_week).next()` returns `4`"],"name":"date_part","namespace":"global","numParams":2,"params":[{"type":"&mut GraphTraversalSource"},{"type":"DT"}],"returnType":"GraphTraversalSource"}
 {"access":"public","docComments":["/// One field as a number (PostgreSQL extract).","///","/// Example: `g.inject(date(\"2023-08-17\")).date_part(DT.day_of_week).next()` returns `4`"],"name":"date_part","namespace":"global","numParams":3,"params":[{"type":"&mut GraphTraversalSource"},{"type":"DT"},{"type":"string"}],"returnType":"GraphTraversalSource"}
 {"access":"public","docComments":["/// Pairs every element of the incoming list with its position ([value, index]).","///","/// Example: `g.inject([\"a\", \"b\"]).index().next()` returns `[[\"a\", 0], [\"b\", 1]]`"],"name":"index","namespace":"global","numParams":1,"params":[{"type":"&mut GraphTraversalSource"}],"returnType":"GraphTraversalSource"}
@@ -1297,6 +1306,8 @@ WithOptions::{"access":"public","docComments":["/// Printing"],"name":"to_string
 {"access":"public","docComments":["/// Writes the whole graph to a GraphML file at the given path (needs file access).","///","/// Example: `g.export_graphml(\"modern.graphml\")`"],"name":"export_graphml","namespace":"global","numParams":2,"params":[{"type":"&mut GraphTraversalSource"},{"type":"string"}],"returnType":"core::result::Result<alloc::string::String,alloc::boxed::Box<rhai::types::error::EvalAltResult>>"}
 {"access":"public","docComments":["/// Writes the whole graph to a GraphSON file at the given path (needs file access).","///","/// Example: `g.export_graphson(\"modern.json\")`"],"name":"export_graphson","namespace":"global","numParams":2,"params":[{"type":"&mut GraphTraversalSource"},{"type":"string"}],"returnType":"core::result::Result<alloc::string::String,alloc::boxed::Box<rhai::types::error::EvalAltResult>>"}
 {"access":"public","docComments":["/// Writes the whole graph to a packed snapshot file (.gsnap) at the given path (needs file access).","///","/// Example: `g.export_snapshot(\"modern.gsnap\")`"],"name":"export_snapshot","namespace":"global","numParams":2,"params":[{"type":"&mut GraphTraversalSource"},{"type":"string"}],"returnType":"core::result::Result<alloc::string::String,alloc::boxed::Box<rhai::types::error::EvalAltResult>>"}
+{"access":"public","docComments":["/// Yields every shortest path from each incoming vertex to each target vertex (ties included, the vertex alone when it is a target), configured by with(ShortestPath.target | edges | distance | maxDistance | includeEdges, value).","///","/// Example: `g.v(1).shortest_path().with(ShortestPath.target, __.has(\"name\", \"peter\")).unfold().values(\"name\").to_list()` returns `[\"marko\", \"lop\", \"peter\"]`"],"name":"shortestPath","namespace":"global","numParams":1,"params":[{"type":"&mut GraphTraversalSource"}],"returnType":"GraphTraversalSource"}
+{"access":"public","docComments":["/// Yields every shortest path from each incoming vertex to each target vertex (ties included, the vertex alone when it is a target), configured by with(ShortestPath.target | edges | distance | maxDistance | includeEdges, value).","///","/// Example: `g.v(1).shortest_path().with(ShortestPath.target, __.has(\"name\", \"peter\")).unfold().values(\"name\").to_list()` returns `[\"marko\", \"lop\", \"peter\"]`"],"name":"shortest_path","namespace":"global","numParams":1,"params":[{"type":"&mut GraphTraversalSource"}],"returnType":"GraphTraversalSource"}
 {"access":"public","docComments":["/// Yields the arithmetic mean of the stream (Scope.local: of each collection).","///","/// Example: `g.v().values(\"age\").mean().next()` returns `30.75`"],"name":"mean","namespace":"global","numParams":1,"params":[{"type":"&mut GraphTraversalSource"}],"returnType":"GraphTraversalSource"}
 {"access":"public","docComments":["/// Yields the arithmetic mean of the stream (Scope.local: of each collection).","///","/// Example: `g.v().values(\"age\").mean().next()` returns `30.75`"],"name":"mean","namespace":"global","numParams":2,"params":[{"type":"&mut GraphTraversalSource"},{"type":"Scope"}],"returnType":"GraphTraversalSource"}
 {"access":"public","docComments":["/// Yields the full label set of each vertex as a list (Graphersal multi-label vertices).","///","/// Example: `g.v(1).labels().next()` returns `[\"person\"]`"],"name":"labels","namespace":"global","numParams":1,"params":[{"type":"&mut GraphTraversalSource"}],"returnType":"GraphTraversalSource"}
@@ -1523,8 +1534,10 @@ WithOptions::{"access":"public","docComments":["/// Printing"],"name":"to_string
 {"access":"public","name":"get$decade","namespace":"global","numParams":1,"params":[{"type":"&mut DTTokens"}],"returnType":"DT"}
 {"access":"public","name":"get$desc","namespace":"global","numParams":1,"params":[{"type":"&mut Order"}],"returnType":"Order"}
 {"access":"public","name":"get$dimension","namespace":"global","numParams":1,"params":[{"type":"&mut Vector"}],"returnType":"i64"}
+{"access":"public","name":"get$distance","namespace":"global","numParams":1,"params":[{"type":"&mut ShortestPathTokens"}],"returnType":"ShortestPath"}
 {"access":"public","name":"get$div","namespace":"global","numParams":1,"params":[{"type":"&mut OperatorTokens"}],"returnType":"Operator"}
 {"access":"public","name":"get$duration_ns","namespace":"global","numParams":1,"params":[{"type":"&mut TraversalMetrics"}],"returnType":"i64"}
+{"access":"public","name":"get$edges","namespace":"global","numParams":1,"params":[{"type":"&mut ShortestPathTokens"}],"returnType":"ShortestPath"}
 {"access":"public","name":"get$element","namespace":"global","numParams":1,"params":[{"type":"&mut Vector"}],"returnType":"string"}
 {"access":"public","name":"get$epoch","namespace":"global","numParams":1,"params":[{"type":"&mut DTTokens"}],"returnType":"DT"}
 {"access":"public","name":"get$epochMillis","namespace":"global","numParams":1,"params":[{"type":"&mut datetime"}],"returnType":"i64"}
@@ -1546,6 +1559,7 @@ WithOptions::{"access":"public","docComments":["/// Printing"],"name":"to_string
 {"access":"public","name":"get$inV","namespace":"global","numParams":1,"params":[{"type":"&mut Edge"}],"returnType":"graphersal::script::tokens::element::ScriptVertexRef"}
 {"access":"public","name":"get$inV","namespace":"global","numParams":1,"params":[{"type":"&mut MergeTokens"}],"returnType":"Merge"}
 {"access":"public","name":"get$in_v","namespace":"global","numParams":1,"params":[{"type":"&mut Edge"}],"returnType":"graphersal::script::tokens::element::ScriptVertexRef"}
+{"access":"public","name":"get$includeEdges","namespace":"global","numParams":1,"params":[{"type":"&mut ShortestPathTokens"}],"returnType":"ShortestPath"}
 {"access":"public","name":"get$indexer","namespace":"global","numParams":1,"params":[{"type":"&mut WithOptionsTokens"}],"returnType":"WithOptions"}
 {"access":"public","name":"get$isOk","namespace":"global","numParams":1,"params":[{"type":"&mut Execution"}],"returnType":"bool"}
 {"access":"public","name":"get$is_ok","namespace":"global","numParams":1,"params":[{"type":"&mut Execution"}],"returnType":"bool"}
@@ -1568,6 +1582,7 @@ WithOptions::{"access":"public","docComments":["/// Printing"],"name":"to_string
 {"access":"public","name":"get$local","namespace":"global","numParams":1,"params":[{"type":"&mut ScopeTokens"}],"returnType":"Scope"}
 {"access":"public","name":"get$map","namespace":"global","numParams":1,"params":[{"type":"&mut WithOptionsTokens"}],"returnType":"WithOptions"}
 {"access":"public","name":"get$max","namespace":"global","numParams":1,"params":[{"type":"&mut OperatorTokens"}],"returnType":"Operator"}
+{"access":"public","name":"get$maxDistance","namespace":"global","numParams":1,"params":[{"type":"&mut ShortestPathTokens"}],"returnType":"ShortestPath"}
 {"access":"public","name":"get$metrics","namespace":"global","numParams":1,"params":[{"type":"&mut TraversalMetrics"}],"returnType":"types::dynamic::Dynamic"}
 {"access":"public","name":"get$micros","namespace":"global","numParams":1,"params":[{"type":"&mut duration"}],"returnType":"core::result::Result<i64,alloc::boxed::Box<rhai::types::error::EvalAltResult>>"}
 {"access":"public","name":"get$microsecond","namespace":"global","numParams":1,"params":[{"type":"&mut DTTokens"}],"returnType":"DT"}
@@ -1628,6 +1643,7 @@ WithOptions::{"access":"public","docComments":["/// Printing"],"name":"to_string
 {"access":"public","name":"get$single","namespace":"global","numParams":1,"params":[{"type":"&mut CardinalityTokens"}],"returnType":"Cardinality"}
 {"access":"public","name":"get$sum","namespace":"global","numParams":1,"params":[{"type":"&mut OperatorTokens"}],"returnType":"Operator"}
 {"access":"public","name":"get$sumLong","namespace":"global","numParams":1,"params":[{"type":"&mut OperatorTokens"}],"returnType":"Operator"}
+{"access":"public","name":"get$target","namespace":"global","numParams":1,"params":[{"type":"&mut ShortestPathTokens"}],"returnType":"ShortestPath"}
 {"access":"public","name":"get$timezone","namespace":"global","numParams":1,"params":[{"type":"&mut datetime"}],"returnType":"string"}
 {"access":"public","name":"get$timezone","namespace":"global","numParams":1,"params":[{"type":"&mut offsettime"}],"returnType":"string"}
 {"access":"public","name":"get$to","namespace":"global","numParams":1,"params":[{"type":"&mut DirectionTokens"}],"returnType":"Direction"}
@@ -1692,6 +1708,7 @@ WithOptions::{"access":"public","docComments":["/// Printing"],"name":"to_string
 {"access":"public","name":"to_debug","namespace":"global","numParams":1,"params":[{"type":"&mut ScopeTokens"}],"returnType":"string"}
 {"access":"public","name":"to_debug","namespace":"global","numParams":1,"params":[{"type":"&mut Set"}],"returnType":"string"}
 {"access":"public","name":"to_debug","namespace":"global","numParams":1,"params":[{"type":"&mut SetTokens"}],"returnType":"string"}
+{"access":"public","name":"to_debug","namespace":"global","numParams":1,"params":[{"type":"&mut ShortestPathTokens"}],"returnType":"string"}
 {"access":"public","name":"to_debug","namespace":"global","numParams":1,"params":[{"type":"&mut TTokens"}],"returnType":"string"}
 {"access":"public","name":"to_debug","namespace":"global","numParams":1,"params":[{"type":"&mut TextP"}],"returnType":"string"}
 {"access":"public","name":"to_debug","namespace":"global","numParams":1,"params":[{"type":"&mut TraversalMetrics"}],"returnType":"string"}
@@ -1736,6 +1753,7 @@ WithOptions::{"access":"public","docComments":["/// Printing"],"name":"to_string
 {"access":"public","name":"to_string","namespace":"global","numParams":1,"params":[{"type":"&mut ScopeTokens"}],"returnType":"string"}
 {"access":"public","name":"to_string","namespace":"global","numParams":1,"params":[{"type":"&mut Set"}],"returnType":"string"}
 {"access":"public","name":"to_string","namespace":"global","numParams":1,"params":[{"type":"&mut SetTokens"}],"returnType":"string"}
+{"access":"public","name":"to_string","namespace":"global","numParams":1,"params":[{"type":"&mut ShortestPathTokens"}],"returnType":"string"}
 {"access":"public","name":"to_string","namespace":"global","numParams":1,"params":[{"type":"&mut TTokens"}],"returnType":"string"}
 {"access":"public","name":"to_string","namespace":"global","numParams":1,"params":[{"type":"&mut TextP"}],"returnType":"string"}
 {"access":"public","name":"to_string","namespace":"global","numParams":1,"params":[{"type":"&mut TraversalMetrics"}],"returnType":"string"}
@@ -2048,6 +2066,10 @@ Set::of(_, _, _, _, _, _, _, _, _)
 Set::of(_, _, _, _, _, _, _, _, _, _)
 Set::ofList(_)
 Set::of_list(_)
+ShortestPath::!=(left: &mut ShortestPath, right: ShortestPath) -> bool
+ShortestPath::==(left: &mut ShortestPath, right: ShortestPath) -> bool
+ShortestPath::to_debug(option: &mut ShortestPath) -> String
+ShortestPath::to_string(option: &mut ShortestPath) -> String
 Table(_: V) -> graphersal::graph::schema::visualize::VisualizeFormat
 TextP::Containing(val: Dynamic) -> ArgP
 TextP::EndingWith(val: Dynamic) -> ArgP
@@ -2527,8 +2549,10 @@ get$days(_: &mut duration) -> i64
 get$decade(_: &mut DTTokens) -> DT
 get$desc(_: &mut Order) -> Order
 get$dimension(_: &mut Vector) -> i64
+get$distance(_: &mut ShortestPathTokens) -> ShortestPath
 get$div(_: &mut OperatorTokens) -> Operator
 get$duration_ns(_: &mut TraversalMetrics) -> i64
+get$edges(_: &mut ShortestPathTokens) -> ShortestPath
 get$element(_: &mut Vector) -> string
 get$enum_type(arg_p: &mut ArgP) -> String
 get$epoch(_: &mut DTTokens) -> DT
@@ -2551,6 +2575,7 @@ get$ids(_: &mut WithOptionsTokens) -> WithOptions
 get$inV(_: &mut Edge) -> graphersal::script::tokens::element::ScriptVertexRef
 get$inV(_: &mut MergeTokens) -> Merge
 get$in_v(_: &mut Edge) -> graphersal::script::tokens::element::ScriptVertexRef
+get$includeEdges(_: &mut ShortestPathTokens) -> ShortestPath
 get$indexer(_: &mut WithOptionsTokens) -> WithOptions
 get$isOk(_: &mut Execution) -> bool
 get$is_ok(_: &mut Execution) -> bool
@@ -2573,6 +2598,7 @@ get$list(_: &mut WithOptionsTokens) -> WithOptions
 get$local(_: &mut ScopeTokens) -> Scope
 get$map(_: &mut WithOptionsTokens) -> WithOptions
 get$max(_: &mut OperatorTokens) -> Operator
+get$maxDistance(_: &mut ShortestPathTokens) -> ShortestPath
 get$metrics(_: &mut TraversalMetrics) -> types::dynamic::Dynamic
 get$micros(_: &mut duration) -> core::result::Result<i64,alloc::boxed::Box<rhai::types::error::EvalAltResult>>
 get$microsecond(_: &mut DTTokens) -> DT
@@ -2633,6 +2659,7 @@ get$shuffle(_: &mut Order) -> Order
 get$single(_: &mut CardinalityTokens) -> Cardinality
 get$sum(_: &mut OperatorTokens) -> Operator
 get$sumLong(_: &mut OperatorTokens) -> Operator
+get$target(_: &mut ShortestPathTokens) -> ShortestPath
 get$timezone(_: &mut datetime) -> string
 get$timezone(_: &mut offsettime) -> string
 get$to(_: &mut DirectionTokens) -> Direction
@@ -3128,6 +3155,8 @@ set_label(_: &mut GraphTraversalSource, _: string) -> GraphTraversalSource
 set_schema(_: &mut GraphTraversalSource, _: types::dynamic::Dynamic) -> core::result::Result<(),alloc::boxed::Box<rhai::types::error::EvalAltResult>>
 set_schema(_: &mut GraphTraversalSource, _: types::dynamic::Dynamic, _: types::dynamic::Dynamic) -> core::result::Result<(),alloc::boxed::Box<rhai::types::error::EvalAltResult>>
 set_visualizer(_: &mut GraphTraversalSource, _: VisualizeFormat) -> GraphTraversalSource
+shortestPath(_: &mut GraphTraversalSource) -> GraphTraversalSource
+shortest_path(_: &mut GraphTraversalSource) -> GraphTraversalSource
 shrink_to_fit(_: &mut GraphTraversalSource) -> core::result::Result<rhai::types::dynamic::Dynamic,alloc::boxed::Box<rhai::types::error::EvalAltResult>>
 shuffle(_: &mut Fake, _: array) -> array
 sideEffect(_: &mut GraphTraversalSource, _: types::dynamic::Dynamic) -> core::result::Result<graphersal::script::source::ScriptGraphTraversalSource,alloc::boxed::Box<rhai::types::error::EvalAltResult>>
@@ -3232,6 +3261,7 @@ to_debug(_: &mut SchemaModeTokens) -> string
 to_debug(_: &mut ScopeTokens) -> string
 to_debug(_: &mut Set) -> string
 to_debug(_: &mut SetTokens) -> string
+to_debug(_: &mut ShortestPathTokens) -> string
 to_debug(_: &mut TTokens) -> string
 to_debug(_: &mut TextP) -> string
 to_debug(_: &mut TraversalMetrics) -> string
@@ -3308,6 +3338,7 @@ to_string(_: &mut SchemaModeTokens) -> string
 to_string(_: &mut ScopeTokens) -> string
 to_string(_: &mut Set) -> string
 to_string(_: &mut SetTokens) -> string
+to_string(_: &mut ShortestPathTokens) -> string
 to_string(_: &mut TTokens) -> string
 to_string(_: &mut TextP) -> string
 to_string(_: &mut TraversalMetrics) -> string
@@ -3424,8 +3455,11 @@ where(_: &mut GraphTraversalSource, _: string, _: types::dynamic::Dynamic) -> co
 where(_: &mut GraphTraversalSource, _: types::dynamic::Dynamic) -> core::result::Result<graphersal::script::source::ScriptGraphTraversalSource,alloc::boxed::Box<rhai::types::error::EvalAltResult>>
 where_p(_: &mut GraphTraversalSource, _: types::dynamic::Dynamic) -> core::result::Result<graphersal::script::source::ScriptGraphTraversalSource,alloc::boxed::Box<rhai::types::error::EvalAltResult>>
 where_t(_: &mut GraphTraversalSource, _: types::dynamic::Dynamic) -> core::result::Result<graphersal::script::source::ScriptGraphTraversalSource,alloc::boxed::Box<rhai::types::error::EvalAltResult>>
+with(_: &mut GraphTraversalSource, _: ShortestPath) -> GraphTraversalSource
+with(_: &mut GraphTraversalSource, _: ShortestPath, _: types::dynamic::Dynamic) -> core::result::Result<graphersal::script::source::ScriptGraphTraversalSource,alloc::boxed::Box<rhai::types::error::EvalAltResult>>
 with(_: &mut GraphTraversalSource, _: WithOptions) -> GraphTraversalSource
 with(_: &mut GraphTraversalSource, _: WithOptions, _: WithOptions) -> GraphTraversalSource
+with(_: &mut GraphTraversalSource, _: string) -> GraphTraversalSource
 with(_: &mut GraphTraversalSource, _: string, _: types::dynamic::Dynamic) -> core::result::Result<graphersal::script::source::ScriptGraphTraversalSource,alloc::boxed::Box<rhai::types::error::EvalAltResult>>
 withBulk(_: &mut GraphTraversalSource, _: bool) -> GraphTraversalSource
 withPath(_: &mut GraphTraversalSource) -> GraphTraversalSource
@@ -3606,6 +3640,12 @@ Scope
   global: Scope
   local: Scope
 Set
+ShortestPath
+  distance: ShortestPath
+  edges: ShortestPath
+  includeEdges: ShortestPath
+  maxDistance: ShortestPath
+  target: ShortestPath
 T
   id: By
   key: By
@@ -3653,6 +3693,7 @@ ProfileType: ProfileTypeTokens
 SchemaMode: SchemaModeTokens
 Scope: ScopeTokens
 Set: SetTokens
+ShortestPath: ShortestPathTokens
 T: TTokens
 TextP: TextP
 UUID: UUIDTokens
@@ -3691,6 +3732,7 @@ ProfileType
 SchemaMode
 Scope
 Set
+ShortestPath
 T
 TextP
 UUID
@@ -3988,6 +4030,8 @@ set
 set_label
 set_schema
 set_visualizer
+shortestPath
+shortest_path
 shrink_to_fit
 shuffle
 sideEffect

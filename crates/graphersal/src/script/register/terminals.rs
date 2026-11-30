@@ -23,6 +23,9 @@ pub(super) fn register(registry: &mut Registry) {
         .register_fn("with", ScriptGraphTraversalSource::with)
         .register_fn("with", ScriptGraphTraversalSource::with_option_flag)
         .register_fn("with", ScriptGraphTraversalSource::with_option_value)
+        .register_fn("with", ScriptGraphTraversalSource::with_flag)
+        .register_fn("with", ScriptGraphTraversalSource::with_shortest_path)
+        .register_fn("with", ScriptGraphTraversalSource::with_shortest_path_flag)
         .register_fn_as(&["memory_usage"], ScriptGraphTraversalSource::memory_usage)
         // Storage maintenance: a Graphersal extension, snake_case only.
         .register_fn_as(

@@ -15,7 +15,7 @@ syntax error whose help shows the query without it ([Aggregation](subset.md#aggr
 | vendor procedures: the namespaces `db`, `dbms`, `apoc` and `gds` (`CALL db.labels()`, `CALL apoc.*`) | vendor extensions, not GQL (an inline `CALL { }` subquery is [supported](subset.md#call-subqueries), and any other `CALL folder.name(..)` [calls a saved query](subset.md#calling-saved-queries)) | the Gremlin steps that do the same, such as `g.v().label().dedup()`, or a saved GQL query that does it |
 | `CALL { ... } IN TRANSACTIONS` | commits the writes of a subquery in batches; a `gql()` query is one unit, which commits at once or not at all | the same `CALL` without `IN TRANSACTIONS` |
 | `SHOW ...` | a vendor command, not GQL | the catalog steps (`indexes()`, `queries()`, `get_schema()`, `statistics()`) |
-| vendor path search `*BFS`, `*WSHORTEST`, `*ALLSHORTEST` | vendor extensions, not GQL | Gremlin `repeat()` |
+| vendor path search `*BFS`, `*WSHORTEST`, `*ALLSHORTEST` | vendor extensions, not GQL | Gremlin [`shortest_path()`](../traversal/steps/shortest_path.md), `repeat()` |
 | `id(n)` | Cypher's `id()` is an integer; Graphersal ids are strings, and returning a different type under the same name would mislead | `element_id(n)`, the id as a string |
 | `exists(n.p)`, the Cypher 4 property test | `EXISTS` is GQL's subquery predicate and takes a graph pattern; reading it as a property test as well would give one keyword two meanings | `n.p IS NOT NULL`; `EXISTS { (n)-[:T]->() }` tests a pattern ([EXISTS](subset.md#exists-and-pattern-predicates)) |
 | `USE graph` | `gql()` runs on the graph of its traversal source | open the other graph and run there |

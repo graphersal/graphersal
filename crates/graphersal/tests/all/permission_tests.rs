@@ -4326,3 +4326,42 @@ fn creating_and_dropping_an_index_on_a_layer_asks_the_same() {
     );
     assert_eq!(layer.read().property_indexes().unwrap().len(), 1);
 }
+
+mod shortest_path {
+    use super::*;
+
+    /// Denies reading edges, allows everything else.
+    struct NoEdges;
+
+    impl Authorizer for NoEdges {
+        fn authorize(&self, request: &AccessRequest<'_>) -> Result<(), Denied> {
+            if request.to_owned_request().to_string() == "Read Data(edge)" {
+                return Err(Denied::new("edges are private"));
+            }
+            Ok(())
+        }
+    }
+
+    /// `shortest_path()` walks edges to vertices like `both()`: it asks `Read` on edges and on
+    /// vertices, so a policy that hides edges denies it before anything runs.
+    #[test]
+    fn shortest_path_asks_to_read_edges_and_vertices() {
+        let graph = modern();
+        let recorder = Arc::new(Recorder::default());
+        let n = run(
+            &graph,
+            r#"g.V("1").shortestPath().with(ShortestPath.target, __.hasId("5")).count().next()"#,
+            recorder.clone(),
+        )
+        .unwrap();
+        assert_eq!(n.as_int().unwrap(), 1);
+        let seen = recorder.seen();
+        assert!(seen.contains(&"Read Data(edge)".to_string()), "{seen:?}");
+        assert!(seen.contains(&"Read Data(vertex)".to_string()), "{seen:?}");
+        assert_denied(
+            run(&graph, r#"g.V("1").shortestPath().toList()"#, NoEdges),
+            "shortest_path",
+            "Read Data(edge)",
+        );
+    }
+}

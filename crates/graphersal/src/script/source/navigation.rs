@@ -553,6 +553,13 @@ impl ScriptGraphTraversalSource {
         self.add_step(Step::Path)
     }
 
+    /// `shortest_path()`/`shortestPath()`: every shortest path from each incoming vertex to each
+    /// target, configured by `with(ShortestPath.x, value)`; see
+    /// `GraphTraversalSource::shortest_path`.
+    pub fn shortest_path(&mut self) -> Self {
+        self.add_step(Step::ShortestPath)
+    }
+
     /// `repeat(traversal)`: loops the traversal; see `GraphTraversalSource::repeat`.
     pub fn repeat(&mut self, body: Dynamic) -> Result<Self, Box<rhai::EvalAltResult>> {
         let gts = try_dynamic_to_gts(body)?;

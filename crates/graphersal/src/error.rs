@@ -497,6 +497,18 @@ pub enum ValueError {
         actual: String,
     },
 
+    /// A `shortest_path()` edge distance (`with(ShortestPath.distance, ..)`) that is not a
+    /// number of at least 0.
+    #[error(
+        "The shortest_path() step adds up the distance of each edge it walks, which must be a \
+         number of at least 0, but got {actual}"
+    )]
+    #[non_exhaustive]
+    ShortestPathDistance {
+        /// What the edge gave: `no value`, a type name or the offending number.
+        actual: String,
+    },
+
     /// A JSON Path expression could not be parsed.
     #[error("Invalid JSONPath '{path}': {reason}")]
     #[non_exhaustive]
@@ -1563,6 +1575,17 @@ impl DiagnosticError for ValueError {
             ValueError::InvalidGlobPattern { pattern, reason, .. } => {
                 Some(glob_pattern_help(pattern, reason))
             }
+            ValueError::ShortestPathDistance { .. } => Some(
+                "shortest_path() with ShortestPath.distance adds up a weight per edge, so every \
+                 edge it walks must give a number of at least 0: a numeric edge property \
+                 (g.v(\"1\").shortest_path().with(ShortestPath.distance, \"weight\")) or an edge \
+                 traversal ending in a number. Keep only the edges that carry the weight with \
+                 ShortestPath.edges, for example \
+                 g.v(\"1\").shortest_path().with(ShortestPath.edges, \
+                 __.out_e().has(\"weight\")).with(ShortestPath.distance, \"weight\"), or leave \
+                 ShortestPath.distance out to count every edge as 1."
+                    .to_string(),
+            ),
             ValueError::SampleWeight { .. } => Some(
                 "sample(n).by(..) draws each traverser with a probability proportional to its \
                  by() value, so the by() must yield a number of at least 0: a numeric property \
@@ -5841,6 +5864,14 @@ impl TraverserError {
             } if *modulator == crate::traversal::with_reason::MODULATOR => {
                 Some(with_modulator_help(step, reason))
             }
+            TraverserError::InvalidModulator {
+                step,
+                modulator,
+                reason,
+                ..
+            } if *modulator == crate::traversal::shortest_path_reason::MODULATOR => {
+                Some(shortest_path_modulator_help(step, reason))
+            }
             TraverserError::InvalidModulator { step, reason, .. } => {
                 Some(invalid_modulator_help(step, reason))
             }
@@ -6288,8 +6319,47 @@ fn with_modulator_help(step: &str, reason: &str) -> String {
          WithOptions.indexer with WithOptions.list or WithOptions.map, for example \
          g.v().values(\"name\").fold().index().with(WithOptions.indexer, WithOptions.map). \
          To set an execution option of the whole traversal use g.with(\"key\", value) with a \
-         string key instead, for example g.with(\"random.seed\", 7)."
+         string key instead, for example g.with(\"random.seed\", 7). shortest_path() takes \
+         ShortestPath options instead, for example \
+         g.v(\"1\").shortest_path().with(ShortestPath.maxDistance, 2)."
     )
+}
+
+/// Advice for a step-level `with(ShortestPath..)` that `shortest_path()` cannot take: keyed on
+/// the `shortest_path_reason` constants.
+fn shortest_path_modulator_help(step: &str, reason: &str) -> String {
+    use crate::traversal::shortest_path_reason as r;
+    const OPTIONS: &str = "The options of shortest_path() are ShortestPath.target (a traversal \
+        keeping the target vertices, for example __.has(\"name\", \"josh\")), \
+        ShortestPath.edges (a Direction such as Direction.OUT, or an edge traversal such as \
+        __.out_e(\"knows\")), ShortestPath.distance (an edge property key such as \"weight\"), \
+        ShortestPath.maxDistance (a number) and ShortestPath.includeEdges (true or false), for \
+        example g.v(\"1\").shortest_path().with(ShortestPath.target, __.has(\"name\", \
+        \"josh\")).with(ShortestPath.distance, \"weight\").";
+    let start = if reason == r::NO_STEP {
+        "with(ShortestPath..) configures the shortest_path() right before it, so it cannot start \
+         a traversal: write g.v().shortest_path().with(ShortestPath.maxDistance, 2)."
+            .to_string()
+    } else if reason.ends_with(r::NOT_ACCEPTED) {
+        format!(
+            "{step}() takes no ShortestPath option; only shortest_path() does, so put the \
+             with(ShortestPath..) right after shortest_path() (other modulators may come between)."
+        )
+    } else if let Some(fix) = [
+        r::TARGET,
+        r::EDGES,
+        r::DISTANCE,
+        r::MAX_DISTANCE,
+        r::INCLUDE_EDGES,
+    ]
+    .into_iter()
+    .find(|text| reason.ends_with(text))
+    {
+        format!("{fix}.")
+    } else {
+        format!("{step}() cannot take this with(ShortestPath..) option.")
+    };
+    format!("{start} {OPTIONS}")
 }
 
 fn invalid_modulator_help(step: &str, reason: &str) -> String {

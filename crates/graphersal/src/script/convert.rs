@@ -550,6 +550,21 @@ impl ScriptGraphTraversalSource {
                 Step::SetLabel(label) => graph.set_label(label.clone()),
                 Step::Subgraph(arg) => graph.subgraph(arg.as_str()),
                 Step::WithOption(key, value) => graph.with_option(*key, *value),
+                Step::ShortestPath => graph.shortest_path(),
+                Step::ShortestPathOption(key, value) => graph.with_shortest_path(
+                    *key,
+                    match value {
+                        ScriptShortestPathArg::Traversal(traversal) => {
+                            crate::ShortestPathArg::Traversal(traversal.ast_convert_to_anonymous())
+                        }
+                        ScriptShortestPathArg::Direction(direction) => {
+                            crate::ShortestPathArg::Direction(*direction)
+                        }
+                        ScriptShortestPathArg::Value(value) => {
+                            crate::ShortestPathArg::Value(value.clone())
+                        }
+                    },
+                ),
             };
         }
         graph

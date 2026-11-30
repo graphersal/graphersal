@@ -64,8 +64,8 @@ The mandatory core of a GQL query, by construct.
 | G012 | advanced path modes: `SIMPLE` | not yet | |
 | G013 | advanced path modes: `ACYCLIC` | not yet | |
 | G016 | any path search | not yet | |
-| G017 | all shortest path search | not yet | Gremlin `repeat()` |
-| G018 | any shortest path search | not yet | Gremlin `repeat()` |
+| G017 | all shortest path search | not yet | Gremlin [`shortest_path()`](../traversal/steps/shortest_path.md) |
+| G018 | any shortest path search | not yet | Gremlin [`shortest_path()`](../traversal/steps/shortest_path.md) |
 | G019 | counted shortest path search | not yet | |
 | G035 | quantified paths *(provisional)* | partial | a parenthesized path pattern with `{m,n}`, `{n}`, `{m,}`, `{,n}`, `*`, `+` ([Quantified path patterns](subset.md#quantified-path-patterns)); body variables are group variables (lists), the outer nodes merge with the body's first and last node, trail per body edge; one chain per body, no quantifier, path variable, path mode or search prefix inside a body, a body variable is a new name (each refused with `0A000`) |
 | G036 | quantified edges | supported | `{m,n}`, `{n}`, `{m,}`, `{,n}`, `*`, `+` on full and abbreviated edges; Cypher `[*m..n]` and its forms are aliases; trail per clause |

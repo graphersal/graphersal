@@ -367,6 +367,12 @@ impl TokenLiteral for crate::value::WithOptions {
     }
 }
 
+impl TokenLiteral for crate::value::ShortestPath {
+    fn token_literal(&self) -> String {
+        format!("ShortestPath.{}", self.name())
+    }
+}
+
 impl TokenLiteral for crate::value::Direction {
     fn token_literal(&self) -> String {
         format!("Direction.{self}")

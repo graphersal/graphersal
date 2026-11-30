@@ -18,6 +18,7 @@ pub(crate) mod permission_check;
 /// Rendering a traversal result for display (tables, JSON, tree).
 pub mod render;
 pub(crate) mod run_memory;
+pub(crate) mod shortest_path;
 pub(crate) mod side_effect;
 /// [`GraphSource`] and [`GraphTraversalSource`], the traversal entry points.
 pub mod source;
@@ -670,6 +671,7 @@ pub(crate) fn push_step_into<'g, S: GraphStorage + 'g>(
         let by = mod_step.get_by();
         let child = mod_step.get_traversal();
         let with_option = mod_step.get_with_option();
+        let shortest_path_option = mod_step.get_shortest_path_option();
         let target = if args.is_some() || child.is_some() {
             from_to_target(steps)
         } else {
@@ -772,13 +774,32 @@ pub(crate) fn push_step_into<'g, S: GraphStorage + 'g>(
                         }
                     })
                 });
+                let shortest_path_rejected = shortest_path_option.and_then(|(key, value)| {
+                    target.push_shortest_path_option(key, value).map(|reason| {
+                        let name = user_step_name(&target.get_name());
+                        StepModulatorRejected {
+                            step: name.clone(),
+                            position,
+                            modulator: shortest_path_reason::MODULATOR,
+                            reason: format!("{name}(): {reason}"),
+                        }
+                    })
+                });
                 args_rejected
                     .or(child_rejected)
                     .or(by_rejected)
                     .or(with_rejected)
+                    .or(shortest_path_rejected)
             }
             None => {
-                if with_option.is_some() {
+                if shortest_path_option.is_some() {
+                    Some(StepModulatorRejected {
+                        step: source.to_string(),
+                        position: 1,
+                        modulator: shortest_path_reason::MODULATOR,
+                        reason: shortest_path_reason::NO_STEP.to_string(),
+                    })
+                } else if with_option.is_some() {
                     Some(StepModulatorRejected {
                         step: source.to_string(),
                         position: 1,
@@ -929,6 +950,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepModulator<'g, S> for StepModulatorReject
         if self.reason == by_reason::NO_STEP
             || self.reason == args_reason::NO_STEP
             || self.reason == with_reason::NO_STEP
+            || self.reason == shortest_path_reason::NO_STEP
         {
             self.step = root.to_string();
         }

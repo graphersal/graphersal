@@ -212,7 +212,8 @@ fn spelled_debug_value(
 /// the graph scope (`Scope.local`, `Column.keys`, `GType.LONG`, `Order.desc`, `Pick.any`,
 /// `ProfileType.Memory`, `SchemaMode.closed`, `T.id`, `By.Count`, `Operator.sum`,
 /// `Barrier.normSack`, `Direction.OUT`, `Merge.onCreate`, `Cardinality.list`,
-/// `Cardinality.single(5)`, `Pop.first`, `WithOptions.tokens`, `CastPolicy.Skip`, `V.Table`), a
+/// `Cardinality.single(5)`, `Pop.first`, `WithOptions.tokens`, `ShortestPath.target`,
+/// `CastPolicy.Skip`, `V.Table`), a
 /// predicate (`P.gt(1)`, `TextP.containing("a")`) and an anonymous traversal (`__.out()`).
 ///
 /// The one place that recognizes a token value: the session visualizer uses it, and every
@@ -239,6 +240,7 @@ pub(crate) fn token_literal(value: &Dynamic) -> Option<String> {
         Operator,
         Barrier,
         crate::value::WithOptions,
+        crate::value::ShortestPath,
         Direction,
         Merge,
         Cardinality,

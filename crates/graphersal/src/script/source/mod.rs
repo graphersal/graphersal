@@ -296,14 +296,59 @@ impl ScriptGraphTraversalSource {
     ///
     /// The value is a script value handed to the engine, bounded by
     /// [`ScriptLimits::max_value_depth`].
+    ///
+    /// A `ShortestPath` key spelled as TinkerPop's string (`"~tinkerpop.shortestPath.target"`)
+    /// configures the `shortest_path()` before it instead, like [`Self::with_shortest_path`].
     pub fn with(
         ctx: NativeCallContext,
         this: &mut Self,
         key: String,
         value: rhai::Dynamic,
     ) -> Result<Self, Box<rhai::EvalAltResult>> {
+        if let Some(option) = crate::value::ShortestPath::from_key(&key) {
+            return Self::with_shortest_path(ctx, this, option, value);
+        }
         let value = value_arg(&ctx, "with", value)?;
         Ok(this.with_value(key, value))
+    }
+
+    /// `with(key)`: TinkerPop's `with(key, true)`; a `ShortestPath` string key configures the
+    /// `shortest_path()` before it (`with("~tinkerpop.shortestPath.includeEdges")`).
+    pub fn with_flag(&mut self, key: String) -> Self {
+        match crate::value::ShortestPath::from_key(&key) {
+            Some(option) => self.add_step(Step::ShortestPathOption(
+                option,
+                ScriptShortestPathArg::Value(ElementProperty::Boolean(true)),
+            )),
+            None => self.with_value(key, ElementProperty::Boolean(true)),
+        }
+    }
+
+    /// `with(ShortestPath.key, value)`: an option of the `shortest_path()` before it (a
+    /// traversal, a `Direction`, a property key, a number or a bool, per key; a wrong kind fails
+    /// when the traversal runs).
+    pub fn with_shortest_path(
+        ctx: NativeCallContext,
+        this: &mut Self,
+        key: crate::value::ShortestPath,
+        value: rhai::Dynamic,
+    ) -> Result<Self, Box<rhai::EvalAltResult>> {
+        let arg = if value.is::<ScriptGraphTraversalSource>() {
+            ScriptShortestPathArg::Traversal(value.cast::<ScriptGraphTraversalSource>())
+        } else if value.is::<crate::value::Direction>() {
+            ScriptShortestPathArg::Direction(value.cast::<crate::value::Direction>())
+        } else {
+            ScriptShortestPathArg::Value(value_arg(&ctx, "with", value)?)
+        };
+        Ok(this.add_step(Step::ShortestPathOption(key, arg)))
+    }
+
+    /// `with(ShortestPath.includeEdges)`: the option set to `true`.
+    pub fn with_shortest_path_flag(&mut self, key: crate::value::ShortestPath) -> Self {
+        self.add_step(Step::ShortestPathOption(
+            key,
+            ScriptShortestPathArg::Value(ElementProperty::Boolean(true)),
+        ))
     }
 
     /// [`Self::with`] with an engine value (no conversion).

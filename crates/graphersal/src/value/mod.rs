@@ -65,6 +65,8 @@ pub(crate) mod sack;
 pub(crate) mod scalar;
 /// [`Scope`], the `Scope.local`/`Scope.global` token of scoped steps.
 pub mod scope;
+/// [`ShortestPath`], the `ShortestPath.target/edges/...` option keys of `shortest_path()`.
+pub mod shortest_path;
 /// [`StreamMap`], the map a traversal produces (`group()`, `tree()`, ...).
 pub mod stream_map;
 /// [`Temporal`], the date and time values.
@@ -105,6 +107,7 @@ pub use property_map::PropertyMap;
 pub use record_key::RecordKey;
 pub(crate) use sack::{SackArena, SackRef, SackSpec};
 pub use scope::Scope;
+pub use shortest_path::ShortestPath;
 pub use stream_map::StreamMap;
 pub use temporal::Temporal;
 pub use value_map::ValueMap;

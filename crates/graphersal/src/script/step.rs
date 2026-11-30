@@ -100,6 +100,14 @@ impl SourceStep {
     }
 }
 
+/// The value of a `with(ShortestPath.key, value)`: a traversal, a `Direction` or a value.
+#[derive(Debug, Clone)]
+pub(super) enum ScriptShortestPathArg {
+    Traversal(ScriptGraphTraversalSource),
+    Direction(crate::value::Direction),
+    Value(ElementProperty),
+}
+
 #[derive(Debug, Clone)]
 pub(super) enum Step {
     V(Vec<CompactString>),
@@ -393,6 +401,11 @@ pub(super) enum Step {
     Subgraph(CompactString),
     /// `with(WithOptions.key[, WithOptions.value])`: configures the step before it.
     WithOption(crate::value::WithOptions, Option<crate::value::WithOptions>),
+    /// `shortest_path()` / `shortestPath()`.
+    ShortestPath,
+    /// `with(ShortestPath.key[, value])` (or its TinkerPop string key): configures the
+    /// `shortest_path()` before it.
+    ShortestPathOption(crate::value::ShortestPath, ScriptShortestPathArg),
     #[cfg(feature = "serde")]
     PropertyJson(serde_json::Value),
     /// `gql(query[, #{params}])`: a GQL read query with its parameter values; it starts the

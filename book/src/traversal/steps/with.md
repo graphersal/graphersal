@@ -3,14 +3,18 @@
 
 `with` · category: [Modulators and options](../../traversal/step_reference.md#modulators-and-options)
 
-On g sets an execution option (g.with("key", value), see the book page Execution Options Reference); after a step a WithOptions token configures it.
+On g sets an execution option (g.with("key", value), see the book page Execution Options Reference); after a step a WithOptions token configures it, and after shortest_path() a ShortestPath key (or its TinkerPop string) sets one of its options.
 
 ## Forms
 
 ```text
+with(arg1: ShortestPath)
 with(arg1: WithOptions)
+with(arg1: string)
+with(arg1: ShortestPath, arg2: any)
 with(arg1: WithOptions, arg2: WithOptions)
 with(arg1: string, arg2: any)
+with(arg1, …, arg2)
 ```
 
 ## Example
