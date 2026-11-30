@@ -129,6 +129,17 @@ as the root scan and as a correlated lookup: `.profile()` shows
 The planner reads only what every storage offers (`statistics()` and the index catalog), so a
 host's [own storage](../for_developers/custom_storage.md) gets the same plans.
 
+
+A root scan with an `element_id(n) = e` equality, where `e` is a string constant or a string
+`$parameter`, is a point lookup: `has_id(e)` after `v()`, which `has_id_pushdown` folds into
+`v("e")`. The condition's own `gql:filter` still follows (one row at most); an id that does
+not exist gives no row, and a value that is not a string keeps the scan (GQL `=` of a string
+and a number is FALSE). A later component uses `gql:lookup` (below).
+
+```rhai,graph=modern
+g.gql("MATCH (n) WHERE element_id(n) = '4' RETURN n.name AS name").profile()
+// v("4"), gql:filter("element_id(n) = '4'"), gql:project("name")
+```
 ## Edges: `out()` when nothing reads the edge
 
 An edge that is not named, filtered or read becomes a plain `out("T")` / `in("T")`, the
@@ -649,9 +660,8 @@ gql:project("p")                                                                
 
 The search runs from `b` against the edges' direction (`in(..)`); the path still reads in text
 order. Access: `Read` on edges and vertices, like `out()`, plus the requests of an edge
-traversal. A root scan with an `element_id()` equality is not yet a point lookup (a full scan
-with `gql:filter`): to start a search at given ids, an indexed property or an earlier
-component is faster.
+traversal. An endpoint given by its id (`WHERE element_id(a) = $x`) is a point lookup
+([Index use](#index-use)).
 
 ## EXISTS and pattern predicates
 

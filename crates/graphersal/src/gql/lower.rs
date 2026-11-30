@@ -14,6 +14,7 @@
 //! | Construct | Steps |
 //! |---|---|
 //! | node scan `(p:A {k: v})` | `v()`, then `has_label(A)` (the scan labels first, so `SourceFilterPushdown` folds them into `v(labels: ..)`), the other label factors, the pushed conjuncts as `has(k, P..)`, the residual ones as `gql:filter`, then `as("p")` only when a label is needed |
+//! | `element_id(n) = e` on a scan, `e` a string constant or string `$param` (`Lowering::scan_id`) | `has_id(e)` right after `v()` (folded by `has_id_pushdown` into `v("e")`, a point lookup), the conjunct's `gql:filter` still after it; any other value: the scan with the `gql:filter` |
 //! | label factor `A`, `A\|B` | `has_label("A")`, `has_label("A", "B")`; `:A&B` is one `has_label` per factor |
 //! | label factor with `!`, `%`, or `&` under `\|` | `gql:filter("A\|!B")` (`IS LABELED` on the current element) |
 //! | pushed conjunct (`plan::classify`) | `has(k, P.eq(v))` (never the bare value), `P.lt` / `P.lte` / `P.gt` / `P.gte`, `P.within([..])` (`NULL`s dropped), `TextP.starting_with` / `ending_with` / `containing`, `IS NOT NULL` as `has(k, P.neq(()))` |
@@ -96,7 +97,7 @@
 //! The phase 2 anchor ([`Op::Anchor`], a `gql()` continuing a traversal) fails with
 //! [`GqlErrorKind::NotYet`]; stage 1a never plans one. The constructs still out of scope are
 //! refused by the parser (`EXCEPT`, the E17 forms of a parenthesized path pattern, the path
-//! search forms other than one quantified edge, ...) and the binder. Every construct the binder accepts lowers (stage 2d.T5c
+//! search forms other than one edge, ...) and the binder. Every construct the binder accepts lowers (stage 2d.T5c
 //! lowered `COUNT { }`, `COLLECT { }` and whole-query subquery bodies, stage 2e.T4
 //! parenthesized path patterns). A component that is not the
 //! root scan and has no equality an id or index serves stays a mid-traversal `v()` plus filters
@@ -495,6 +496,10 @@ enum Instr<S: GraphStorage> {
     Unit,
     /// `has_label(labels)`.
     HasLabel(Vec<String>),
+    /// `has_id(id)` right after a scan: an `element_id(n) = 'id'` equality to a string constant
+    /// or parameter, which `has_id_pushdown` folds into `v("id")` (a point lookup); the
+    /// conjunct's own `gql:filter` still follows.
+    HasId(String),
     /// `has(key, predicate)`.
     Has(String, P<PValue>),
     /// `gql:filter(condition)` at `site`, hosting the bodies of the subqueries the condition
@@ -1126,6 +1131,7 @@ impl<S: GraphStorage> Lowered<S> {
                 }
                 Instr::Unit => g.inject(vec![ElementProperty::from(0_i64)]),
                 Instr::HasLabel(labels) => g.has_label(labels),
+                Instr::HasId(id) => g.has_id(id),
                 Instr::Has(key, predicate) => g.has_p(key, predicate),
                 Instr::Filter {
                     condition,
@@ -1721,6 +1727,7 @@ impl<S: GraphStorage> Lowered<S> {
     {
         match instr {
             Instr::HasLabel(labels) => t.has_label(labels),
+            Instr::HasId(id) => t.has_id(id),
             Instr::Has(key, predicate) => t.has_p(key, predicate),
             Instr::Filter {
                 condition,
@@ -1793,6 +1800,7 @@ trait Sink<'g, S: GraphStorage + 'g>: Sized {
     fn v(self, ids: ArgStrings) -> Self;
     fn inject(self, values: Vec<ElementProperty>) -> Self;
     fn has_label(self, labels: Vec<String>) -> Self;
+    fn has_id(self, id: String) -> Self;
     fn has_p(self, key: String, predicate: P<PValue>) -> Self;
     fn gql_filter(
         self,
@@ -1949,6 +1957,9 @@ macro_rules! sink {
             }
             fn has_label(self, labels: Vec<String>) -> Self {
                 self.has_label(labels)
+            }
+            fn has_id(self, id: String) -> Self {
+                self.has_id(id)
             }
             fn has_p(self, key: String, predicate: P<PValue>) -> Self {
                 self.has_p(key, predicate)
@@ -3361,6 +3372,9 @@ impl<'q> Lowering<'q> {
             match op {
                 Op::Scan(scan) => {
                     instrs.push(Instr::Scan);
+                    if let Some(id) = self.scan_id(scan) {
+                        instrs.push(Instr::HasId(id));
+                    }
                     let (labels, steps, exists) =
                         self.element(scan.binding, &scan.filters, Vec::new())?;
                     if let Some(labels) = labels {
@@ -3453,6 +3467,35 @@ impl<'q> Lowering<'q> {
             }
         }
         Ok(site)
+    }
+
+    /// The id of a scan's `element_id(n) = e` equality when `e` is a string constant or a
+    /// string `$parameter` (its value bound now): the scan becomes a point lookup. Any other
+    /// value keeps the plain scan with the conjunct's `gql:filter` (GQL `=`).
+    fn scan_id(&self, scan: &super::plan::Scan) -> Option<String> {
+        let key = self
+            .bound
+            .binding(scan.binding)
+            .and_then(|b| b.key.as_deref());
+        scan.filters
+            .residual
+            .iter()
+            .chain(&scan.filters.pushed)
+            .filter_map(|&c| self.bound.conjuncts.get(c))
+            .find_map(|conjunct| {
+                let (by, value) = super::plan::lookup_form(conjunct, scan.binding, key)?;
+                if by != LookupBy::Id {
+                    return None;
+                }
+                match &value.kind {
+                    ExprKind::Literal(Literal::String(id)) => Some(id.clone()),
+                    ExprKind::Parameter(name) => match parameter(self.params, name) {
+                        Some(ElementProperty::String(id)) => Some(id.to_string()),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            })
     }
 
     /// The `gql:lookup` of `lookup` (design M3), its value read at `site` (the row before it).
@@ -4671,6 +4714,7 @@ impl<'q> Lowering<'q> {
                 | Instr::Unit
                 | Instr::CallQuery(_)
                 | Instr::HasLabel(_)
+                | Instr::HasId(_)
                 | Instr::Has(..)
                 | Instr::Label(_)
                 | Instr::RowLabel(_)
@@ -5507,6 +5551,7 @@ fn mark_reads<S: GraphStorage>(instrs: &[Instr<S>], marks: &mut Marks<'_>) {
             | Instr::Unit
             | Instr::CallQuery(_)
             | Instr::HasLabel(_)
+            | Instr::HasId(_)
             | Instr::Has(..)
             | Instr::Label(_)
             | Instr::RowLabel(_)
@@ -5593,6 +5638,7 @@ fn in_part<S: GraphStorage>(instrs: &mut [Instr<S>], segment: usize) {
             | Instr::Unit
             | Instr::CallQuery(_)
             | Instr::HasLabel(_)
+            | Instr::HasId(_)
             | Instr::Has(..)
             | Instr::RowCheck(..)
             | Instr::Label(_)
@@ -5686,6 +5732,7 @@ fn mentions<S: GraphStorage>(instrs: &[Instr<S>], ids: &[BindingId]) -> bool {
         | Instr::Lookup { .. }
         | Instr::Unit
         | Instr::HasLabel(_)
+        | Instr::HasId(_)
         | Instr::Has(..)
         | Instr::Filter { .. }
         | Instr::RowCheck(..)
