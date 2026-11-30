@@ -442,26 +442,17 @@ fn a_missing_or_negative_distance_fails_with_its_help() {
         &["a", "b", "c"],
         &[("a", "b", "x", 1.0), ("b", "c", "x", -1.0)],
     );
-    let err = g
-        .traversal()
-        .v("a")
-        .shortest_path()
-        .with_shortest_path(ShortestPath::Distance, "weight")
-        .to_list()
-        .unwrap_err();
-    assert!(
-        matches!(
-            err.root_cause(),
-            TraverserError::Value(ValueError::ShortestPathDistance { .. })
-        ),
-        "{err:?}"
+    // A missing weight counts 0, as in TinkerPop (user decision 2026-11-30, replacing the
+    // earlier rule that it fails the query).
+    let found = paths(
+        g.traversal()
+            .v("a")
+            .shortest_path()
+            .with_shortest_path(ShortestPath::Distance, "weight")
+            .with_shortest_path(ShortestPath::Target, __::has_id("c"))
+            .to_list(),
     );
-    let diagnostic = graphersal::error::format_diagnostic(&*err);
-    assert!(diagnostic.contains("got no value"), "{diagnostic}");
-    assert!(
-        diagnostic.contains("with(ShortestPath.edges, __.out_e().has(\"weight\"))"),
-        "{diagnostic}"
-    );
+    assert_eq!(found, sorted(&["a-b-c"]));
     let mut g = build(&["a", "b"], &[]);
     let (a, b) = (
         g.get_vertex_by_id("a").unwrap().unwrap(),
@@ -903,4 +894,143 @@ fn child_traversals_have_stable_step_ids() {
         .unwrap_err();
     let location = err.step_location().expect("a located error");
     assert_eq!(location.step_id, "1.0.1", "{err:?}");
+}
+
+#[test]
+fn a_missing_weight_counts_zero_as_in_tinkerpop() {
+    // a -5-> b directly, or a -(none)-> c -1-> b: the unweighted edge counts 0, so the detour
+    // (distance 1) beats the direct edge (distance 5).
+    let g = build(
+        &["a", "b", "c"],
+        &[
+            ("a", "b", "x", 5.0),
+            ("a", "c", "x", -1.0),
+            ("c", "b", "x", 1.0),
+        ],
+    );
+    let found = paths(
+        g.traversal()
+            .v("a")
+            .shortest_path()
+            .with_shortest_path(ShortestPath::Target, __::has_id("b"))
+            .with_shortest_path(ShortestPath::Distance, "weight")
+            .to_list(),
+    );
+    assert_eq!(found, sorted(&["a-c-b"]));
+    // An edge traversal yielding nothing for an edge counts 0 too.
+    let found = paths(
+        g.traversal()
+            .v("a")
+            .shortest_path()
+            .with_shortest_path(ShortestPath::Target, __::has_id("b"))
+            .with_shortest_path(ShortestPath::Distance, __::values("weight"))
+            .to_list(),
+    );
+    assert_eq!(found, sorted(&["a-c-b"]));
+    // Zero-weight cycles still end: every edge without a weight, a cycle a -> c -> a.
+    let g = build(
+        &["a", "b", "c"],
+        &[
+            ("a", "c", "x", -1.0),
+            ("c", "a", "x", -1.0),
+            ("c", "b", "x", -1.0),
+        ],
+    );
+    let found = paths(
+        g.traversal()
+            .v("a")
+            .shortest_path()
+            .with_shortest_path(ShortestPath::Distance, "weight")
+            .with_shortest_path(ShortestPath::Edges, Direction::Out)
+            .to_list(),
+    );
+    assert!(found.contains(&"a-c-b".to_string()), "{found:?}");
+}
+
+#[test]
+fn a_negative_weight_fails_naming_the_edge_and_dijkstra() {
+    let g = build(
+        &["a", "b", "c"],
+        &[("a", "b", "x", 1.0), ("b", "c", "y", 1.0)],
+    );
+    let mut g = g;
+    let (b, c) = (
+        g.get_vertex_by_id("b").unwrap().unwrap(),
+        g.get_vertex_by_id("c").unwrap().unwrap(),
+    );
+    g.insert_edge(
+        Some("neg".into()),
+        Some("z".into()),
+        b,
+        c,
+        PropertyMap::from([("weight", ElementProperty::from(-0.5))]),
+    )
+    .unwrap();
+    let err = g
+        .traversal()
+        .v("a")
+        .shortest_path()
+        .with_shortest_path(ShortestPath::Distance, "weight")
+        .to_list()
+        .unwrap_err();
+    assert!(
+        matches!(
+            err.root_cause(),
+            TraverserError::Value(ValueError::ShortestPathDistance { negative: true, .. })
+        ),
+        "{err:?}"
+    );
+    let diagnostic = graphersal::error::format_diagnostic(&*err);
+    assert!(
+        diagnostic.contains("got -0.5 on edge neg (z)"),
+        "{diagnostic}"
+    );
+    let help = err.help().unwrap_or_default();
+    assert!(
+        help.contains("Negative weights are not supported"),
+        "{help}"
+    );
+    assert!(help.contains("Dijkstra"), "{help}");
+    assert!(
+        help.contains("with(ShortestPath.edges, __.out_e().has(\"weight\", P.gte(0)))"),
+        "{help}"
+    );
+}
+
+#[test]
+fn a_non_numeric_weight_fails_as_in_tinkerpop() {
+    let mut g = build(&["a", "b"], &[]);
+    let (a, b) = (
+        g.get_vertex_by_id("a").unwrap().unwrap(),
+        g.get_vertex_by_id("b").unwrap().unwrap(),
+    );
+    g.insert_edge(
+        Some("w".into()),
+        Some("x".into()),
+        a,
+        b,
+        PropertyMap::from([("weight", ElementProperty::from("heavy"))]),
+    )
+    .unwrap();
+    let err = g
+        .traversal()
+        .v("a")
+        .shortest_path()
+        .with_shortest_path(ShortestPath::Distance, "weight")
+        .to_list()
+        .unwrap_err();
+    assert!(
+        matches!(
+            err.root_cause(),
+            TraverserError::Value(ValueError::ShortestPathDistance {
+                negative: false,
+                ..
+            })
+        ),
+        "{err:?}"
+    );
+    let diagnostic = graphersal::error::format_diagnostic(&*err);
+    assert!(diagnostic.contains("on edge w (x)"), "{diagnostic}");
+    let help = err.help().unwrap_or_default();
+    assert!(help.contains("a missing weight counts 0"), "{help}");
 }

@@ -126,6 +126,57 @@ not the boolean of the pattern predicate `((a)-->(b))` plus `c`; with an operand
 (`((a)-->(b)) + [1]`, `+ x`, `+ 1`) it stays arithmetic. Arithmetic on a predicate's boolean is
 a type error (`22G03`) in either reading, so no working query changes meaning.
 
+## Shortest path search
+
+A path search (`ANY SHORTEST`, `ALL SHORTEST`, `SHORTEST k`, `SHORTEST k GROUP`, `ANY [k]`,
+Neo4j-style `shortestPath()` / `allShortestPaths()`; [syntax](subset.md#shortest-path-search))
+selects among the matches of its pattern, which are trails like every `MATCH`'s (no edge twice),
+**per pair of endpoints**: each start vertex and each far vertex form one partition, and the
+selection keeps that partition's shortest trails by hop count (edge weights play no part; for
+weights use Gremlin [`shortest_path()`](../traversal/steps/shortest_path.md) with
+`ShortestPath.distance`). A pair the pattern does not connect within the bounds gives no row.
+Several rows (several starts, several far nodes) give one search per pair.
+
+- **Ties.** `ALL SHORTEST` returns every trail of the shortest length. `ANY SHORTEST` returns
+  one of them: an arbitrary but deterministic one (the same query on the same graph returns
+  the same path; which one depends on the plan and the order of the edges in the storage).
+  `SHORTEST k` returns the `k` shortest trails of any length, ties at the `k`-th length broken
+  the same deterministic way; fewer when the pair has fewer trails. `SHORTEST k GROUP` returns
+  every trail whose length is among the `k` smallest lengths. `ANY` / `ANY k` return `k`
+  trails, which ISO leaves to the implementation: the shortest ones.
+- **Bounds.** The quantifier's bounds apply before the selection: `{2,5}` selects the shortest
+  trails of 2 to 5 edges, so a far node one edge away is reached by its shortest longer trail,
+  which may pass through a vertex twice (a trail repeats no edge, vertices it may). Without an
+  upper bound (`+`, `*`, `{m,}`) the search still ends: trails are finite. A fixed-length edge
+  is `{1,1}`: per pair one of its parallel edges (`ANY SHORTEST`) or all of them (`ALL
+  SHORTEST`); its variable is one edge, not a list. Neo4j-style
+  `shortestPath()` takes a lower bound of 0 or 1 only (as Neo4j), the ISO forms take any.
+- **Start equal to target.** With a lower bound of 0 the zero-length path (the start alone) is
+  the shortest. With a lower bound of 1 or more the ISO forms find the shortest trail from the
+  start back to it (a cycle; a self-loop is one edge). Neo4j-style `shortestPath()` /
+  `allShortestPaths()` give no row there (below).
+- **Shortest paths are trails.** A shortest path of one edge or more never repeats a vertex,
+  so it never repeats an edge: `ANY SHORTEST` and `ALL SHORTEST` with a lower bound of at most
+  1 equal the shortest of all walks. Longer trails (`SHORTEST k`, a lower bound of 2 or more,
+  a cycle) are enumerated as trails.
+- **Conditions.** Conditions on the endpoints (inline, or in the clause's `WHERE`) select the
+  pairs; the same rows result whether they apply before or after the selection. A condition on
+  the edge itself (`-[e:knows WHERE e.weight > 0.5]->+`, `-[:knows {since: 2020}]->+`) chooses
+  the edges the search walks. A condition in the clause's `WHERE` on the path variable or the
+  edge list is refused (`0A000`): whether it filters before or after the selection differs
+  between ISO (after) and Neo4j's `shortestPath()` (during the search); filter after the clause
+  with `FILTER` / `WITH .. WHERE`, or put the condition on the edge.
+- **Other patterns.** Only node patterns may stand beside a search in its `MATCH` clause (the
+  edges of one clause differ from each other, which a selected path would have to be checked
+  against); another edge pattern goes into a `MATCH` clause of its own.
+- **Cost.** A far node pinned before the search (an earlier `MATCH`, an equality on an id, an
+  indexed property or any property) makes it a search towards one target, from both ends for
+  `ANY` / `ALL SHORTEST`. Without one, every vertex reached is a far node, and `SHORTEST k`, a
+  `GROUP` count above 1 or a lower bound of 2 or more enumerate the trails from the start in
+  order of length up to the upper bound; on a large graph give an upper bound. The memory
+  budget, `traversal.max_traversers` (each queued partial trail counts), the deadline and
+  cancellation apply.
+
 ## OPTIONAL MATCH and NULL
 
 A row that reaches an `OPTIONAL MATCH` whose pattern does not match continues once, with every
@@ -1260,6 +1311,8 @@ these differences is a deliberate decision, described in its section:
 | a procedure argument may read the row; procedures are vendor or user code (`db.*`, `apoc.*`, Java) | `CALL folder.name(..)` calls a saved GQL query with constant or `$parameter` arguments only, positional in the order its body first reads them; a saved query in Rhai, or a call inside `EXISTS` / `COUNT` / `COLLECT`, is `0A000`; `db`, `dbms`, `apoc`, `gds` are refused | [Calls of saved queries](#calls-of-saved-queries) |
 | procedure names are qualified, one per namespace | saved-query names are unique across all folders: a name in another folder is a "did you mean" error | [Calls of saved queries](#calls-of-saved-queries) |
 | a `NUMBER` argument keeps an integer (`42`) | coerced by the parameter's schema: a `number` parameter gets `42.0` | [Calls of saved queries](#calls-of-saved-queries) |
+| `shortestPath()` / `allShortestPaths()` with the start equal to the target and a lower bound of 1 raise an error (setting `cypher.forbid_shortestpath_common_nodes`) | no row, as Neo4j with that setting off; the ISO forms find the shortest cycle | [Shortest path search](#shortest-path-search) |
+| a `WHERE` on the path of `shortestPath()` is applied during the search | refused (`0A000`): filter after the clause, or put the condition on the edge | [Shortest path search](#shortest-path-search) |
 | a procedure call is a commit of its own in some drivers | the call is part of the calling query's one unit, whose commit names no saved query (unlike `g.query(..)`) | [Calls of saved queries](#calls-of-saved-queries) |
 
 Where ISO GQL and Neo4j disagree, `gql()` follows Neo4j in a few places (comparisons across

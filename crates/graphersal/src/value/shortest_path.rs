@@ -13,7 +13,8 @@ use std::fmt;
 /// - [`Edges`](ShortestPath::Edges): a `Direction` or an edge traversal such as
 ///   `__.out_e("knows")` that yields the edges to walk from a vertex (default: `Direction.BOTH`).
 /// - [`Distance`](ShortestPath::Distance): an edge property key (or an edge traversal) whose
-///   number is the edge's weight (default: every edge counts 1).
+///   number is the edge's weight (default: every edge counts 1; an edge without one counts 0, a
+///   negative or non-numeric weight fails the query).
 /// - [`MaxDistance`](ShortestPath::MaxDistance): the largest distance a path may have.
 /// - [`IncludeEdges`](ShortestPath::IncludeEdges): whether the paths hold the edges between the
 ///   vertices (default `false`; `with(ShortestPath.includeEdges)` alone means `true`).

@@ -99,13 +99,17 @@ enum Distance<'g, S: GraphStorage + 'g> {
 /// weights; default 1 per edge), `maxDistance` (inclusive) and `includeEdges` (paths alternate
 /// vertices and edges). Unweighted searches are BFS, bidirectional when the targets are a small
 /// known set and the edges a direction or a plain `out_e`/`in_e`/`both_e`; weighted ones
-/// Dijkstra (weights must be numbers of at least 0). See `traversal/shortest_path.rs`.
+/// Dijkstra: an edge without a weight counts 0 (as TinkerPop), a weight that is not a number
+/// fails the query (as TinkerPop). See `traversal/shortest_path.rs`.
 ///
 /// Every output traverser is derived from its start traverser (`Traverser::with_parts`: the
-/// start's path, bulk and sack); its value is the path. Deviation from TinkerPop (its
-/// GraphComputer program collapses equal start vertices into one source): one result set per
-/// incoming traverser, its bulk kept, so `both().shortest_path()` repeats the paths of a vertex
-/// reached twice; `both().dedup().shortest_path()` gives TinkerPop's result.
+/// start's path, bulk and sack); its value is the path. Deviations from TinkerPop: (1) its
+/// GraphComputer program collapses equal start vertices into one source; here one result set
+/// per incoming traverser, its bulk kept, so `both().shortest_path()` repeats the paths of a
+/// vertex reached twice; `both().dedup().shortest_path()` gives TinkerPop's result. (2) A
+/// negative weight fails the query (`ValueError::ShortestPathDistance`, its `help()` names the
+/// fix): Dijkstra settles each vertex once, while TinkerPop allows negative weights through an
+/// exhaustive simple-path search.
 struct StepShortestPath<'g, S: GraphStorage + 'g> {
     target: Option<AnonymousTraversal<'g, S>>,
     /// `v()` followed by the target filter: the target set in one scan of the graph (indexes and
@@ -382,6 +386,8 @@ impl<'g, S: GraphStorage + 'g> StepShortestPath<'g, S> {
             targets,
             max_distance: self.max_distance.as_ref().and_then(max_as_f64),
             selection: Selection::All,
+            min_hops: 0,
+            cycles: true,
         };
         let mut algorithm: Option<Algorithm> = None;
         let mut visited = 0usize;

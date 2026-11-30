@@ -387,6 +387,9 @@ struct Planner<'q> {
     /// (set while a `MERGE` match child is planned: the lookup compares the stored value
     /// directly instead of evaluating the node's filter for every candidate).
     scan_lookups: bool,
+    /// The pattern edges of the segment being planned that are walked after every component
+    /// (a path search between two pinned nodes, issue #41; [`Planner::pinned`]).
+    deferred: Vec<usize>,
 }
 
 impl<'q> Planner<'q> {
@@ -470,6 +473,7 @@ impl<'q> Planner<'q> {
             subplans: Vec::new(),
             in_body,
             scan_lookups: false,
+            deferred: Vec::new(),
         }
     }
 
@@ -775,6 +779,20 @@ impl<'q> Planner<'q> {
             .filter(|b| b.kind == BindingKind::Node && in_pattern.get(b.id.0) == Some(&true))
             .map(|b| b.id)
             .collect();
+        // A path search between two pinned nodes (issue #41) is walked last, once both are
+        // bound: each node is its own component (a lookup, a scan with an equality, or a node
+        // bound before), so the search knows its target and runs from both ends.
+        self.deferred = edges
+            .iter()
+            .copied()
+            .filter(|&i| {
+                self.edges.get(i).is_some_and(|e| {
+                    e.quantifier.is_some_and(|q| q.search.is_some())
+                        && self.pinned(e.source)
+                        && self.pinned(e.target)
+                })
+            })
+            .collect();
         // Each component with its start: the anchor's component or one holding a node bound
         // before the segment first (the current element first), then best start first (level,
         // estimated size, binding id).
@@ -810,6 +828,7 @@ impl<'q> Planner<'q> {
             })
             .collect();
         starts.sort_unstable_by(|(a, _, _), (b, _, _)| self.cmp_start_key(*a, *b));
+        let mut current = current;
         for (k, ((_, _, start), how, nodes)) in starts.into_iter().enumerate() {
             // Every component but the root scan may start with a correlated lookup (module
             // docs).
@@ -826,9 +845,14 @@ impl<'q> Planner<'q> {
                     let start = lookup.scan.binding;
                     self.pending.retain(|&c| c != lookup.conjunct);
                     self.ops.push(Op::Lookup(lookup));
-                    self.walk_component(start, &nodes, &edges, Start::Started);
+                    current = Some(self.walk_component(start, &nodes, &edges, Start::Started));
                 }
-                None => self.walk_component(start, &nodes, &edges, how),
+                None => current = Some(self.walk_component(start, &nodes, &edges, how)),
+            }
+        }
+        for i in std::mem::take(&mut self.deferred) {
+            if let (Some(edge), Some(at)) = (self.edges.get(i).copied(), current) {
+                current = Some(self.expand(edge, at));
             }
         }
         // Conjuncts left over (none in a well-formed query: every binding is bound).
@@ -997,7 +1021,11 @@ impl<'q> Planner<'q> {
                 }
             }
         };
-        for e in edges.iter().filter_map(|&i| self.edges.get(i)) {
+        for e in edges
+            .iter()
+            .filter(|i| !self.deferred.contains(i))
+            .filter_map(|&i| self.edges.get(i))
+        {
             union(&mut parent, e.source.0, e.edge.0);
             union(&mut parent, e.edge.0, e.target.0);
             // A parenthesized path pattern's body belongs to the component of its outer nodes.
@@ -1203,7 +1231,7 @@ impl<'q> Planner<'q> {
         nodes: &[BindingId],
         edges: &[usize],
         how: Start,
-    ) {
+    ) -> BindingId {
         match how {
             Start::Resume { current } => {
                 if !current {
@@ -1247,6 +1275,7 @@ impl<'q> Planner<'q> {
         let mut todo: Vec<usize> = edges
             .iter()
             .copied()
+            .filter(|i| !self.deferred.contains(i))
             .filter(|&i| {
                 self.edges
                     .get(i)
@@ -1289,6 +1318,30 @@ impl<'q> Planner<'q> {
             self.place_filters();
             current = restart;
         }
+        current
+    }
+
+    /// Whether node `id` stands for one vertex (or a few) per row before its pattern is walked
+    /// (issue #41): bound by an earlier segment, served by an id or index lookup, or holding an
+    /// equality on a property, so a path search to it knows its target.
+    fn pinned(&self, id: BindingId) -> bool {
+        if self.is_bound(id) {
+            return true;
+        }
+        if self
+            .lookup(&[id], false)
+            .is_some_and(|l| l.by == LookupBy::Id || l.indexed)
+        {
+            return true;
+        }
+        self.bound.binding(id).is_some_and(|b| {
+            b.predicates.iter().any(|&c| {
+                self.pushdown
+                    .get(c)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|p| p.op.is_equality())
+            })
+        })
     }
 
     /// The next pattern edge to walk among `todo` (module docs), with a bound end.

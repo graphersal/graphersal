@@ -511,7 +511,10 @@ variables, every edge at most once per match, e.g. people one or two co-author h
 (sharing software): MATCH (a:person) ((x)-[:created]->(s)<-[:created]-(y)){1,2} (b) RETURN DISTINCT a.name, \
 b.name; path variables p = (a)-->(b) \
 returned as a path value, path_length(p) (Cypher alias length), nodes(p) and \
-relationships(p) (lists of the path's vertices and edges); CASE, coalesce, nullif; scalar \
+relationships(p) (lists of the path's vertices and edges); shortest path search over one \
+quantified edge per pair of endpoints: MATCH (a {name: 'marko'}), (b {name: 'ripple'}), p = ANY \
+SHORTEST (a)-[:knows]->+(b) RETURN p (also ALL SHORTEST, SHORTEST k, SHORTEST k GROUP, and \
+Neo4j-style p = shortestPath((a)-[:knows*..30]->(b)) / allShortestPaths(..)); CASE, coalesce, nullif; scalar \
 functions: conversions CAST(x AS INTEGER|FLOAT|STRING|BOOLEAN) (strict: bad text fails the query \
 with GQLSTATUS 22018) vs Cypher toInteger, toFloat, toBoolean, toString (bad text gives NULL) \
 and their OrNull forms (NULL for any other kind too); strings upper/toUpper, lower/toLower, \
@@ -576,7 +579,7 @@ String literals use single quotes. A missing property is NULL. Edges in one matc
 label, properties}. Rows come in no defined order unless the query has ORDER BY: add one when \
 the order matters. Not yet supported (refused with a GQLSTATUS error and a Help line): \
 a quantifier nested inside a quantified path pattern, EXCEPT and INTERSECT (filter the first query's \
-rows with a pattern predicate instead, e.g. WHERE NOT (p)-[:created]->()), SHORTEST, CALL { } IN TRANSACTIONS, vendor \
+rows with a pattern predicate instead, e.g. WHERE NOT (p)-[:created]->()), a SHORTEST search over more than one edge, CALL { } IN TRANSACTIONS, vendor \
 procedures (CALL db.labels(), apoc.*), a CALL of a saved query written in Rhai (run it with \
 run_saved_query) or with an argument that reads the row, non-deterministic functions (rand, randomUUID, date.realtime()), trigonometry, \
 and the write \

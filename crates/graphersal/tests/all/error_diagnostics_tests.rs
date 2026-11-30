@@ -8642,7 +8642,10 @@ mod gql {
              edges it can reach (trail), which takes more iterations than the limit on a large \
              or densely connected graph; the result is never cut short. Give the quantifier an \
              upper bound, as in -[e:knows]->{2,10}, for example \
-             g.gql(\"MATCH (a:person)-[:knows]->{1,3}(b) RETURN b.name\"). Or raise the limit \
+             g.gql(\"MATCH (a:person)-[:knows]->{1,3}(b) RETURN b.name\"). When only the \
+             shortest paths matter, a path search finds them per pair of endpoints without \
+             walking every trail: g.gql(\"MATCH p = ANY SHORTEST (a)-[e:knows]->{2,}(b) RETURN \
+             p\") (also ALL SHORTEST, SHORTEST k). Or raise the limit \
              for the query, g.with(\"repeat.max_loops\", 2).gql(..), for example \
              g.with(\"repeat.max_loops\", 2).gql(\"MATCH (a)-[:knows]->{1,}(b) RETURN \
              b.name\"). It is an administrative option: a script whose host restricts it needs \

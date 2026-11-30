@@ -339,11 +339,11 @@ use super::ast::{
     InsertClause, LabelExpr, LabelExprKind, LabelItem, LetBinding, LetClause, LinearQuery,
     ListComprehension, ListPredicate, Literal, MapEntry, MapLiteral, MapProjection, MatchClause,
     MergeAction, MergeClause, NextBlock, NodePattern, OrderBy, Ordinal, OrdinalKind,
-    ParenthesizedPath, PathPattern, PatternComprehension, PatternStep, ProcedureCall,
-    ProjectionItem, Quantifier, Query, QueryBlock, QueryEnd, ReduceAccumulator, RemoveClause,
-    RemoveItem, RemoveItemKind, ReturnClause, ReturnItem, SetClause, SetItem, SetItemKind,
-    SortDirection, SortItem, Stage, SubqueryExpr, SubqueryForm, SubqueryKind, Subscript, TrimSide,
-    UnaryOp, UnionKind, UnionOperand, WithClause, YieldClause, YieldItem,
+    ParenthesizedPath, PathPattern, PathSearch, PathSelector, PatternComprehension, PatternStep,
+    ProcedureCall, ProjectionItem, Quantifier, Query, QueryBlock, QueryEnd, ReduceAccumulator,
+    RemoveClause, RemoveItem, RemoveItemKind, ReturnClause, ReturnItem, SetClause, SetItem,
+    SetItemKind, SortDirection, SortItem, Stage, SubqueryExpr, SubqueryForm, SubqueryKind,
+    Subscript, TrimSide, UnaryOp, UnionKind, UnionOperand, WithClause, YieldClause, YieldItem,
 };
 use super::lexer::{Keyword, LexError, Span, Token, TokenKind, tokenize};
 use crate::error::{GqlErrorBuilder, GqlErrorKind, GqlHelpTopic, TraverserError, gql_key};
@@ -1538,11 +1538,17 @@ impl<'a> Parser<'a> {
                 "combine the results in Gremlin, for example \
                  g.v().union(__.has_label(\"person\"), __.has_label(\"software\"))",
             ),
-            Keyword::Shortest => not_yet(
-                "shortest path search",
-                "Gremlin repeat(), for example \
-                 g.v(\"1\").repeat(__.out().simple_path()).until(__.has_id(\"5\")).path().limit(1)",
-            ),
+            Keyword::Shortest => Some(Box::new(
+                err(
+                    GqlErrorKind::Syntax,
+                    span,
+                    "SHORTEST starts a path search, which stands before a path pattern in MATCH",
+                )
+                .alternative(
+                    "write it after MATCH (and after p =), as in MATCH p = SHORTEST 2 \
+                     (a)-[:knows]->+(b) RETURN p",
+                ),
+            )),
             Keyword::Nulls => not_yet(
                 "NULLS FIRST / NULLS LAST",
                 "NULLs sort last ascending and first descending",
@@ -3045,6 +3051,18 @@ impl<'a> Parser<'a> {
     /// variable and undirected edges allowed).
     fn insert_pattern(&mut self, word: &str) -> PResult<PathPattern> {
         let pattern = self.path_pattern()?;
+        if let Some(search) = pattern
+            .steps
+            .iter()
+            .find_map(|step| step.edge.quantifier.and_then(|q| q.search))
+        {
+            return Err(self.not_yet(
+                search.span,
+                &format!("a shortest path search in {word}"),
+                "find the path in a MATCH clause first, as in MATCH p = ANY SHORTEST \
+                 (a)-[:knows]->+(b) RETURN p",
+            ));
+        }
         // MERGE binds a path variable (P0 E3 of stage 3e); INSERT does not yet.
         if let Some(variable) = pattern.variable.as_ref().filter(|_| word != "MERGE") {
             return Err(self.not_yet(
@@ -3517,11 +3535,12 @@ impl<'a> Parser<'a> {
         }
         let keyword = self.expect_kw(Keyword::Match, &["MATCH"])?;
         let start = optional.unwrap_or(keyword);
-        self.check_match_prefix()?;
+        self.check_match_prefix(true)?;
         let mut patterns = vec![self.path_pattern()?];
         while self.eat(&TokenKind::Comma).is_some() {
             patterns.push(self.path_pattern()?);
         }
+        self.check_search_clause(&patterns)?;
         let where_clause = if self.eat_kw(Keyword::Where).is_some() {
             Some(self.expr()?)
         } else {
@@ -3535,10 +3554,15 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// Refuses GQL path search prefixes and match modes (`ANY SHORTEST`, `TRAIL`, `DIFFERENT
-    /// EDGES`, ...) by name.
-    fn check_match_prefix(&self) -> PResult<()> {
+    /// Refuses the GQL match modes and path modes at the start of a `MATCH` (`TRAIL`,
+    /// `DIFFERENT EDGES`, ...) by name. A path search prefix (`ANY SHORTEST`, `SHORTEST 3`,
+    /// issue #41) is read by [`Parser::path_pattern`] when `search` allows it (a `MATCH`
+    /// clause), else refused here too (the short body of `EXISTS { }`).
+    fn check_match_prefix(&self, search: bool) -> PResult<()> {
         let token = self.peek();
+        if search && token.keyword() == Some(Keyword::Shortest) {
+            return Ok(());
+        }
         if token.kind != TokenKind::Ident || self.nth(1).kind == TokenKind::Eq {
             return Ok(());
         }
@@ -3554,54 +3578,271 @@ impl<'a> Parser<'a> {
             "KEEP",
         ];
         let word = token.text.to_ascii_uppercase();
+        if search && matches!(word.as_str(), "ANY" | "ALL") {
+            return Ok(());
+        }
         if PREFIXES.contains(&word.as_str()) {
             let span = token.span.to(self.nth(1).span);
-            let what = if self.nth(1).keyword() == Some(Keyword::Shortest) {
-                "shortest path search"
+            let (what, alternative) = if self.nth(1).keyword() == Some(Keyword::Shortest) {
+                (
+                    "shortest path search",
+                    "write the search in a MATCH clause, as in MATCH p = ANY SHORTEST \
+                     (a)-[:knows]->+(b) RETURN p",
+                )
             } else {
-                "a path search prefix or match mode"
+                (
+                    "a path search prefix or match mode",
+                    "MATCH binds each edge at most once per clause (DIFFERENT EDGES, the GQL \
+                     default); write the pattern without a prefix",
+                )
             };
-            return Err(self.not_yet(
-                span,
-                what,
-                "MATCH binds each edge at most once per clause (DIFFERENT EDGES, the GQL default); \
-                 write the pattern without a prefix",
-            ));
+            return Err(self.not_yet(span, what, alternative));
         }
         Ok(())
     }
 
     fn path_pattern(&mut self) -> PResult<PathPattern> {
         let variable = self.path_variable();
-        self.check_shortest_path()?;
+        let search = self.path_search()?;
         let mut start = self.implicit_node();
         self.path_node(&mut start)?;
         let mut steps = Vec::new();
         let mut groups: Vec<GroupStep> = Vec::new();
         while self.path_step(&mut steps, &mut groups)? {}
+        if let Some((_, true)) = search {
+            self.expect(&TokenKind::RParen, &["`)`"])?;
+        }
         let first = variable.as_ref().map_or(start.span, |v| v.span);
-        Ok(PathPattern {
+        let mut pattern = PathPattern {
             span: first.to(self.last),
             variable,
             start,
             steps,
             groups,
-        })
+        };
+        if let Some((search, _)) = search {
+            self.attach_search(&mut pattern, search)?;
+        }
+        Ok(pattern)
     }
 
-    /// Refuses Cypher's `shortestPath(..)` / `allShortestPaths(..)` at the start of a path.
-    fn check_shortest_path(&self) -> PResult<()> {
+    /// The path search before a path pattern (issue #41), with whether it is a Neo4j-style
+    /// function whose `)` closes the pattern: ISO `ANY SHORTEST`, `ALL SHORTEST`, `SHORTEST
+    /// k`, `SHORTEST [k] GROUP(S)`, `ANY [k]`, each with an optional path mode (`TRAIL` only:
+    /// Graphersal matches trails) and `PATH` / `PATHS`; `shortestPath(` / `allShortestPaths(`.
+    /// `ALL` without `SHORTEST` and the other path modes are not yet supported. Out of line
+    /// (rare), like the other frames under [`Parser::path_pattern`].
+    #[inline(never)]
+    fn path_search(&mut self) -> PResult<Option<(PathSearch, bool)>> {
+        use super::ast::SearchForm;
         let token = self.peek();
-        if token.kind == TokenKind::Ident
-            && (token.text.eq_ignore_ascii_case("shortestPath")
-                || token.text.eq_ignore_ascii_case("allShortestPaths"))
+        let word = token.text.to_ascii_uppercase();
+        if token.kind == TokenKind::Ident && self.nth(1).kind == TokenKind::LParen {
+            let form = match word.as_str() {
+                "SHORTESTPATH" => Some((SearchForm::ShortestPath, PathSelector::Paths(1))),
+                "ALLSHORTESTPATHS" => Some((SearchForm::AllShortestPaths, PathSelector::Groups(1))),
+                _ => None,
+            };
+            if let Some((form, selector)) = form {
+                let span = self.advance().span;
+                self.advance();
+                return Ok(Some((
+                    PathSearch {
+                        selector,
+                        form,
+                        span,
+                    },
+                    true,
+                )));
+            }
+        }
+        let shortest = token.keyword() == Some(Keyword::Shortest);
+        if !shortest && (token.kind != TokenKind::Ident || !matches!(word.as_str(), "ANY" | "ALL"))
         {
+            return Ok(None);
+        }
+        let start = self.advance().span;
+        let selector = if shortest {
+            let count = self.search_count()?;
+            self.search_mode()?;
+            let groups = self.peek().kind == TokenKind::Ident
+                && matches!(
+                    self.peek().text.to_ascii_uppercase().as_str(),
+                    "GROUP" | "GROUPS"
+                );
+            if groups {
+                self.advance();
+                PathSelector::Groups(count.unwrap_or(1))
+            } else {
+                match count {
+                    Some(k) => PathSelector::Paths(k),
+                    None => {
+                        let b = self.unexpected(&["a count", "GROUP"]).alternative(
+                            "give the number of paths, as in MATCH p = SHORTEST 3 \
+                             (a)-[:knows]->+(b) RETURN p, or write ALL SHORTEST",
+                        );
+                        return Err(Box::new(b));
+                    }
+                }
+            }
+        } else if self.at_kw(Keyword::Shortest) {
+            self.advance();
+            self.search_mode()?;
+            if word == "ANY" {
+                PathSelector::Paths(1)
+            } else {
+                PathSelector::Groups(1)
+            }
+        } else if word == "ANY" {
+            let count = self.search_count()?;
+            self.search_mode()?;
+            PathSelector::Paths(count.unwrap_or(1))
+        } else {
             return Err(self.not_yet(
-                token.span,
-                "shortest path search",
-                "Gremlin repeat(), for example \
-                 g.v(\"1\").repeat(__.out().simple_path()).until(__.has_id(\"5\")).path().limit(1)",
+                start.to(self.peek().span),
+                "the ALL path search without SHORTEST",
+                "leave ALL out: MATCH returns every match already (trails, each edge at most \
+                 once); ALL SHORTEST selects the shortest ones, as in MATCH p = ALL SHORTEST \
+                 (a)-[:knows]->+(b) RETURN p",
             ));
+        };
+        Ok(Some((
+            PathSearch {
+                selector,
+                form: SearchForm::Iso,
+                span: start.to(self.last),
+            },
+            false,
+        )))
+    }
+
+    /// The optional count after `SHORTEST` / `ANY` (an unsigned integer literal, at least 1).
+    fn search_count(&mut self) -> PResult<Option<u64>> {
+        let TokenKind::Integer(k) = self.peek().kind else {
+            return Ok(None);
+        };
+        let span = self.advance().span;
+        if k == 0 {
+            let b = self
+                .syntax(span, "a path search selects at least one path")
+                .alternative("write a count of 1 or more, as in SHORTEST 2");
+            return Err(Box::new(b));
+        }
+        Ok(Some(k))
+    }
+
+    /// The optional path mode and `PATH` / `PATHS` of a path search: `TRAIL` is what
+    /// Graphersal matches (no edge twice); `WALK`, `SIMPLE` and `ACYCLIC` are not yet
+    /// supported.
+    fn search_mode(&mut self) -> PResult<()> {
+        if self.peek().kind != TokenKind::Ident {
+            return Ok(());
+        }
+        let word = self.peek().text.to_ascii_uppercase();
+        match word.as_str() {
+            "TRAIL" => {
+                self.advance();
+            }
+            "WALK" | "SIMPLE" | "ACYCLIC" => {
+                return Err(self.not_yet(
+                    self.peek().span,
+                    &format!("the {word} path mode"),
+                    "a path search finds trails (each edge at most once, the ISO TRAIL mode): \
+                     write TRAIL or leave the mode out",
+                ));
+            }
+            _ => {}
+        }
+        if self.peek().kind == TokenKind::Ident
+            && matches!(
+                self.peek().text.to_ascii_uppercase().as_str(),
+                "PATH" | "PATHS"
+            )
+        {
+            self.advance();
+        }
+        Ok(())
+    }
+
+    /// Puts `search` on the one edge of `pattern` (issue #41; a fixed-length edge as `{1,1}`),
+    /// the only pattern shape a path search supports yet; checks the Neo4j-style lower bound
+    /// (0 or 1).
+    #[inline(never)]
+    fn attach_search(&self, pattern: &mut PathPattern, search: PathSearch) -> PResult<()> {
+        use super::ast::SearchForm;
+        let function = search.form != SearchForm::Iso;
+        let edge = match (pattern.groups.is_empty(), pattern.steps.as_mut_slice()) {
+            (true, [step]) => &mut step.edge,
+            _ => {
+                let alternative = if function {
+                    "search over one edge, as in MATCH p = \
+                     shortestPath((a)-[:knows*..30]->(b)) RETURN p, or use Gremlin \
+                     shortest_path() / repeat(), for example \
+                     g.v(\"1\").repeat(__.out().simple_path()).until(__.has_id(\"5\")).path().limit(1)"
+                } else {
+                    "search over one edge, quantified or not, as in MATCH p = ANY SHORTEST \
+                     (a)-[:knows]->+(b) RETURN p"
+                };
+                return Err(self.not_yet(
+                    search.span,
+                    "a shortest path search over a pattern other than one edge",
+                    alternative,
+                ));
+            }
+        };
+        // A fixed-length edge is searched as `{1,1}` (one length: every pair's edges, ANY
+        // SHORTEST keeping one of parallel edges), its variable one edge.
+        let span = edge.span;
+        let quantifier = edge.quantifier.get_or_insert(Quantifier {
+            min: 1,
+            max: Some(1),
+            cypher: false,
+            empty: false,
+            span,
+            search: None,
+            single: true,
+        });
+        if function && quantifier.min > 1 {
+            let name = self.text(search.span).to_string();
+            let b = self
+                .syntax(
+                    quantifier.span,
+                    format!(
+                        "{name}() takes a variable-length edge whose lower bound is 0 or 1, \
+                         not {}",
+                        quantifier.min
+                    ),
+                )
+                .alternative(
+                    "write *..n or *0..n, or the ISO form, which takes any bounds: MATCH p = \
+                     ANY SHORTEST (a)-[:knows]->{2,5}(b) RETURN p",
+                );
+            return Err(Box::new(b));
+        }
+        quantifier.search = Some(search);
+        Ok(())
+    }
+
+    /// Refuses the other patterns of a `MATCH` clause next to a path search (issue #41): only
+    /// node patterns may stand beside it (the edges of one clause differ from each other, which
+    /// a selected path would have to be checked against).
+    fn check_search_clause(&self, patterns: &[PathPattern]) -> PResult<()> {
+        if !patterns.iter().any(path_search_of_pattern) {
+            return Ok(());
+        }
+        let mut searches = 0;
+        for pattern in patterns {
+            let search = path_search_of_pattern(pattern);
+            searches += usize::from(search);
+            let edges = !pattern.steps.is_empty() || !pattern.groups.is_empty();
+            if (edges && !search) || searches > 1 {
+                return Err(self.not_yet(
+                    pattern.span,
+                    "another edge pattern in the MATCH clause of a shortest path search",
+                    "write it in a MATCH clause of its own, as in MATCH (a)-[:knows]->(c) \
+                     MATCH p = ANY SHORTEST (c)-[:knows]->+(b) RETURN p",
+                ));
+            }
         }
         Ok(())
     }
@@ -4045,6 +4286,8 @@ impl<'a> Parser<'a> {
                     cypher,
                     empty: true,
                     span,
+                    search: None,
+                    single: false,
                 });
             }
             let b = err(
@@ -4063,6 +4306,8 @@ impl<'a> Parser<'a> {
             cypher,
             empty: false,
             span,
+            search: None,
+            single: false,
         })
     }
 
@@ -5648,7 +5893,7 @@ impl<'a> Parser<'a> {
             if let Some(e) = self.subquery_clause_error(kind, form) {
                 return Err(e);
             }
-            self.check_match_prefix()?;
+            self.check_match_prefix(false)?;
             let path_variable = self.peek().is_variable_name() && self.nth(1).kind == TokenKind::Eq;
             if !self.at(&TokenKind::LParen) && !path_variable {
                 return Err(self.unexpected(&["MATCH", "`(`"]));
@@ -5657,6 +5902,17 @@ impl<'a> Parser<'a> {
             let mut patterns = vec![self.path_pattern()?];
             while self.eat(&TokenKind::Comma).is_some() {
                 patterns.push(self.path_pattern()?);
+            }
+            if let Some(pattern) = patterns.iter().find(|p| path_search_of_pattern(p)) {
+                return Err(self.not_yet(
+                    pattern.span,
+                    &format!(
+                        "a shortest path search in the short body of {}",
+                        kind_name(kind)
+                    ),
+                    "write the body with MATCH, as in EXISTS { MATCH p = ANY SHORTEST \
+                     (a)-[:knows]->+(b) }",
+                ));
             }
             let where_clause = if self.eat_kw(Keyword::Where).is_some() {
                 Some(self.expr()?)
@@ -6632,9 +6888,11 @@ impl<'a> Parser<'a> {
         {
             return Err(self.not_yet(
                 span,
-                "shortest path search",
-                "Gremlin repeat(), for example \
-                 g.v(\"1\").repeat(__.out().simple_path()).until(__.has_id(\"5\")).path().limit(1)",
+                &format!("{name}() inside an expression"),
+                &format!(
+                    "search in a MATCH clause and read the path variable, as in MATCH p = \
+                     {name}((a)-[:knows*..30]->(b)) RETURN p, length(p)"
+                ),
             ));
         }
         if spec.is_none()
@@ -7373,3 +7631,11 @@ fn suggest_function(word: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests;
+
+/// Whether `pattern` carries a path search (on its one quantified edge, issue #41).
+fn path_search_of_pattern(pattern: &PathPattern) -> bool {
+    pattern
+        .steps
+        .iter()
+        .any(|step| step.edge.quantifier.is_some_and(|q| q.search.is_some()))
+}

@@ -22,7 +22,7 @@ Each option is set with a step-level `with()` right after `shortest_path()`, key
 |---|---|---|
 | `ShortestPath.target` | a traversal; a vertex is a target when it yields a result | every vertex |
 | `ShortestPath.edges` | a `Direction`, or an edge traversal such as `__.out_e("knows")`: each edge it yields is walked to its other end | `Direction.BOTH` |
-| `ShortestPath.distance` | an edge property key (or an edge traversal) whose number is the edge's length | every edge is 1 |
+| `ShortestPath.distance` | an edge property key (or an edge traversal) whose number is the edge's length (an edge without one: 0) | every edge is 1 |
 | `ShortestPath.maxDistance` | the largest distance a path may have (inclusive): a hop count, or a sum of weights | none |
 | `ShortestPath.includeEdges` | `true`: the paths alternate vertices and edges; `with(ShortestPath.includeEdges)` alone means `true` | `false` |
 
@@ -86,9 +86,12 @@ usual `ResourceLimitExceeded` error.
   vertex the traversal stopped at into one source, however many traversers reached it. Here the
   step runs per traverser and keeps its bulk, so `g.v().both().shortest_path()` repeats the paths
   of a vertex reached twice; `g.v().both().dedup().shortest_path()` gives TinkerPop's result.
-- **Distances are numbers of at least 0.** A `ShortestPath.distance` that is missing on an edge
-  the search walks, is not a number, or is negative fails the query, and its `help()` shows how
-  to keep only the weighted edges (`with(ShortestPath.edges, __.out_e().has("weight"))`).
+- **Negative distances fail the query.** TinkerPop allows a negative `ShortestPath.distance`
+  through an exhaustive search of the simple paths; here the weighted search is Dijkstra's,
+  which settles each vertex once, so a negative weight on an edge the search walks fails the
+  query, and its `help()` shows how to shift the weights or leave such edges out
+  (`with(ShortestPath.edges, __.out_e().has("weight", P.gte(0)))`). As in TinkerPop, an edge
+  without a weight counts 0, and a weight that is not a number fails the query.
 
 Both are also listed on [TinkerPop Deviations](../../for_developers/tinkerpop_deviations.md).
 

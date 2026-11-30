@@ -497,16 +497,20 @@ pub enum ValueError {
         actual: String,
     },
 
-    /// A `shortest_path()` edge distance (`with(ShortestPath.distance, ..)`) that is not a
-    /// number of at least 0.
+    /// A `shortest_path()` edge distance (`with(ShortestPath.distance, ..)`) that is negative
+    /// or not a number (a missing one counts 0, as in TinkerPop).
     #[error(
         "The shortest_path() step adds up the distance of each edge it walks, which must be a \
-         number of at least 0, but got {actual}"
+         number of at least 0, but got {actual} on edge {edge}"
     )]
     #[non_exhaustive]
     ShortestPathDistance {
-        /// What the edge gave: `no value`, a type name or the offending number.
+        /// What the edge gave: a type name or the offending number.
         actual: String,
+        /// The edge: its id and label.
+        edge: String,
+        /// The weight is a negative number (else not a number at all).
+        negative: bool,
     },
 
     /// A JSON Path expression could not be parsed.
@@ -1575,15 +1579,28 @@ impl DiagnosticError for ValueError {
             ValueError::InvalidGlobPattern { pattern, reason, .. } => {
                 Some(glob_pattern_help(pattern, reason))
             }
+            ValueError::ShortestPathDistance { negative: true, .. } => Some(
+                "shortest_path() with ShortestPath.distance finds the shortest paths with \
+                 Dijkstra's search, which settles each vertex once and so cannot take a negative \
+                 weight: a negative edge could still shorten a path to a vertex already settled. \
+                 Negative weights are not supported (TinkerPop allows them through an exhaustive \
+                 search). Shift the weights so the smallest is 0, or leave the negative edges out \
+                 with ShortestPath.edges, for example \
+                 g.v(\"1\").shortest_path().with(ShortestPath.edges, \
+                 __.out_e().has(\"weight\", P.gte(0))).with(ShortestPath.distance, \"weight\"), \
+                 or with(ShortestPath.edges, __.out_e().has(\"weight\")) to keep only the edges \
+                 that carry one (a missing weight counts 0)."
+                    .to_string(),
+            ),
             ValueError::ShortestPathDistance { .. } => Some(
                 "shortest_path() with ShortestPath.distance adds up a weight per edge, so every \
-                 edge it walks must give a number of at least 0: a numeric edge property \
-                 (g.v(\"1\").shortest_path().with(ShortestPath.distance, \"weight\")) or an edge \
-                 traversal ending in a number. Keep only the edges that carry the weight with \
-                 ShortestPath.edges, for example \
+                 edge it walks must give a number (a missing weight counts 0): a numeric edge \
+                 property (g.v(\"1\").shortest_path().with(ShortestPath.distance, \"weight\")) \
+                 or an edge traversal ending in a number. Keep only the edges whose weight is a \
+                 number with ShortestPath.edges, for example \
                  g.v(\"1\").shortest_path().with(ShortestPath.edges, \
-                 __.out_e().has(\"weight\")).with(ShortestPath.distance, \"weight\"), or leave \
-                 ShortestPath.distance out to count every edge as 1."
+                 __.out_e().has(\"weight\", P.gte(0))).with(ShortestPath.distance, \"weight\"), \
+                 or leave ShortestPath.distance out to count every edge as 1."
                     .to_string(),
             ),
             ValueError::SampleWeight { .. } => Some(
@@ -9224,7 +9241,17 @@ fn gql_repeat_limit_help(max_loops: u32, step: &str, place: GqlSubqueryPlace) ->
         .min(u64::from(u32::MAX));
     let subquery = place.why_it_runs();
     let place = place.phrase();
-    let (edge, bounded, repeated) = match gql_quantified_edges(step).into_iter().next() {
+    let found = gql_quantified_edges(step).into_iter().next();
+    // A path search over the same edge (issue #41), when its text is a pattern that runs as
+    // written (no abbreviated `..` condition, an edge rather than a path pattern).
+    let search = found
+        .as_ref()
+        .filter(|edge| !edge.group && !edge.pattern.contains(".."))
+        .map_or_else(
+            || "(a:person)-[:knows]->+(b)".to_string(),
+            |edge| format!("(a){}(b)", edge.render()),
+        );
+    let (edge, bounded, repeated) = match found {
         Some(edge) => (
             format!(
                 "the quantified {} {}{place} of the gql() query",
@@ -9246,7 +9273,10 @@ fn gql_repeat_limit_help(max_loops: u32, step: &str, place: GqlSubqueryPlace) ->
          {repeated} until every path has used all the edges it can reach (trail), which takes \
          more iterations than the limit on a large or densely connected graph; the result is \
          never cut short.{subquery} Give the quantifier an upper bound, as in {bounded}for example \
-         g.gql(\"MATCH (a:person)-[:knows]->{{1,3}}(b) RETURN b.name\"). Or raise the limit for \
+         g.gql(\"MATCH (a:person)-[:knows]->{{1,3}}(b) RETURN b.name\"). When only the shortest \
+         paths matter, a path search finds them per pair of endpoints without walking every \
+         trail: g.gql(\"MATCH p = ANY SHORTEST {search} RETURN p\") (also ALL SHORTEST, \
+         SHORTEST k). Or raise the limit for \
          the query, g.with(\"repeat.max_loops\", {raised}).gql(..), for example \
          g.with(\"repeat.max_loops\", {raised}).gql(\"MATCH (a)-[:knows]->{{1,}}(b) RETURN \
          b.name\"). It is an administrative option: a script whose host restricts it needs \

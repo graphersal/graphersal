@@ -358,6 +358,26 @@ impl<'g, S: GraphStorage + 'g> GraphStep<'g, S> {
         }
     }
 
+    /// The step labels this step sets on the positions it pushes, as `as()` does; see
+    /// [`GraphStepFlatMap::produced_labels`]. Only `gql:shortest` reports any.
+    #[cfg(feature = "gql")]
+    pub(crate) fn produced_labels(&self) -> &[compact_str::CompactString] {
+        match self {
+            GraphStep::FlatMap(_, step) => step.produced_labels(),
+            GraphStep::Map(_, _)
+            | GraphStep::FlatBarrier(_, _)
+            | GraphStep::Filter(_, _)
+            | GraphStep::SideEffectMut(_, _)
+            | GraphStep::Init(_, _)
+            | GraphStep::Append(_, _)
+            | GraphStep::Barrier(_, _)
+            | GraphStep::As(_, _)
+            | GraphStep::SideEffect(_, _)
+            | GraphStep::Modulator(_, _)
+            | GraphStep::Count(_, _) => &[],
+        }
+    }
+
     /// Labels this step requires to resolve, declared somewhere in the query, together with the
     /// step's own name for the diagnostic; see `GraphStepMap::required_labels`. Only `Map` steps
     /// (`select()`) report anything today.
@@ -659,7 +679,10 @@ impl<'g, S: GraphStorage + 'g> GraphStep<'g, S> {
             // reads, the target scan's `v()` among them, come from the walk over children).
             // `gql:chain` (a run of GQL hops walked in one step, issue #38) reads what the
             // `out()` / `in()` steps it stands for read.
-            GraphStep::FlatMap("out" | "in" | "both" | "shortest_path" | "gql:chain", _) => {
+            GraphStep::FlatMap(
+                "out" | "in" | "both" | "shortest_path" | "gql:chain" | "gql:shortest",
+                _,
+            ) => {
                 visit(read(edge))?;
                 visit(read(vertex))
             }
@@ -752,7 +775,7 @@ impl<'g, S: GraphStorage + 'g> GraphStep<'g, S> {
             GraphStep::Init("e", step) => of(ElementKind::Edge, step.labels()),
             GraphStep::FlatMap(
                 "out" | "in" | "both" | "out_v" | "in_v" | "both_v" | "other_v" | "gql:lookup"
-                | "gql:chain",
+                | "gql:chain" | "gql:shortest",
                 _,
             ) => of(ElementKind::Vertex, None),
             GraphStep::FlatMap("out_e" | "in_e" | "both_e", step) => {
@@ -2349,6 +2372,14 @@ pub(crate) trait GraphStepFlatMap<'g, S: GraphStorage + 'g>:
     /// only with the `gql` feature (no other step declares any).
     #[cfg(feature = "gql")]
     fn history_labels(&self) -> &[compact_str::CompactString] {
+        &[]
+    }
+    /// The step labels this step puts on the positions it pushes onto the path, as `as()`
+    /// does (`gql:shortest`: each edge and vertex of a selected trail, issue #41): the path
+    /// analysis counts them as produced and needed only downstream. Empty by default; only
+    /// with the `gql` feature.
+    #[cfg(feature = "gql")]
+    fn produced_labels(&self) -> &[compact_str::CompactString] {
         &[]
     }
     /// Analyses the child traversals of this step, given what the steps after it read, and

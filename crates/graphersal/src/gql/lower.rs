@@ -14,6 +14,7 @@
 //! | Construct | Steps |
 //! |---|---|
 //! | node scan `(p:A {k: v})` | `v()`, then `has_label(A)` (the scan labels first, so `SourceFilterPushdown` folds them into `v(labels: ..)`), the other label factors, the pushed conjuncts as `has(k, P..)`, the residual ones as `gql:filter`, then `as("p")` only when a label is needed |
+//! | `element_id(n) = e` on a scan, `e` a string constant or string `$param` (`Lowering::scan_id`) | `has_id(e)` right after `v()` (folded by `has_id_pushdown` into `v("e")`, a point lookup), the conjunct's `gql:filter` still after it; any other value: the scan with the `gql:filter` |
 //! | label factor `A`, `A\|B` | `has_label("A")`, `has_label("A", "B")`; `:A&B` is one `has_label` per factor |
 //! | label factor with `!`, `%`, or `&` under `\|` | `gql:filter("A\|!B")` (`IS LABELED` on the current element) |
 //! | pushed conjunct (`plan::classify`) | `has(k, P.eq(v))` (never the bare value), `P.lt` / `P.lte` / `P.gt` / `P.gte`, `P.within([..])` (`NULL`s dropped), `TextP.starting_with` / `ending_with` / `containing`, `IS NOT NULL` as `has(k, P.neq(()))` |
@@ -47,6 +48,7 @@
 //! | a later `MATCH` continuing from a `FOR` item (design E3) | `gql:bind("x")` (an item that is not an element of the pattern's kind, `NULL` included: no row; never a bare `out()` on the item); a join or trail check against it is `gql:filter` as for a `WITH` column |
 //! | a component that is not the root scan, with an equality an id or index serves (design M3, E5: `FOR id IN $ids MATCH (n) WHERE element_id(n) = id`, `MATCH (n:person {name: x})` with an index on `person.name`, a second component `(b:person) WHERE b.name = a.boss`) | `gql:lookup("(n:person)", "name: x") [index: vertex person.name]` (`[id]` for `element_id`) in place of the mid-traversal `v()`: per row the other side of the equality is evaluated where the row stands (no label for it), then the vertex of that id, or the index slice of every scan label, each kept when GQL `=` holds (`1 = 1.0`); a value no index serves, or a storage answering no index, scans the scan labels with the same check. Then `has_label(..)` of the scan labels, the node's other conjuncts and `as()` as after a scan; the equality is not repeated as `gql:filter` |
 //! | quantified edge `-[e:T]->{m,n}` (also `{m,}`, `{,n}`, `{n}`, `*`, `+`, Cypher `[e*m..n]`; plan mechanism 5) | `repeat(B)` with the bounds as modulators: `{m,n}` `repeat(B).emit(__.loops().is(P.gte(m))).times(n)` (`emit()` for `m = 1`), `{n}` `repeat(B).times(n)`, `{0,n}` `emit().repeat(B).times(n)` (the zero-length match first), no upper bound: no `times()` (trail ends the loop; `repeat.max_loops` and `traversal.max_traversers` are errors, never a cut result, design D14); an upper bound beyond `u32::MAX` is no bound; `{0}` emits no step (the far node is the near one); Cypher's empty interval `[e*2..1]` / `[e*..0]` (P0 U7) is `{0}` followed by `discard()`: no row. The body `B` is the edge hop above (`out_e(T)`, the pushed `has()`, the inline `WHERE` as `gql:filter`, either direction as the `union`) with `gql:trail([e, ..])` before `as("e")`: the edge differs from every earlier iteration and every earlier edge of the clause |
+//! | path search over a quantified edge `p = ANY SHORTEST (a)-[e:T]->+(b)` (also `ALL SHORTEST`, `SHORTEST k`, `SHORTEST k GROUP`, `ANY [k]`, Neo4j-style `shortestPath()` / `allShortestPaths()`; issue #41) | `gql:shortest("ANY SHORTEST", out("T"), {1,}[, target])` in place of the `repeat()` (`Lowered::searched` at emission): the edge's direction and labels, its own conditions as an edge traversal (`__.out_e("T").has(..)`), the bounds, the far node's binding when the planner bound it before (two pinned endpoints, `Planner::pinned`: the join after it stays), and the labels the `repeat()` would set (the edge's, the inner vertices' `#gv<id>`), which the step pushes per selected trail so `Binding::Group` / `Binding::Path` read it unchanged; no merge point after it |
 //! | top-level `[NOT] EXISTS { .. }` / `EXISTS ( .. )` conjunct, a Cypher pattern predicate `(a)-[:T]->()` (design M2, the 2b fast path) | `filter(__.<body>)` / `not(__.<body>)` where the planner placed the conjunct, after the element's pushed `has()`, `gql:filter` residuals and `as()` (E11); the body is the subquery's plan for the host's current element lowered onto the child from the host's site: a start at the current element needs no step (`MATCH (p:person) WHERE NOT (p)-[:created]->()` is `v(labels: ["person"]).not(__.out("created"))`, no label), a start at another import `select("a")` / `gql:bind`, a join to an import `where(P.eq("a"))`, an unanchored first component a child-leading `v()`, or `gql:lookup` when the id or an index serves an equality of it reading an import (stage 2d.T5c, as in a `CALL` body); no merge point of the lowering inside a child; an absent (`NULL`) import matches nothing (E9). At most `MAX_LOWERED_SUBQUERIES` bodies per query (a `LET` holding one is copied into every reader) |
 //! | `EXISTS` / a pattern predicate anywhere else in an expression: under `OR` / `XOR` / `CASE`, in a `RETURN` / `WITH` column, an `ORDER BY` key, an aggregate's argument, a `FOR` list (design M2, the 2b hook) | no step of its own: the evaluator node `Subquery(i)` reads `Env::subquery(i)`, answered by the `gql:*` step evaluating the expression (`gql:filter`, `gql:project`, `gql:order`, `gql:aggregate`, `gql:for`), which holds the body as its child `i` (`runtime::SubqueryHost`; the profile lists it under the step as `\>` lines). A `gql:filter` hosting one on an element runs after the element's `as()` and its plain residuals (E11), so a body reading the element through its label finds it. The body is lowered from the step's site as for the fast path (an `ORDER BY` key from the row map: imports through `select()`; after an aggregation an import a column holds through `gql:bind` from the row, `Site::ordered`). A row runs a child only when its evaluation reaches it (`a OR EXISTS {..}` runs nothing when `a` is TRUE), at most once per row, on one unit of the row (short-circuiting at the first match); `EXISTS` is TRUE or FALSE, never `NULL`, and composes three-valued like any boolean |
 //! | pattern comprehension `[q = (a)-->(b) WHERE cond \| expr]` (stage 2c, design M2, E13) | a hosted subquery like `EXISTS` anywhere in an expression (same hosts, same site rules, `MAX_LOWERED_SUBQUERIES`), whose body ends with `gql:value(expr)` (the `\|` part evaluated where the body ends: `Instr::Value`, hosting its own nested subqueries); the host runs the child to its end on one unit of the row and collects the values in arrival order, bulk expanded, checked against `bulk.max_expansion`, `traversal.max_materialized_bytes` and the memory budget before the list is built (`runtime::SubqueryHost`); an absent (`NULL`) import gives `[]`. `MATCH (p:person) RETURN [(p)-[:knows]->(f) \| f.name] AS l` is `v(labels: ["person"]).gql:project("l")` with the child `out("knows").gql:value("f.name")` |
@@ -94,8 +96,8 @@
 //!
 //! The phase 2 anchor ([`Op::Anchor`], a `gql()` continuing a traversal) fails with
 //! [`GqlErrorKind::NotYet`]; stage 1a never plans one. The constructs still out of scope are
-//! refused by the parser (shortest paths, `EXCEPT`, the E17 forms of a parenthesized path
-//! pattern, ...) and the binder. Every construct the binder accepts lowers (stage 2d.T5c
+//! refused by the parser (`EXCEPT`, the E17 forms of a parenthesized path pattern, the path
+//! search forms other than one edge, ...) and the binder. Every construct the binder accepts lowers (stage 2d.T5c
 //! lowered `COUNT { }`, `COLLECT { }` and whole-query subquery bodies, stage 2e.T4
 //! parenthesized path patterns). A component that is not the
 //! root scan and has no equality an id or index serves stays a mid-traversal `v()` plus filters
@@ -132,7 +134,8 @@ use std::sync::Arc;
 use super::aggregate::{AggregateCall, Aggregating, compile_aggregating};
 use super::ast::{
     BinaryOp, CallArgs, EdgeDirection, Expr, ExprKind, Identifier, LabelExpr, Literal, MapEntry,
-    ProjectionItem, Quantifier, QueryEnd, SortDirection, SubqueryKind,
+    PathSearch, PathSelector, ProjectionItem, Quantifier, QueryEnd, SearchForm, SortDirection,
+    SubqueryKind,
 };
 use super::bind::{
     BindingId, BindingKind, BoundCall, BoundComposite, BoundInsert, BoundLinear, BoundMerge,
@@ -172,6 +175,9 @@ use crate::traversal::step::flatmap_steps::step_gql_chain::{
 };
 use crate::traversal::step::flatmap_steps::step_gql_for::GqlOrdinal;
 use crate::traversal::step::flatmap_steps::step_gql_lookup::{GqlLookup, GqlLookupKey};
+use crate::traversal::step::flatmap_steps::step_gql_shortest::{
+    GqlSearchSelector, GqlShortest, gql_shortest_step,
+};
 use crate::traversal::step::map_steps::step_gql_project::GqlColumn;
 use crate::traversal::step::sideeffect_steps::step_gql_insert_edge::GqlEndpoint;
 use crate::traversal::step::sideeffect_steps::step_gql_insert_node::GqlInsertProperty;
@@ -490,6 +496,10 @@ enum Instr<S: GraphStorage> {
     Unit,
     /// `has_label(labels)`.
     HasLabel(Vec<String>),
+    /// `has_id(id)` right after a scan: an `element_id(n) = 'id'` equality to a string constant
+    /// or parameter, which `has_id_pushdown` folds into `v("id")` (a point lookup); the
+    /// conjunct's own `gql:filter` still follows.
+    HasId(String),
     /// `has(key, predicate)`.
     Has(String, P<PValue>),
     /// `gql:filter(condition)` at `site`, hosting the bodies of the subqueries the condition
@@ -790,6 +800,18 @@ struct Hop<S: GraphStorage> {
     /// The group variable of a quantified edge: the vertex each iteration reaches gets its
     /// inner label (`as("#gv<id>")`) when a path variable reads the group.
     inner: Option<BindingId>,
+    /// The path search of a quantified edge written with one (issue #41): the hop is one
+    /// `gql:shortest` step in place of the `repeat()`.
+    search: Option<HopSearch>,
+}
+
+/// The path search of a [`Hop`] (issue #41).
+struct HopSearch {
+    /// The search as written.
+    search: PathSearch,
+    /// The far node when it was bound before the search, with the site the search starts at
+    /// (its binding is read there, away from the current element).
+    target: Option<(BindingId, Site)>,
 }
 
 /// What a whole-pattern count scans ([`Lowered::whole_count`], issue #20).
@@ -1109,6 +1131,7 @@ impl<S: GraphStorage> Lowered<S> {
                 }
                 Instr::Unit => g.inject(vec![ElementProperty::from(0_i64)]),
                 Instr::HasLabel(labels) => g.has_label(labels),
+                Instr::HasId(id) => g.has_id(id),
                 Instr::Has(key, predicate) => g.has_p(key, predicate),
                 Instr::Filter {
                     condition,
@@ -1561,6 +1584,9 @@ impl<S: GraphStorage> Lowered<S> {
     where
         S: 'g,
     {
+        if hop.search.is_some() {
+            return self.searched(g, hop, quantifier);
+        }
         let inner = hop
             .inner
             .and_then(|id| self.inner_labels.get(id.0))
@@ -1572,6 +1598,86 @@ impl<S: GraphStorage> Lowered<S> {
             None => body,
         };
         self.looped(g, body, quantifier)
+    }
+
+    /// Emits a quantified edge with a path search (issue #41) as one `gql:shortest`: the edge's
+    /// direction and labels, its own conditions as an edge traversal (`__.out_e("T").has(..)`,
+    /// the native expansion when it has none), the bounds, the far node when bound before, and
+    /// the labels the `repeat()` would have set (the edge's, the inner vertices').
+    fn searched<'g, T: Sink<'g, S>>(&self, g: T, hop: Hop<S>, quantifier: Quantifier) -> T
+    where
+        S: 'g,
+    {
+        let Some(HopSearch { search, target }) = hop.search else {
+            return g;
+        };
+        let edge_label = hop
+            .inner
+            .filter(|&id| self.is_labelled(id))
+            .map(|id| self.label(id));
+        let vertex_label = hop
+            .inner
+            .and_then(|id| self.inner_labels.get(id.0))
+            .filter(|label| !label.is_empty())
+            .cloned();
+        let labels = hop.labels.clone();
+        let conditions: Vec<Instr<S>> = hop
+            .steps
+            .into_iter()
+            .filter(|instr| !matches!(instr, Instr::Trail(_) | Instr::Label(_)))
+            .collect();
+        let edges = (!conditions.is_empty()).then(|| {
+            let mut edge = AnonymousTraversal::<'g, S>::new();
+            for instr in conditions {
+                edge = self.edge_step(edge, instr);
+            }
+            let adjacency = || adjacency(&labels);
+            let append = |mut t: AnonymousTraversal<'g, S>| {
+                for step in &edge.steps {
+                    t = t.push_step(step.clone());
+                }
+                t
+            };
+            match hop.direction {
+                EdgeDirection::Right => append(AnonymousTraversal::new().out_e(adjacency())),
+                EdgeDirection::Left => append(AnonymousTraversal::new().in_e(adjacency())),
+                EdgeDirection::Any => AnonymousTraversal::new().union(vec![
+                    append(AnonymousTraversal::new().out_e(adjacency())),
+                    append(
+                        AnonymousTraversal::new()
+                            .in_e(adjacency())
+                            .gql_not_self_loop(),
+                    ),
+                ]),
+            }
+        });
+        let selector = match search.selector {
+            PathSelector::Paths(k) => GqlSearchSelector::Paths(k),
+            PathSelector::Groups(k) => GqlSearchSelector::Groups(k),
+        };
+        let max = quantifier.max.filter(|&n| u32::try_from(n).is_ok());
+        let step = gql_shortest_step(GqlShortest {
+            text: CompactString::new(
+                self.query
+                    .get(search.span.start..search.span.end)
+                    .unwrap_or(""),
+            ),
+            selector,
+            direction: match hop.direction {
+                EdgeDirection::Right => crate::Direction::Out,
+                EdgeDirection::Left => crate::Direction::In,
+                EdgeDirection::Any => crate::Direction::Both,
+            },
+            labels,
+            edges,
+            min: quantifier.min,
+            max,
+            cycles: search.form == SearchForm::Iso,
+            target: target.map(|(id, site)| self.binding(id.0, Site::away(site))),
+            edge_label,
+            vertex_label,
+        });
+        g.push_step(step)
     }
 
     /// Emits `repeat(body)` with the modulators of `quantifier` (see [`Self::quantified`]): the
@@ -1621,6 +1727,7 @@ impl<S: GraphStorage> Lowered<S> {
     {
         match instr {
             Instr::HasLabel(labels) => t.has_label(labels),
+            Instr::HasId(id) => t.has_id(id),
             Instr::Has(key, predicate) => t.has_p(key, predicate),
             Instr::Filter {
                 condition,
@@ -1693,6 +1800,7 @@ trait Sink<'g, S: GraphStorage + 'g>: Sized {
     fn v(self, ids: ArgStrings) -> Self;
     fn inject(self, values: Vec<ElementProperty>) -> Self;
     fn has_label(self, labels: Vec<String>) -> Self;
+    fn has_id(self, id: String) -> Self;
     fn has_p(self, key: String, predicate: P<PValue>) -> Self;
     fn gql_filter(
         self,
@@ -1849,6 +1957,9 @@ macro_rules! sink {
             }
             fn has_label(self, labels: Vec<String>) -> Self {
                 self.has_label(labels)
+            }
+            fn has_id(self, id: String) -> Self {
+                self.has_id(id)
             }
             fn has_p(self, key: String, predicate: P<PValue>) -> Self {
                 self.has_p(key, predicate)
@@ -3261,6 +3372,9 @@ impl<'q> Lowering<'q> {
             match op {
                 Op::Scan(scan) => {
                     instrs.push(Instr::Scan);
+                    if let Some(id) = self.scan_id(scan) {
+                        instrs.push(Instr::HasId(id));
+                    }
                     let (labels, steps, exists) =
                         self.element(scan.binding, &scan.filters, Vec::new())?;
                     if let Some(labels) = labels {
@@ -3284,7 +3398,14 @@ impl<'q> Lowering<'q> {
                     // `{0}` matches only the zero-length path: no step, the far node is the
                     // node the walk starts from (its filters and label run on it).
                     if !zero_only {
-                        instrs.push(Instr::Hop(self.hop(expand)?));
+                        let mut hop = self.hop(expand)?;
+                        if let Some(search) = hop.search.as_mut() {
+                            self.check_search_hop(&hop.steps, search.search)?;
+                            if expand.to_bound {
+                                search.target = Some((expand.to, site));
+                            }
+                        }
+                        instrs.push(Instr::Hop(hop));
                     }
                     // Cypher's empty interval `*2..1` (P0 U7): no path matches, no row passes.
                     if expand.quantifier.is_some_and(|q| q.empty) {
@@ -3346,6 +3467,35 @@ impl<'q> Lowering<'q> {
             }
         }
         Ok(site)
+    }
+
+    /// The id of a scan's `element_id(n) = e` equality when `e` is a string constant or a
+    /// string `$parameter` (its value bound now): the scan becomes a point lookup. Any other
+    /// value keeps the plain scan with the conjunct's `gql:filter` (GQL `=`).
+    fn scan_id(&self, scan: &super::plan::Scan) -> Option<String> {
+        let key = self
+            .bound
+            .binding(scan.binding)
+            .and_then(|b| b.key.as_deref());
+        scan.filters
+            .residual
+            .iter()
+            .chain(&scan.filters.pushed)
+            .filter_map(|&c| self.bound.conjuncts.get(c))
+            .find_map(|conjunct| {
+                let (by, value) = super::plan::lookup_form(conjunct, scan.binding, key)?;
+                if by != LookupBy::Id {
+                    return None;
+                }
+                match &value.kind {
+                    ExprKind::Literal(Literal::String(id)) => Some(id.clone()),
+                    ExprKind::Parameter(name) => match parameter(self.params, name) {
+                        Some(ElementProperty::String(id)) => Some(id.to_string()),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+            })
     }
 
     /// The `gql:lookup` of `lookup` (design M3), its value read at `site` (the row before it).
@@ -3674,6 +3824,36 @@ impl<'q> Lowering<'q> {
         Ok((first, instrs, exists))
     }
 
+    /// Refuses what a path search cannot run on its edges (issue #41): a condition on the edge
+    /// holding a subquery, or any step but label factors, pushed `has()` and `gql:filter`s
+    /// reading the edge alone (the binder already refused conditions reading more).
+    fn check_search_hop<S: GraphStorage>(
+        &self,
+        steps: &[Instr<S>],
+        search: PathSearch,
+    ) -> Result<(), TraverserError> {
+        let runnable = steps.iter().all(|instr| match instr {
+            Instr::HasLabel(_) | Instr::Has(..) | Instr::Trail(_) | Instr::Label(_) => true,
+            Instr::Filter { subqueries, .. } => subqueries.is_empty(),
+            _ => false,
+        });
+        if runnable {
+            return Ok(());
+        }
+        let span = search.span.start..search.span.end;
+        Err(GqlErrorBuilder::new(
+            GqlErrorKind::NotYet,
+            span,
+            "a shortest path search whose edge condition holds a subquery is not yet supported \
+             in this version",
+        )
+        .alternative(
+            "keep the edge's conditions to its own labels and properties, as in \
+             -[e:knows WHERE e.weight > 0.5]->+",
+        )
+        .into_error(self.query))
+    }
+
     /// The hop of an expansion: the edge's labels, filters, join and trail checks (Phase 0 Q3,
     /// Q8) and its `as()` placeholder (none for an edge bound earlier, which is checked against
     /// its label instead).
@@ -3723,6 +3903,13 @@ impl<'q> Lowering<'q> {
             steps,
             quantifier: expand.quantifier,
             inner: expand.quantifier.map(|_| id),
+            search: expand
+                .quantifier
+                .and_then(|q| q.search)
+                .map(|search| HopSearch {
+                    search,
+                    target: None,
+                }),
         })
     }
 
@@ -4037,6 +4224,7 @@ impl<'q> Lowering<'q> {
                 steps,
                 quantifier: None,
                 inner: None,
+                search: None,
             }));
             let (labels, steps, exists) = self.element(hop.to, &hop.to_filters, Vec::new())?;
             if let Some(labels) = labels {
@@ -4526,6 +4714,7 @@ impl<'q> Lowering<'q> {
                 | Instr::Unit
                 | Instr::CallQuery(_)
                 | Instr::HasLabel(_)
+                | Instr::HasId(_)
                 | Instr::Has(..)
                 | Instr::Label(_)
                 | Instr::RowLabel(_)
@@ -4771,7 +4960,7 @@ impl<'q> Lowering<'q> {
         });
         for op in stage_ops.flatten() {
             if let Op::Expand(e) = op
-                && e.quantifier.is_some()
+                && e.quantifier.is_some_and(|q| !q.single)
                 && let Some(flag) = reversed.get_mut(e.edge.0)
             {
                 *flag = e.reversed;
@@ -4846,7 +5035,7 @@ impl<'q> Lowering<'q> {
         let walked_back = |id: BindingId| reversed.get(id.0).copied().unwrap_or(false);
         let step_parts = |parts: &mut Vec<PathPart>, steps: &[BoundStep]| {
             for step in steps {
-                if step.quantifier.is_some() {
+                if step.quantifier.is_some_and(|q| !q.single) {
                     parts.push(PathPart::Group {
                         edges: label(step.edge),
                         vertices: inner_labels.get(step.edge.0).cloned().unwrap_or_default(),
@@ -5362,6 +5551,7 @@ fn mark_reads<S: GraphStorage>(instrs: &[Instr<S>], marks: &mut Marks<'_>) {
             | Instr::Unit
             | Instr::CallQuery(_)
             | Instr::HasLabel(_)
+            | Instr::HasId(_)
             | Instr::Has(..)
             | Instr::Label(_)
             | Instr::RowLabel(_)
@@ -5448,6 +5638,7 @@ fn in_part<S: GraphStorage>(instrs: &mut [Instr<S>], segment: usize) {
             | Instr::Unit
             | Instr::CallQuery(_)
             | Instr::HasLabel(_)
+            | Instr::HasId(_)
             | Instr::Has(..)
             | Instr::RowCheck(..)
             | Instr::Label(_)
@@ -5541,6 +5732,7 @@ fn mentions<S: GraphStorage>(instrs: &[Instr<S>], ids: &[BindingId]) -> bool {
         | Instr::Lookup { .. }
         | Instr::Unit
         | Instr::HasLabel(_)
+        | Instr::HasId(_)
         | Instr::Has(..)
         | Instr::Filter { .. }
         | Instr::RowCheck(..)

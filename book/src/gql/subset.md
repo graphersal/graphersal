@@ -293,6 +293,49 @@ g.v().has("name", "marko").out_e("knows").in_v().path().to_list()
 // [v[1], e[2][1-knows->4], v[4]], [v[1], e[0][1-knows->2], v[2]]
 ```
 
+### Shortest path search
+
+A path search prefix before a pattern of one edge selects, for each pair of endpoints, the
+shortest of the trails the pattern matches (issue #41). The edge is usually quantified; a
+fixed-length edge is one hop (`{1,1}`: `ANY SHORTEST (a)-[e]->(b)` keeps one of parallel edges,
+`ALL SHORTEST` every one of them, and `e` stays one edge):
+
+| Prefix | Selects per pair of endpoints |
+|---|---|
+| `ANY SHORTEST`, Neo4j-style `shortestPath(..)` | one shortest trail |
+| `ALL SHORTEST`, `SHORTEST GROUP`, Neo4j-style `allShortestPaths(..)` | every shortest trail (ties) |
+| `SHORTEST k` | the `k` shortest trails of any length |
+| `SHORTEST k GROUP` / `GROUPS` | every trail whose length is among the `k` smallest |
+| `ANY`, `ANY k` | any one / `k` trails: the shortest ones |
+
+After the selector an optional `TRAIL` (what every `MATCH` finds) and `PATH` / `PATHS` may
+follow. The quantifier bounds the length (`+`, `*`, `{m,n}`, `{m,}`, Cypher `*..30`); without
+an upper bound the search ends anyway. The path variable, `length(p)`, `nodes(p)`,
+`relationships(p)` and the edge variable (the list of the path's edges) read the selected path.
+
+```rhai,graph=modern
+g.gql("MATCH (a {name: 'marko'}), (b {name: 'ripple'}), p = ANY SHORTEST (a)-[:knows|created]->+(b) RETURN [x IN nodes(p) | x.name] AS names, length(p) AS hops").to_list()
+// #{"hops": 2, "names": ["marko", "josh", "ripple"]}
+g.gql("MATCH p = ALL SHORTEST (a {name: 'vadas'})-[]-+(b {name: 'lop'}) RETURN [x IN nodes(p) | x.name] AS names").to_list()
+// #{"names": ["vadas", "marko", "lop"]}
+g.gql("MATCH p = SHORTEST 2 (a {name: 'marko'})-[]-+(b {name: 'lop'}) RETURN length(p) AS hops ORDER BY hops").to_list()
+// #{"hops": 1}, #{"hops": 2}
+g.gql("MATCH (a {name: 'marko'}), (b {name: 'ripple'}) MATCH p = shortestPath((a)-[*..30]->(b)) RETURN length(p) AS hops").to_list()
+// #{"hops": 2}
+g.v().has("name", "marko").shortest_path().with(ShortestPath.target, __.has("name", "ripple")).with(ShortestPath.edges, Direction.OUT).to_list()
+// the Gremlin step: [v[1], v[4], v[5]]
+```
+
+What is not supported yet is refused with `0A000` and names the supported form: a search over
+another pattern shape (several edges, a parenthesized path pattern), another
+edge pattern in the same `MATCH` clause (write it in a `MATCH` of its own), a condition in the
+clause's `WHERE` on the path or the edge list (filter after the clause with `FILTER`; a
+condition on the edge itself, `-[e:knows WHERE e.weight > 0.5]->+`, chooses the edges
+searched), the `WALK`, `SIMPLE` and `ACYCLIC` path modes, `ALL` without `SHORTEST`, a search in
+`INSERT` / `MERGE` or in the short body of `EXISTS { }`, and `shortestPath()` inside an
+expression. The rules for ties, a start equal to the target and lower bounds:
+[Semantics](semantics.md#shortest-path-search); the plan: [Plans](plans.md#shortest-path-search).
+
 ## Label expressions
 
 After `:` or `IS`, on nodes and edges:
@@ -1634,7 +1677,7 @@ construct and the alternative.
 | `OPTIONAL { ... }` / `OPTIONAL ( ... )` blocks | one `OPTIONAL MATCH` per optional part |
 | a quantified edge over a list of edges bound before, Cypher's `WITH [r1, r2] AS rs MATCH (a)-[rs*]->(b)` | a new name compared in `WHERE`: `MATCH (a)-[rs2*]->(b) WHERE rs2 = rs` |
 | a quantifier nested in a quantified path pattern, `(((a)-->(b)){2})+` | write the inner path out, `((x)-->(y)-->(z))+`, or Gremlin `repeat()` |
-| path search prefixes and match modes (`ANY SHORTEST`, `TRAIL`, `DIFFERENT EDGES` written out) | Gremlin `path()`, `repeat()` |
+| match modes and path modes written out (`TRAIL (a)-->(b)`, `DIFFERENT EDGES`), the shortest path search forms listed in [Shortest path search](#shortest-path-search) | leave the mode out (every `MATCH` finds trails); the supported search forms |
 | `EXCEPT`, `INTERSECT`, `OTHERWISE` | `NOT EXISTS { }` / `EXISTS { }` on the rows of the first query, or `NEXT` |
 | `NULLS FIRST` / `NULLS LAST` | the fixed order: `NULL` last ascending, first descending |
 | `gql()` after other steps (`g.v().gql(..)`) | start with `g.gql(..)` and continue with Gremlin |
