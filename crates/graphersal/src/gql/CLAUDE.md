@@ -135,9 +135,8 @@ Files appear as their stage lands; this table is the target layout.
   source; stage 3f: with a `GqlBindCheck` for a `LET` / `WITH` value written as a node or edge,
   `bind::Binding::checked` set by `Binder::materialize_values`, a value of another kind is 22G03), `gql:trail` (Filter, the trail check of a quantified edge); issue #38: `gql:chain`
   (FlatMap, `flatmap_steps/step_gql_chain.rs`: a run of single hops walked depth first with the
-  edges on a stack, the trail checks between them exact, `cycle` when the join back to the run's
-  first node follows (the join stays after it); three hops or more (`MIN_CHAIN_HOPS`: 2-hop
-  plans are pinned by earlier plan guards); `count()` after it counts the last hop; under a full path it pushes the edges and
+  edges on a stack, the trail checks between them exact, `cycle` in place of the join back to the run's
+  first node; two hops or more (`MIN_CHAIN_HOPS`); `count()` after it counts the last hop; under a full path it pushes the edges and
   vertices the replaced hops recorded; access like `out()`; built by `Lowering::fuse_chains`, a
   pass after the labelling that fuses only when every hidden binding (the run's edges and inner
   nodes) is labelled for nothing but the run's own trail checks, read by no expression and named

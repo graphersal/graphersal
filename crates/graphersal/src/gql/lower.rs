@@ -28,7 +28,7 @@
 //! | an edge variable repeated in a later `MATCH` | `where(P.eq("e"))` on the edge traverser, no second `as("e")` |
 //! | branch: the next hop starts at an earlier binding | `select("x")`, then the hop |
 //! | trail (per `MATCH` clause) | `where(P.neq("e1"))` on the edge traverser for every earlier edge of the clause whose label set may overlap (anonymous edges get `#<id>` labels); skipped for disjoint label sets (Phase 0 Q8) |
-//! | a run of single hops whose inner nodes are unread and unfiltered and whose edges are read only by the run's own trail checks (issue #38, [`Lowering::fuse_chains`]) | `gql:chain(out("T"), in("T"), ..)` in place of the hops, merge points, trail checks and labels: one step walking the hops depth first with the edges on a stack (trail checks exact, the same pairs as `where(P.neq(..))`), one traverser per match at the last node; `, cycle` when the join back to the run's first node follows (`(a)-[:T]->()-[:T]->()-[:T]->(a)`: the step emits only the matches that close the cycle, the join `where(P.eq("a"))` stays after it). [`MIN_CHAIN_HOPS`] (3) to [`MAX_CHAIN_HOPS`] hops, directed, at least one trail check between them (two hops keep the forms above); not in a writing query nor inside `OPTIONAL MATCH`, subquery, `CALL` or loop bodies. `count(*)` after it counts the last hop without building traversers |
+//! | a run of single hops whose inner nodes are unread and unfiltered and whose edges are read only by the run's own trail checks (issue #38, [`Lowering::fuse_chains`]) | `gql:chain(out("T"), in("T"), ..)` in place of the hops, merge points, trail checks and labels: one step walking the hops depth first with the edges on a stack (trail checks exact, the same pairs as `where(P.neq(..))`), one traverser per match at the last node; `, cycle` when the join back to the run's first node follows (`(a)-[:T]->()-[:T]->()-[:T]->(a)`: the step emits only the matches that close the cycle, in place of the join `where(P.eq("a"))`). [`MIN_CHAIN_HOPS`] (2) to [`MAX_CHAIN_HOPS`] hops, directed, at least one trail check between them; not in a writing query nor inside `OPTIONAL MATCH`, subquery, `CALL` or loop bodies. `count(*)` after it counts the last hop without building traversers |
 //! | merge point | `lazy_barrier()` right after a hop that yields vertices when the next hop continues from them (before the target's filters and `as()`); merges only traversers with equal path labels, so it is invisible (see below) |
 //! | several patterns / components | another `v()` per component (a Cartesian product, not optimized yet) |
 //! | `RETURN` / `RETURN *` | `gql:project(columns)` (written order, `NULL` columns kept) |
@@ -3737,7 +3737,7 @@ impl<'q> Lowering<'q> {
     /// ..`), each hop's edge steps nothing but its unset or trail-only label and
     /// `where(P.neq(..))` checks against edges of the same run. When the join back to the run's
     /// first node follows (a cycle, `where(P.eq("a"))`), the step emits only the matches that
-    /// close it (`cycle`) and the join stays after it. Exact conditions on what it hides (the edges and the
+    /// close it (`cycle`) and replaces the join too. Exact conditions on what it hides (the edges and the
     /// inner nodes), [`Self::hides_nothing_read`]. Not in a writing query, nor inside
     /// `OPTIONAL MATCH`, subquery, `CALL` or loop bodies (they keep the lowering's own form).
     fn fuse_chains<S: GraphStorage>(
@@ -3863,12 +3863,16 @@ impl<'q> Lowering<'q> {
         if hops.len() < MIN_CHAIN_HOPS || hops.iter().all(|hop| hop.distinct_from.is_empty()) {
             return None;
         }
-        // The join closing a cycle back to the run's first node stays after the step (it
-        // passes every match the step emits); the step only stops emitting the others.
-        let closed = matches!(
-            (instrs.get(end), first_from),
-            (Some(Instr::Same(id)), Some(from)) if *id == from
-        );
+        // The join closing a cycle back to the run's first node: the step emits only the
+        // matches whose last vertex is the vertex it started from, which is that node (the
+        // first hop starts at the current element, `from`), so the join is redundant and goes.
+        let closed = match (instrs.get(end), first_from) {
+            (Some(Instr::Same(id)), Some(from)) if *id == from => {
+                end += 1;
+                true
+            }
+            _ => false,
+        };
         // Exact conditions from the plan: an edge needs a label only for the run's own trail
         // checks, an inner node none at all, and neither is read by any expression or filter.
         let hidden_ok = edges.iter().all(|&e| {
@@ -5504,11 +5508,8 @@ fn ordered_column(ordered: &[Vec<Option<BindingId>>], site: Site, slot: usize) -
 
 /// The next expansion after `ops[at]` when it continues from the vertex `ops[at]` reached
 /// (only join checks and filters between them): the place of a merge point (Phase 0 outcome 1).
-/// The fewest hops [`Lowering::fuse_chains`] fuses. Two-hop runs keep the lowering's own form
-/// for now: plan guards of the earlier stages pin it (`gql_tests.rs`
-/// `edge_patterns_record_only_the_labels_they_read`, `gql_write_tests.rs`
-/// `read_plans_are_unchanged` and `a_writing_query_has_no_merge_point_of_the_lowering`).
-const MIN_CHAIN_HOPS: usize = 3;
+/// The fewest hops [`Lowering::fuse_chains`] fuses (a single hop has no trail check).
+const MIN_CHAIN_HOPS: usize = 2;
 
 /// A run of hops [`Lowering::fuse_chains`] fuses: it ends before `instrs[end]`.
 struct ChainRun {

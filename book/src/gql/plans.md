@@ -44,7 +44,7 @@ texts.
 | `gql:aggregate([keys], [aggregates], [columns])` | groups the rows by the key values and builds one row map per group (a barrier) |
 | `gql:distinct()` | `DISTINCT` on the row maps, with GQL's equality (`1` = `1.0`) |
 | `gql:bind("p")` | continues the pattern from the element in a `WITH` column |
-| `gql:chain(out("T"), in("T"), ...)` | a run of three or more single hops walked in one step with the trail checks between their edges, when no node between them is read or filtered ([Trail checks and merging](#merge-points)); `cycle` at the end: only matches whose last hop returns to the first node |
+| `gql:chain(out("T"), in("T"), ...)` | a run of two or more single hops walked in one step with the trail checks between their edges, when no node between them is read or filtered ([Trail checks and merging](#merge-points)); `cycle` at the end: only matches whose last hop returns to the first node (in place of the join) |
 | `gql:trail("#1", ...)` | the trail check of a quantified edge or of an edge in the body of a quantified path pattern: the edge is none of the edges already bound under these labels |
 | `gql:filter("<condition>")` | a `WHERE` condition, or the part of it that cannot become `has()`, with GQL's three-valued logic |
 | `gql:order("<keys>")` | `ORDER BY` with GQL's `NULL` placement and type order; stable |
@@ -187,14 +187,35 @@ gql:project("m")                                                1       1       
 Merging needs equal labels, so it pays off where the middle node is not returned. Returning `p`
 labels it, and traversers at the same vertex still merge only with the same `p`.
 
-**Trail checks and merging.** The trail rule (an edge is bound once per `MATCH`) is checked with
-`where(P.neq("#1"))` against the earlier edge, which must therefore be labelled. When two edges
-of one `MATCH` can have the same label, the first is labelled and the traversers stay apart
-until the check has run. The planner skips the check when the label sets cannot overlap
-(`-[:knows]->` then `-[:created]->`), so name edge labels in multi-hop patterns where you can:
+**Trail checks and merging.** The trail rule (an edge is bound once per `MATCH`) compares every
+edge with the earlier edges of the `MATCH` that can have the same label; the planner skips the
+check when the label sets cannot overlap (`-[:knows]->` then `-[:created]->`), so name edge
+labels in multi-hop patterns where you can. The check is never skipped otherwise: a 2-cycle or a
+self-loop can repeat an edge in any chain of two or more hops. When the nodes between the hops
+are neither read nor filtered and the edges are read only by these checks, the run of hops is
+one step, `gql:chain(..)`: it walks the hops depth first with the edges on a stack and emits one
+traverser per match at the last node, so no traverser is built per intermediate node, nothing
+is labelled, and a `count(*)` after it runs like Gremlin's `out()` chain (the last hop is only
+counted). A pattern that closes a cycle back to the first node of the run
+(`(a)-[:knows]->(b)-[:knows]->(c)-[:knows]->(a)`) is closed inside the step, shown as `cycle`:
 
 ```rhai,graph=modern
 g.gql("MATCH (a)-[:created]->(s)<-[:created]-(b) RETURN a.name AS a, b.name AS b").profile()
+```
+
+```text
+v()                                                             1       0       6
+as("a") [path: labels(a)]                                       1       6       6
+gql:chain(out("created"), in("created")) [path: labels(a)]      1       6       6
+gql:project("a", "b")                                           1       6       6
+```
+
+Reading a node between the hops (here `s`) or filtering it keeps the hops apart: the earlier
+edge is labelled and checked with `where(P.neq("#1"))`, and the traversers stay apart until the
+check has run:
+
+```rhai,graph=modern
+g.gql("MATCH (a)-[:created]->(s)<-[:created]-(b) RETURN a.name AS a, s.name AS s, b.name AS b").profile()
 ```
 
 ```text
@@ -204,29 +225,11 @@ out_e("created") [path: labels(a)]                              1       6       
 as("#1") [path: labels(#1,a)]                                   1       4       4
 in_v() [path: labels(#1,a)]                                     1       4       4
 lazy_barrier() [path: labels(#1,a)]                             1       4       4
-in_e("created") [path: labels(#1,a)]                            1       4      10
-where(P.neq("#1")) [path: labels(a)]                            1      10       6
-out_v() [path: labels(a)]                                       1       6       6
-gql:project("a", "b")                                           1       6       6
-```
-
-The check is never skipped otherwise: a 2-cycle or a self-loop can repeat an edge in any chain
-of two or more hops. **Three hops or more** whose nodes in between are neither read nor
-filtered, and whose edges are read only by these checks, become one step, `gql:chain(..)`: it
-walks the hops depth first with the edges on a stack and emits one traverser per match at the
-last node, so no traverser is built per intermediate node, nothing is labelled, and a
-`count(*)` after it runs like Gremlin's `out()` chain (the last hop is only counted). When the
-pattern closes a cycle back to the first node of the run, the step emits only the matches that
-close it (shown as `cycle`) and the join follows it:
-
-```rhai,graph=modern
-g.gql("MATCH (a:person)-[:knows]->()-[:created]->()<-[:created]-(b) RETURN b.name AS b").profile()
-```
-
-```text
-v(labels: ["person"])                                           1       0       4
-gql:chain(out("knows"), out("created"), in("created"))          1       4       2
-gql:project("b")                                                1       2       2
+as("s") [path: labels(#1,a,s)]                                  1       4       4
+in_e("created") [path: labels(#1,a,s)]                          1       4      10
+where(P.neq("#1")) [path: labels(a,s)]                          1      10       6
+out_v() [path: labels(a,s)]                                     1       6       6
+gql:project("a", "s", "b")                                      1       6       6
 ```
 
 ## Disconnected patterns are not optimized yet

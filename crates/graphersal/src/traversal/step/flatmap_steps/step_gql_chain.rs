@@ -35,8 +35,8 @@ pub(crate) struct GqlChainHop {
 /// `e(i-1)` reached in the hop's direction with one of its labels, and differs from every
 /// earlier `ej` its hop lists in [`GqlChainHop::distinct_from`] (GQL's trail semantics within a
 /// `MATCH`, Cypher's relationship uniqueness). With `closed`, only the matches whose last
-/// vertex is the start vertex (a cycle closed back to the node the walk started at; the
-/// lowering keeps the join `where(P.eq("a"))` after the step, which every such match passes).
+/// vertex is the start vertex (a cycle closed back to the node the walk started at, in place
+/// of the join `where(P.eq("a"))` of the hops it replaces).
 ///
 /// The GQL lowering emits it in place of `out_e(T).as("#1").in_v()...out_e(T)
 /// .where(P.neq("#1")).in_v()` when no node between the hops is read or filtered and no edge

@@ -225,6 +225,14 @@ const SHAPES: &[&[Hop]] = &[
     &[(true, None), (true, None), (true, None)],
     &[(true, None), (false, None), (true, None)],
     &[(true, T), (true, None), (false, U)],
+    // Two hops: the co-author shape `(a)-[:T]->()<-[:T]-(b)` above, its mirror, U's 2-cycle
+    // and self-loop, any label (closed: every 2-cycle and every pair of self-loops).
+    &[(false, T), (true, T)],
+    &[(true, U), (false, U)],
+    &[(true, None), (true, None)],
+    &[(true, None), (false, None)],
+    &[(false, None), (false, None)],
+    &[(true, T), (true, U)],
 ];
 
 #[test]
@@ -290,11 +298,26 @@ fn the_repro_shapes_are_fused_and_keep_no_trail_label() {
         "{text}"
     );
     assert!(!text.contains("where(P.neq"), "{text}");
-    // Two hops keep the lowering's own form (pinned by earlier plan guards).
-    let query = "MATCH (a {i: 1})-[:T]->()-[:T]->(f) RETURN count(*) AS c";
-    let text = profile(&graph, query);
-    assert!(!text.contains("gql:chain("), "{text}");
-    assert!(text.contains("where(P.neq"), "{text}");
+    assert!(!text.contains("where(P.eq"), "{text}");
+    // Two hops are fused too, also the co-author shape and a 2-cycle.
+    for (query, chain) in [
+        (
+            "MATCH (a {i: 1})-[:T]->()-[:T]->(f) RETURN count(*) AS c",
+            r#"gql:chain(out("T"), out("T"))"#,
+        ),
+        (
+            "MATCH (a {i: 1})-[:T]->()<-[:T]-(b) RETURN b.i AS i",
+            r#"gql:chain(out("T"), in("T"))"#,
+        ),
+        (
+            "MATCH (a {i: 1})-[:T]->(b)-[:T]->(a) RETURN count(*) AS c",
+            r#"gql:chain(out("T"), out("T"), cycle)"#,
+        ),
+    ] {
+        let text = profile(&graph, query);
+        assert!(text.contains(chain), "{query}\n{text}");
+        assert!(!text.contains("where("), "{query}\n{text}");
+    }
 }
 
 #[test]
