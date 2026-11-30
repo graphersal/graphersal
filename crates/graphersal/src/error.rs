@@ -497,16 +497,20 @@ pub enum ValueError {
         actual: String,
     },
 
-    /// A `shortest_path()` edge distance (`with(ShortestPath.distance, ..)`) that is not a
-    /// number of at least 0.
+    /// A `shortest_path()` edge distance (`with(ShortestPath.distance, ..)`) that is negative
+    /// or not a number (a missing one counts 0, as in TinkerPop).
     #[error(
         "The shortest_path() step adds up the distance of each edge it walks, which must be a \
-         number of at least 0, but got {actual}"
+         number of at least 0, but got {actual} on edge {edge}"
     )]
     #[non_exhaustive]
     ShortestPathDistance {
-        /// What the edge gave: `no value`, a type name or the offending number.
+        /// What the edge gave: a type name or the offending number.
         actual: String,
+        /// The edge: its id and label.
+        edge: String,
+        /// The weight is a negative number (else not a number at all).
+        negative: bool,
     },
 
     /// A JSON Path expression could not be parsed.
@@ -1575,15 +1579,28 @@ impl DiagnosticError for ValueError {
             ValueError::InvalidGlobPattern { pattern, reason, .. } => {
                 Some(glob_pattern_help(pattern, reason))
             }
+            ValueError::ShortestPathDistance { negative: true, .. } => Some(
+                "shortest_path() with ShortestPath.distance finds the shortest paths with \
+                 Dijkstra's search, which settles each vertex once and so cannot take a negative \
+                 weight: a negative edge could still shorten a path to a vertex already settled. \
+                 Negative weights are not supported (TinkerPop allows them through an exhaustive \
+                 search). Shift the weights so the smallest is 0, or leave the negative edges out \
+                 with ShortestPath.edges, for example \
+                 g.v(\"1\").shortest_path().with(ShortestPath.edges, \
+                 __.out_e().has(\"weight\", P.gte(0))).with(ShortestPath.distance, \"weight\"), \
+                 or with(ShortestPath.edges, __.out_e().has(\"weight\")) to keep only the edges \
+                 that carry one (a missing weight counts 0)."
+                    .to_string(),
+            ),
             ValueError::ShortestPathDistance { .. } => Some(
                 "shortest_path() with ShortestPath.distance adds up a weight per edge, so every \
-                 edge it walks must give a number of at least 0: a numeric edge property \
-                 (g.v(\"1\").shortest_path().with(ShortestPath.distance, \"weight\")) or an edge \
-                 traversal ending in a number. Keep only the edges that carry the weight with \
-                 ShortestPath.edges, for example \
+                 edge it walks must give a number (a missing weight counts 0): a numeric edge \
+                 property (g.v(\"1\").shortest_path().with(ShortestPath.distance, \"weight\")) \
+                 or an edge traversal ending in a number. Keep only the edges whose weight is a \
+                 number with ShortestPath.edges, for example \
                  g.v(\"1\").shortest_path().with(ShortestPath.edges, \
-                 __.out_e().has(\"weight\")).with(ShortestPath.distance, \"weight\"), or leave \
-                 ShortestPath.distance out to count every edge as 1."
+                 __.out_e().has(\"weight\", P.gte(0))).with(ShortestPath.distance, \"weight\"), \
+                 or leave ShortestPath.distance out to count every edge as 1."
                     .to_string(),
             ),
             ValueError::SampleWeight { .. } => Some(

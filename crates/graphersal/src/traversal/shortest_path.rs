@@ -271,8 +271,9 @@ pub(crate) fn algorithm_for<S: GraphStorage>(spec: &SearchSpec<'_, '_, S>) -> Al
 /// [`BIDIRECTIONAL_MAX_TARGETS`] targets, in the set's order). A path longer than
 /// `spec.max_distance` is never reported; a target not reached reports nothing.
 ///
-/// Fails with the error of a child traversal, a weight that is not a number of at least 0
-/// ([`ValueError::ShortestPathDistance`](crate::error::ValueError::ShortestPathDistance)), an
+/// Fails with the error of a child traversal, a weight that is negative or not a number (a
+/// missing weight counts 0;
+/// [`ValueError::ShortestPathDistance`](crate::error::ValueError::ShortestPathDistance)), an
 /// edge traversal yielding something else than an edge, the deadline, the cancellation token or
 /// the memory budget.
 pub(crate) fn shortest_paths<'g, S: GraphStorage + 'g>(
@@ -511,31 +512,54 @@ fn child_start<S: GraphStorage>(
     Ok(start)
 }
 
-/// A distance as the number it must be: finite and at least 0.
-fn distance_of<S: GraphStorage>(value: Option<&ElementProperty>) -> TraverserResult<f64> {
+/// The distance of `edge` from its weight `value`: a missing weight counts 0 (as TinkerPop's
+/// `ShortestPathVertexProgram`, `tryNext().orElse(0)`), a finite number of at least 0 is
+/// itself; a negative number fails (Dijkstra cannot take one; TinkerPop allows it through an
+/// exhaustive search, the one deviation), and so does anything else (as in TinkerPop).
+fn distance_of<S: GraphStorage>(
+    context: &TraverserContext<'_, S>,
+    edge: S::EdgeId,
+    value: Option<&ElementProperty>,
+) -> TraverserResult<f64> {
+    let Some(value) = value else {
+        return Ok(0.0);
+    };
     let number = match value {
-        Some(ElementProperty::Number(number)) => number
+        ElementProperty::Number(number) => number
             .as_i64()
             .map(|n| n as f64)
             .or_else(|| number.as_f64()),
         _ => None,
     };
-    match number {
-        Some(n) if n.is_finite() && n >= 0.0 => Ok(n),
-        _ => {
-            let actual = match value {
-                None => "no value".to_string(),
-                Some(ElementProperty::Number(_)) => match number {
-                    Some(n) => format!("{n}"),
-                    None => "a number".to_string(),
-                },
-                Some(other) => TraverserValue::<S>::from(other).kind_name(),
-            };
-            Err(Box::new(TraverserError::Value(
-                crate::error::ValueError::ShortestPathDistance { actual },
-            )))
-        }
+    if let Some(n) = number
+        && n.is_finite()
+        && n >= 0.0
+    {
+        return Ok(n);
     }
+    let actual = match (value, number) {
+        (ElementProperty::Number(_), Some(n)) => format!("{n}"),
+        (ElementProperty::Number(_), None) => "a number".to_string(),
+        (other, _) => TraverserValue::<S>::from(other).kind_name(),
+    };
+    let storage = &*context.storage;
+    let id = storage
+        .edge_id(edge)
+        .ok()
+        .flatten()
+        .unwrap_or("?")
+        .to_string();
+    let edge = match storage.edge_label(edge).ok().flatten() {
+        Some(label) => format!("{id} ({label})"),
+        None => id,
+    };
+    Err(Box::new(TraverserError::Value(
+        crate::error::ValueError::ShortestPathDistance {
+            actual,
+            edge,
+            negative: number.is_some_and(|n| n < 0.0),
+        },
+    )))
 }
 
 impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
@@ -620,7 +644,7 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
             WeightSpec::Key(key) => {
                 let value =
                     TraverserValue::fetch_property(context, &TraverserValue::Edge(edge), key)?;
-                distance_of::<S>(value.as_ref())
+                distance_of(context, edge, value.as_ref())
             }
             WeightSpec::Traversal {
                 traversal,
@@ -631,7 +655,7 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
                     Some(found) => Some(found.value.into_node_property(&*context.storage)?),
                     None => None,
                 };
-                distance_of::<S>(value.as_ref())
+                distance_of(context, edge, value.as_ref())
             }
         }
     }
