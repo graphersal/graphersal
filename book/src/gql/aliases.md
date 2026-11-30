@@ -149,6 +149,7 @@ a meaning of their own, and no vendor function joins them (`apoc.*`, `text.*` ar
 | `keys(x)`, `properties(x)` | elements | `x.key` reads one property |
 | `startNode(e)`, `endNode(e)` | elements | the predicates `n IS SOURCE OF e`, `n IS DESTINATION OF e` |
 | `nodes(p)`, `relationships(p)` | paths | GQL's `elements(p)` (not supported yet) |
+| `shortestPath(pattern)`, `allShortestPaths(pattern)` in `MATCH` (Neo4j-style pattern functions) | paths | `ANY SHORTEST pattern`, `ALL SHORTEST pattern` ([Shortest path search](subset.md#shortest-path-search)); a lower bound of 0 or 1 only, no row for a start equal to the target with a lower bound of 1 ([Semantics](semantics.md#shortest-path-search)) |
 | `all(x IN l WHERE c)`, `any(..)`, `none(..)`, `single(..)` | list predicates | none; a list comprehension counted with `size()` (below) |
 | `reduce(acc = init, x IN l \| expr)` | lists | none; `FOR x IN l` and an aggregate fold the rows of a query, not a list per row |
 | `date.truncate(unit, x)` and the other `X.truncate()`, `duration.between(a, b)`, `duration.inMonths()` / `inDays()` / `inSeconds()`, `X.statement()`, `X.transaction()`, `datetime.fromepoch()`, `datetime.fromepochmillis()`, `toString(temporal)` | dates and times | the constructors `date()`, `local_time()`, ... and `duration()` ([Dates and times](#dates-and-times)) |

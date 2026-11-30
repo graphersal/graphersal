@@ -3535,6 +3535,7 @@ impl<'q> Binder<'q> {
         bound: &mut BoundMatch,
     ) -> BResult<()> {
         let segment = bound.segment;
+        let first_conjunct = self.conjuncts.len();
         for (path, bound) in m.patterns.iter().zip(&mut bound.paths) {
             self.element_filters(
                 clause,
@@ -3555,6 +3556,44 @@ impl<'q> Binder<'q> {
                 ConjunctOrigin::Where,
                 segment,
             )?;
+        }
+        self.check_search_conditions(bound, first_conjunct)
+    }
+
+    /// Refuses a condition of the clause that reads the path of a path search (issue #41): its
+    /// path variable, or its edge with anything else (the edge's own inline conditions choose
+    /// the edges the search walks). Whether ISO applies such a condition before or after the
+    /// selection is left open: filter after the clause (`FILTER`, `WITH .. WHERE`) instead.
+    fn check_search_conditions(&self, bound: &BoundMatch, first: usize) -> BResult<()> {
+        for path in &bound.paths {
+            let Some(step) = path
+                .steps
+                .iter()
+                .find(|s| s.quantifier.is_some_and(|q| q.search.is_some()))
+            else {
+                continue;
+            };
+            for conjunct in self.conjuncts.get(first..).unwrap_or_default() {
+                let reads_path = path
+                    .variable
+                    .is_some_and(|p| conjunct.bindings.contains(&p));
+                let reads_edge = conjunct.bindings.contains(&step.edge)
+                    && (conjunct.bindings.len() > 1
+                        || !matches!(
+                            conjunct.origin,
+                            ConjunctOrigin::InlineProperty | ConjunctOrigin::InlineWhere
+                        ));
+                if reads_path || reads_edge {
+                    return Err(not_yet(
+                        conjunct.span,
+                        "a condition on the path of a shortest path search in its MATCH clause",
+                        "filter the paths after the clause, as in MATCH p = ANY SHORTEST \
+                         (a)-[:knows]->+(b) FILTER length(p) > 2 RETURN p, or put a condition \
+                         on the edge itself to choose the edges searched, as in \
+                         -[e:knows WHERE e.weight > 0.5]->+",
+                    ));
+                }
+            }
         }
         Ok(())
     }

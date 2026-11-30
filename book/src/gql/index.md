@@ -55,10 +55,11 @@ and list and pattern comprehensions for nested, JSON-shaped answers
 list predicates (`all()`, `any()`, `reduce()`, ...), composite queries (`UNION`, `UNION ALL`,
 `NEXT`), `CALL { }` subqueries run per row (top k per group), node and edge
 patterns, quantified edges (`-[:knows]->{1,3}`), quantified path patterns that repeat a whole
-chain (`(a) ((x)-[:created]->(s)<-[:created]-(y)){1,2} (b)`), path variables, label expressions,
+chain (`(a) ((x)-[:created]->(s)<-[:created]-(y)){1,2} (b)`), path variables, shortest path
+search (`ANY SHORTEST`, `ALL SHORTEST`, `SHORTEST k`, `shortestPath()`), label expressions,
 expressions, parameters, the GQL scalar functions and the common openCypher ones (`toInteger`,
 `substring`, `split`, `round`, `keys`, `nodes(p)`, ...) ([The Supported Subset](subset.md)).
-`EXCEPT` / `INTERSECT`, shortest paths and a quantifier nested inside a quantified path pattern
+`EXCEPT` / `INTERSECT` and a quantifier nested inside a quantified path pattern
 come later; until then the error names the form or the Gremlin step that does the same.
 
 ```rhai,graph=modern

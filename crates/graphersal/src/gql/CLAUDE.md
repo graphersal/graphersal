@@ -141,7 +141,18 @@ Files appear as their stage lands; this table is the target layout.
   pass after the labelling that fuses only when every hidden binding (the run's edges and inner
   nodes) is labelled for nothing but the run's own trail checks, read by no expression and named
   by no other instruction; tests `tests/all/gql_chain_tests.rs`, brute-force trails on a graph with
-  2-cycles and self-loops); stage 2a: `gql:for`
+  2-cycles and self-loops); issue #41: `gql:shortest` (FlatMap,
+  `flatmap_steps/step_gql_shortest.rs`: a path search over one quantified edge, the search core
+  `traversal/shortest_path.rs` per row: bidirectional BFS to a bound far node, BFS to every
+  vertex, k-shortest trails for `SHORTEST k` / groups / lower bounds of 2+ / cycles; pushes each
+  selected trail's edges and inner vertices under the labels the `repeat()` would set and
+  declares them in `produced_labels()` (the path analysis treats them like an `as()`); access
+  like `out()`; parsed by `Parser::path_search` / `attach_search` onto
+  `ast::Quantifier::search` (one quantified edge only, else 0A000; only node patterns beside it
+  in the clause, `check_search_clause`), binder `check_search_conditions` (no clause condition
+  on the path or the edge list), planner `deferred` + `pinned` (a search between two pinned
+  nodes is walked last, so the far node is its target), lowering `Lowered::searched`; tests
+  `tests/all/gql_shortest_tests.rs`, brute-force trails per pair); stage 2a: `gql:for`
   (FlatMap, `flatmap_steps/step_gql_for.rs`, in `MAP_PRODUCING_KINDS`: one derived traverser
   per list item, the item itself or the record `{x, i}` with an ordinal; `NULL` no row, a
   non-list one row, E1), `gql:lookup` (FlatMap, `flatmap_steps/step_gql_lookup.rs`: a component that

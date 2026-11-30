@@ -537,6 +537,10 @@ impl PathAnalysis {
                 let labels: &[CompactString] = as_step.step_labels().map_or(&[], |l| &l[..]);
                 self.produced.borrow_mut().extend(labels.iter().cloned());
             }
+            #[cfg(feature = "gql")]
+            self.produced
+                .borrow_mut()
+                .extend(step.produced_labels().iter().cloned());
             if let Some((labels, step_name)) = step.required_labels() {
                 let mut required = self.required.borrow_mut();
                 for label in labels {
@@ -571,6 +575,12 @@ impl PathAnalysis {
                 } else {
                     self.restrict(step.path_requirement()).union(children)
                 };
+                // A step pushing labelled positions (`gql:shortest`) produces them like an
+                // `as()`: upstream of it they are not needed.
+                #[cfg(feature = "gql")]
+                if !step.produced_labels().is_empty() {
+                    need = self.retract_produced(need, step.produced_labels());
+                }
                 need = if step.resets_path() {
                     own
                 } else {

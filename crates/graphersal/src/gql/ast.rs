@@ -848,6 +848,49 @@ pub(crate) struct Quantifier {
     /// The quantifier text (`{1,3}`, `*`, `+`, `?` after a parenthesized path pattern, or
     /// `*1..3` inside the brackets).
     pub(crate) span: Span,
+    /// The path search of the pattern this edge is the one edge of (issue #41: ISO `ANY
+    /// SHORTEST`, `ALL SHORTEST`, `SHORTEST k`, `SHORTEST k GROUP`, `ANY k`, the Neo4j-style
+    /// `shortestPath()` / `allShortestPaths()`): it selects among the edge's matches per pair of
+    /// endpoints. The parser accepts a path search only on a pattern of one quantified edge, so
+    /// it rides on that edge's quantifier through the binder, the planner and the lowering;
+    /// `None` everywhere else.
+    pub(crate) search: Option<PathSearch>,
+}
+
+/// A path search prefix (ISO/IEC 39075 16.6 `<path pattern prefix>`) or a Neo4j-style
+/// shortest-path function, normalized to what it selects per pair of endpoints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PathSearch {
+    /// What is selected.
+    pub(crate) selector: PathSelector,
+    /// How it was written (decides the start-equals-target rule).
+    pub(crate) form: SearchForm,
+    /// The prefix text (`ANY SHORTEST`, `SHORTEST 3 GROUPS`) or the function name.
+    pub(crate) span: Span,
+}
+
+/// What a [`PathSearch`] selects per pair of endpoints, among the trails the pattern matches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PathSelector {
+    /// The `k` shortest trails (ties broken deterministically): `ANY SHORTEST` and
+    /// `shortestPath()` are `Paths(1)`, `SHORTEST k` is `Paths(k)`; `ANY` / `ANY k` select
+    /// any `k` paths, which the shortest ones are (`Paths(1)` / `Paths(k)`).
+    Paths(u64),
+    /// Every trail whose length is among the `k` smallest lengths: `ALL SHORTEST`,
+    /// `SHORTEST GROUP` and `allShortestPaths()` are `Groups(1)`, `SHORTEST k GROUPS` is
+    /// `Groups(k)`.
+    Groups(u64),
+}
+
+/// How a [`PathSearch`] was written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SearchForm {
+    /// An ISO path search prefix.
+    Iso,
+    /// Neo4j-style `shortestPath(..)`.
+    ShortestPath,
+    /// Neo4j-style `allShortestPaths(..)`.
+    AllShortestPaths,
 }
 
 /// A label expression.

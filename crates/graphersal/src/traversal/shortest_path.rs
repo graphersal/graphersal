@@ -2,9 +2,10 @@
 //! vertices, over a direction or an edge traversal, by hops or by edge weights.
 //!
 //! The `shortest_path()` step (`step/flatmap_steps/step_shortest_path.rs`) calls
-//! [`shortest_paths`] once per start vertex; the GQL path searches (`ANY SHORTEST`,
-//! `ALL SHORTEST`, a later stage) are meant to lower onto the same function. It knows nothing
-//! about traversers: it reports each path to a sink as its vertices, its edges and its distance.
+//! [`shortest_paths`] once per start vertex, and so does the GQL path search step
+//! `gql:shortest` (`step/flatmap_steps/step_gql_shortest.rs`: `ANY SHORTEST`, `ALL SHORTEST`,
+//! `SHORTEST k`, `SHORTEST k GROUP`, `shortestPath()`, issue #41). It knows nothing about
+//! traversers: it reports each path to a sink as its vertices, its edges and its distance.
 //!
 //! # Algorithms
 //!
@@ -20,6 +21,19 @@
 //! - **Dijkstra** ([`Algorithm::Dijkstra`]): weighted (an edge property or an edge traversal);
 //!   a known target set stops it once every target is settled and no vertex at the same distance
 //!   is left (ties).
+//!
+//! - **K-shortest trails** ([`Algorithm::Trails`]): by hops, the trails (no edge twice) from
+//!   the start in order of length, best first: a partial trail is ranked by its length plus a
+//!   lower bound of the hops still needed (the BFS distance to the nearest target walked
+//!   backwards, for a known target set over a native expansion; 0 otherwise), at least the
+//!   lower bound [`SearchSpec::min_hops`], ties deepest first. A complete trail leaves the queue
+//!   only when no partial trail can still end shorter, so each target's trails come out
+//!   shortest first and exactly ([`Selection::Shortest`], [`Selection::Groups`], and the other
+//!   selections when a lower bound of 2 or more, or a cycle back to the start, needs trails
+//!   longer than the shortest path). The weight is not read. With a target filter or every
+//!   vertex as a target nothing prunes the queue: the trails from the start are enumerated up to
+//!   `max_distance`, within the memory budget and `traversal.max_traversers` (each queued
+//!   partial trail counts as a traverser).
 //!
 //! Every search keeps all predecessors at the shortest distance (ties), then enumerates the
 //! paths through them; an enumeration never visits a vertex twice on one path, so zero-weight
@@ -138,15 +152,32 @@ pub(crate) enum TargetSpec<'a, 'g, S: GraphStorage + 'g> {
     },
 }
 
-/// How many of the shortest paths to one target are reported.
+/// Which paths to one target are reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Selection {
     /// Every shortest path (ties included): TinkerPop's `shortestPath()`, GQL `ALL SHORTEST`.
     All,
-    /// At most this many of them, in enumeration order (`Limit(1)` is GQL `ANY SHORTEST`).
-    /// Built by no caller yet: the GQL path searches (a later stage) are its users.
-    #[allow(dead_code)]
+    /// At most this many of the shortest paths, in enumeration order (`Limit(1)` is GQL `ANY
+    /// SHORTEST`).
     Limit(u64),
+    /// The `k` shortest trails of any length, shortest first, ties in enumeration order (GQL
+    /// `SHORTEST k`; [`Algorithm::Trails`]).
+    Shortest(u64),
+    /// Every trail whose length is among the `k` smallest lengths (GQL `SHORTEST k GROUP`;
+    /// [`Algorithm::Trails`]).
+    Groups(u64),
+}
+
+impl Selection {
+    /// The most distinct lengths and the most paths per target, as the trail search counts.
+    fn trail_limits(self) -> (u64, u64) {
+        match self {
+            Selection::All => (1, u64::MAX),
+            Selection::Limit(k) => (1, k),
+            Selection::Shortest(k) => (u64::MAX, k),
+            Selection::Groups(k) => (k, u64::MAX),
+        }
+    }
 }
 
 /// One search: from a start vertex (an argument of [`shortest_paths`]) to the targets.
@@ -159,8 +190,15 @@ pub(crate) struct SearchSpec<'a, 'g, S: GraphStorage + 'g> {
     pub(crate) targets: TargetSpec<'a, 'g, S>,
     /// The largest distance a reported path may have (inclusive); `None`: no bound.
     pub(crate) max_distance: Option<f64>,
-    /// How many shortest paths per target are reported.
+    /// Which paths per target are reported.
     pub(crate) selection: Selection,
+    /// The fewest hops a reported path has (GQL's lower bound; 0 for `shortest_path()`): the
+    /// shortest paths of at least this many hops are selected, so a target nearer than that is
+    /// reached by a longer trail ([`Algorithm::Trails`] for 2 or more).
+    pub(crate) min_hops: u64,
+    /// With `min_hops` of 1 or more: whether a path back to the start (a cycle) is a result
+    /// when the start is a target (ISO path searches: yes; Neo4j-style `shortestPath()`: no).
+    pub(crate) cycles: bool,
 }
 
 /// The algorithm a search ran.
@@ -172,6 +210,8 @@ pub(crate) enum Algorithm {
     Bidirectional,
     /// Weighted search (Dijkstra) from the start.
     Dijkstra,
+    /// Best-first enumeration of the trails from the start in order of length (hops).
+    Trails,
 }
 
 impl Algorithm {
@@ -181,6 +221,7 @@ impl Algorithm {
             Algorithm::Bfs => "bfs",
             Algorithm::Bidirectional => "bidirectional bfs",
             Algorithm::Dijkstra => "dijkstra",
+            Algorithm::Trails => "k-shortest trails",
         }
     }
 }
@@ -207,6 +248,13 @@ pub(crate) type PathSink<'s, S> = dyn FnMut(
 
 /// The algorithm [`shortest_paths`] runs for `spec`.
 pub(crate) fn algorithm_for<S: GraphStorage>(spec: &SearchSpec<'_, '_, S>) -> Algorithm {
+    if matches!(
+        spec.selection,
+        Selection::Shortest(_) | Selection::Groups(_)
+    ) || spec.min_hops >= 2
+    {
+        return Algorithm::Trails;
+    }
     match (&spec.weight, &spec.edges, &spec.targets) {
         (WeightSpec::Key(_) | WeightSpec::Traversal { .. }, _, _) => Algorithm::Dijkstra,
         (WeightSpec::Hops, EdgeSpec::Native { .. }, TargetSpec::Set(set))
@@ -240,7 +288,25 @@ pub(crate) fn shortest_paths<'g, S: GraphStorage + 'g>(
         reported_bytes: 0,
     };
     let algorithm = algorithm_for(spec);
-    let visited = match algorithm {
+    let (groups, paths) = spec.selection.trail_limits();
+    if algorithm == Algorithm::Trails {
+        let visited = search.trails(context, start, &spec.targets, groups, paths, sink)?;
+        return Ok(SearchStats {
+            algorithm,
+            visited,
+            paths: search.reported,
+        });
+    }
+    // A lower bound of 1: the trivial path is no result, a cycle back to the start may be.
+    let positive = spec.min_hops >= 1;
+    let mut skip_trivial = |vertices: &[S::VertexId], edges: &[S::EdgeId], distance: f64| {
+        if positive && edges.is_empty() {
+            Ok(())
+        } else {
+            sink(vertices, edges, distance)
+        }
+    };
+    let mut visited = match algorithm {
         Algorithm::Bidirectional => {
             let TargetSpec::Set(set) = &spec.targets else {
                 return Ok(SearchStats {
@@ -251,13 +317,19 @@ pub(crate) fn shortest_paths<'g, S: GraphStorage + 'g>(
             };
             let mut visited = 0;
             for &target in &set.order {
-                visited += search.bidirectional(context, start, target, sink)?;
+                visited += search.bidirectional(context, start, target, &mut skip_trivial)?;
             }
             visited
         }
-        Algorithm::Bfs => search.bfs(context, start, sink)?,
-        Algorithm::Dijkstra => search.dijkstra(context, start, sink)?,
+        Algorithm::Bfs => search.bfs(context, start, &mut skip_trivial)?,
+        Algorithm::Dijkstra => search.dijkstra(context, start, &mut skip_trivial)?,
+        Algorithm::Trails => 0,
     };
+    if positive && spec.cycles && search.is_target(context, start)? {
+        let own = TargetSet::new([start]);
+        let cycle = TargetSpec::Set(&own);
+        visited += search.trails(context, start, &cycle, groups, paths, sink)?;
+    }
     Ok(SearchStats {
         algorithm,
         visited,
@@ -503,9 +575,12 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
                     }
                 }
                 if matches!(direction, Direction::In | Direction::Both) {
+                    let both = direction == Direction::Both;
                     for edge in storage.in_edges(vertex)? {
+                        // Both ways a self-loop is one edge: its outgoing side was taken.
                         if label_ok(edge)?
                             && let Some((from, _)) = storage.edge_endpoints(edge)?
+                            && !(both && from == vertex)
                         {
                             self.scratch.push((edge, from));
                         }
@@ -584,11 +659,10 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
         self.spec.max_distance.is_none_or(|max| distance <= max)
     }
 
+    /// The most shortest paths per target the level searches report (the trail search counts
+    /// with [`Selection::trail_limits`]).
     fn limit(&self) -> u64 {
-        match self.spec.selection {
-            Selection::All => u64::MAX,
-            Selection::Limit(n) => n,
-        }
+        self.spec.selection.trail_limits().1
     }
 
     /// Checks the memory budget with `held` bytes of search state plus the paths reported.
@@ -872,6 +946,255 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
             }
         }
         Ok(visited)
+    }
+
+    /// The hops from each vertex to the nearest of `set`, walking the native expansion
+    /// backwards (multi-source BFS from the targets), up to `max_distance`: the lower bound
+    /// of the trail search. A vertex missing from the map reaches no target.
+    fn distances_to(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        set: &TargetSet<S>,
+    ) -> TraverserResult<FnvHashMap<S::VertexId, u32>> {
+        let mut dist: FnvHashMap<S::VertexId, u32> = FnvHashMap::default();
+        let mut frontier: Vec<S::VertexId> = Vec::new();
+        for &target in &set.order {
+            if dist.insert(target, 0).is_none() {
+                frontier.push(target);
+            }
+        }
+        let mut next: Vec<S::VertexId> = Vec::new();
+        let mut level = 0u32;
+        let mut since_check = 0usize;
+        while !frontier.is_empty() {
+            let reach = level.saturating_add(1);
+            if !self.within_max(f64::from(reach)) {
+                break;
+            }
+            next.clear();
+            for &vertex in &frontier {
+                self.expand(context, vertex, true)?;
+                for i in 0..self.scratch.len() {
+                    let (_, other) = self.scratch[i];
+                    if let std::collections::hash_map::Entry::Vacant(slot) = dist.entry(other) {
+                        slot.insert(reach);
+                        next.push(other);
+                        since_check += 1;
+                    }
+                }
+                if since_check >= CHECK_EVERY {
+                    since_check = 0;
+                    let entry = 2 * std::mem::size_of::<S::VertexId>() + 12;
+                    let held = ((dist.len() * entry) + (frontier.len() + next.len()) * 8) as u64;
+                    self.check(context, held)?;
+                }
+            }
+            std::mem::swap(&mut frontier, &mut next);
+            level = reach;
+        }
+        Ok(dist)
+    }
+
+    /// Whether `vertex` ends a path of `targets` (see [`Self::is_target`]).
+    fn is_target_of(
+        &self,
+        context: &mut TraverserContext<'_, S>,
+        targets: &TargetSpec<'_, 'g, S>,
+        vertex: S::VertexId,
+    ) -> TraverserResult<bool> {
+        match targets {
+            TargetSpec::All => Ok(true),
+            TargetSpec::Set(set) => Ok(set.contains(&vertex)),
+            TargetSpec::Filter {
+                traversal,
+                needs_path,
+            } => {
+                let start = child_start(context, TraverserValue::Vertex(vertex), *needs_path)?;
+                traversal.exists(context, &start)
+            }
+        }
+    }
+
+    /// The k-shortest trails from `start` to `targets` ([`Algorithm::Trails`], module docs):
+    /// per target at most `max_paths` trails whose lengths are among its `max_groups` smallest,
+    /// each at least [`SearchSpec::min_hops`] and at most `max_distance` hops long, shortest
+    /// first. Returns the partial trails it queued.
+    fn trails(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        start: S::VertexId,
+        targets: &TargetSpec<'_, 'g, S>,
+        max_groups: u64,
+        max_paths: u64,
+        sink: &mut PathSink<'_, S>,
+    ) -> TraverserResult<usize> {
+        /// A partial trail: its last vertex, the edge into it, the trail before it.
+        struct Partial<V, E> {
+            vertex: V,
+            edge: Option<E>,
+            parent: u32,
+            len: u32,
+        }
+        /// Per target: the trails reported, the distinct lengths seen, the last length.
+        #[derive(Default)]
+        struct Found {
+            paths: u64,
+            groups: u64,
+            last: u32,
+            done: bool,
+        }
+        let min = u32::try_from(self.spec.min_hops).unwrap_or(u32::MAX);
+        let lower = match (targets, &self.spec.edges) {
+            (TargetSpec::Set(set), EdgeSpec::Native { .. }) => {
+                Some(self.distances_to(context, set)?)
+            }
+            _ => None,
+        };
+        let bound = |vertex: &S::VertexId| -> Option<u32> {
+            match &lower {
+                Some(map) => map.get(vertex).copied(),
+                None => Some(0),
+            }
+        };
+        let wanted = match targets {
+            TargetSpec::Set(set) => Some(set.len()),
+            TargetSpec::All | TargetSpec::Filter { .. } => None,
+        };
+        if bound(&start).is_none() || wanted == Some(0) {
+            return Ok(0);
+        }
+        let mut partials: Vec<Partial<S::VertexId, S::EdgeId>> = vec![Partial {
+            vertex: start,
+            edge: None,
+            parent: NONE,
+            len: 0,
+        }];
+        // Smallest rank first, then the longest partial trail (deepest first), then the
+        // earliest queued: deterministic.
+        let mut queue: BinaryHeap<std::cmp::Reverse<(u32, std::cmp::Reverse<u32>, u32)>> =
+            BinaryHeap::new();
+        queue.push(std::cmp::Reverse((
+            min.max(bound(&start).unwrap_or(0)),
+            std::cmp::Reverse(0),
+            0,
+        )));
+        let mut found: FnvHashMap<S::VertexId, Found> = FnvHashMap::default();
+        let mut filter_cache: FnvHashMap<S::VertexId, bool> = FnvHashMap::default();
+        let mut done = 0usize;
+        let mut since_check = 0usize;
+        let mut vertices: Vec<S::VertexId> = Vec::new();
+        let mut edges: Vec<S::EdgeId> = Vec::new();
+        let partial_bytes = std::mem::size_of::<Partial<S::VertexId, S::EdgeId>>() as u64 + 12;
+        while let Some(std::cmp::Reverse((_, _, index))) = queue.pop() {
+            let Some(partial) = partials.get(index as usize) else {
+                break;
+            };
+            let (vertex, len) = (partial.vertex, partial.len);
+            let complete = len >= min
+                && self.within_max(f64::from(len))
+                && !(len > 0 && vertex == start && !self.spec.cycles);
+            let is_target = complete
+                && match targets {
+                    TargetSpec::Filter { .. } => match filter_cache.get(&vertex) {
+                        Some(&known) => known,
+                        None => {
+                            let known = self.is_target_of(context, targets, vertex)?;
+                            filter_cache.insert(vertex, known);
+                            known
+                        }
+                    },
+                    _ => self.is_target_of(context, targets, vertex)?,
+                };
+            if is_target {
+                let entry = found.entry(vertex).or_default();
+                if !entry.done {
+                    if entry.paths == 0 || entry.last != len {
+                        entry.groups += 1;
+                    }
+                    if entry.groups > max_groups {
+                        entry.done = true;
+                    } else {
+                        entry.paths += 1;
+                        entry.last = len;
+                        if entry.paths >= max_paths {
+                            entry.done = true;
+                        }
+                        vertices.clear();
+                        edges.clear();
+                        let mut at = index;
+                        while let Some(step) = partials.get(at as usize) {
+                            vertices.push(step.vertex);
+                            if let Some(edge) = step.edge {
+                                edges.push(edge);
+                            }
+                            at = step.parent;
+                        }
+                        vertices.reverse();
+                        edges.reverse();
+                        let held = (partials.len() as u64).saturating_mul(partial_bytes);
+                        self.report(context, held, &vertices, &edges, f64::from(len), sink)?;
+                    }
+                    if entry.done {
+                        done += 1;
+                        if wanted.is_some_and(|wanted| done >= wanted) {
+                            break;
+                        }
+                    }
+                }
+            }
+            let reach = len.saturating_add(1);
+            if !self.within_max(f64::from(reach)) {
+                continue;
+            }
+            self.expand(context, vertex, false)?;
+            for i in 0..self.scratch.len() {
+                let (edge, other) = self.scratch[i];
+                let Some(rest) = bound(&other) else {
+                    continue;
+                };
+                // A trail: the edge is not on the partial trail already.
+                let mut at = index;
+                let mut used = false;
+                while let Some(step) = partials.get(at as usize) {
+                    if step.edge == Some(edge) {
+                        used = true;
+                        break;
+                    }
+                    at = step.parent;
+                }
+                if used {
+                    continue;
+                }
+                let rank = reach.saturating_add(rest).max(min);
+                if !self.within_max(f64::from(rank)) {
+                    continue;
+                }
+                let Ok(next) = u32::try_from(partials.len()) else {
+                    return Err(Box::new(TraverserError::ResourceLimitExceeded {
+                        limit: crate::traversal::context::MAX_TRAVERSERS.to_string(),
+                        max: Some(context.options.max_traversers),
+                        observed: Some(partials.len() as u64),
+                    }));
+                };
+                partials.push(Partial {
+                    vertex: other,
+                    edge: Some(edge),
+                    parent: index,
+                    len: reach,
+                });
+                queue.push(std::cmp::Reverse((rank, std::cmp::Reverse(reach), next)));
+                since_check += 1;
+            }
+            if since_check >= CHECK_EVERY {
+                since_check = 0;
+                context.check_traverser_limit(queue.len())?;
+                let held = (partials.len() as u64)
+                    .saturating_mul(partial_bytes)
+                    .saturating_add((queue.len() * 12) as u64);
+                self.check(context, held)?;
+            }
+        }
+        Ok(partials.len())
     }
 
     /// Weighted search (Dijkstra) from `start`; returns the vertices visited.

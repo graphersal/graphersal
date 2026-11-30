@@ -58,15 +58,16 @@ The mandatory core of a GQL query, by construct.
 |---|---|---|---|
 | G002 | different-edges match mode | partial | the semantics is the default and only mode; writing `DIFFERENT EDGES` is not accepted yet |
 | G004 | path variables | supported | `p = (a)-->(b)`, `path_length(p)` (Cypher `length`); Cypher's `nodes(p)` / `relationships(p)` as [compatibility functions](aliases.md#compatibility-functions) |
-| G005 | path search prefix in a path pattern | not yet | `ANY`, `ALL`, `SHORTEST` prefixes |
+| G005 | path search prefix in a path pattern | partial | `ANY SHORTEST`, `ALL SHORTEST`, `SHORTEST k`, `SHORTEST k GROUP`, `ANY [k]` before a pattern of one quantified edge ([Shortest path search](subset.md#shortest-path-search)); `ALL` without `SHORTEST`, other pattern shapes `0A000` |
 | G010 | explicit `WALK` keyword | not yet | |
-| G011 | advanced path modes: `TRAIL` | not yet | trail is the semantics of every `MATCH`; the keyword is not accepted yet |
+| G011 | advanced path modes: `TRAIL` | partial | trail is the semantics of every `MATCH`; the keyword is accepted after a search prefix (`ALL SHORTEST TRAIL`), not alone yet |
 | G012 | advanced path modes: `SIMPLE` | not yet | |
 | G013 | advanced path modes: `ACYCLIC` | not yet | |
-| G016 | any path search | not yet | |
-| G017 | all shortest path search | not yet | Gremlin [`shortest_path()`](../traversal/steps/shortest_path.md) |
-| G018 | any shortest path search | not yet | Gremlin [`shortest_path()`](../traversal/steps/shortest_path.md) |
-| G019 | counted shortest path search | not yet | |
+| G016 | any path search | supported | `ANY` / `ANY k` select the shortest trails, a valid choice of any |
+| G017 | all shortest path search | supported | `ALL SHORTEST`, `SHORTEST GROUP`; Neo4j-style `allShortestPaths()` |
+| G018 | any shortest path search | supported | `ANY SHORTEST`; Neo4j-style `shortestPath()`; one deterministic choice among ties |
+| G019 | counted shortest path search | supported | `SHORTEST k`: the `k` shortest trails of any length |
+| G020 | counted shortest group search | supported | `SHORTEST k GROUP` / `GROUPS`: every trail of the `k` smallest lengths |
 | G035 | quantified paths *(provisional)* | partial | a parenthesized path pattern with `{m,n}`, `{n}`, `{m,}`, `{,n}`, `*`, `+` ([Quantified path patterns](subset.md#quantified-path-patterns)); body variables are group variables (lists), the outer nodes merge with the body's first and last node, trail per body edge; one chain per body, no quantifier, path variable, path mode or search prefix inside a body, a body variable is a new name (each refused with `0A000`) |
 | G036 | quantified edges | supported | `{m,n}`, `{n}`, `{m,}`, `{,n}`, `*`, `+` on full and abbreviated edges; Cypher `[*m..n]` and its forms are aliases; trail per clause |
 | G037 | questioned paths *(provisional)* | supported | `((..))?`: the body once or not at all; its variables are single elements, `NULL` when it did not match ([Semantics](semantics.md#quantified-path-patterns)) |

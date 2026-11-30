@@ -19,7 +19,10 @@
 //!    keeps every span and the source text, with bounded nesting and errors that name the
 //!    expected tokens (stage 2d: composite queries of `UNION` / `NEXT` and `CALL { }` bodies;
 //!    stage 2e: parenthesized path patterns, bound since 2e.T2, planned since 2e.T3
-//!    (`plan::Op::Group`), lowered since 2e.T4 (`repeat()` of the body));
+//!    (`plan::Op::Group`), lowered since 2e.T4 (`repeat()` of the body); issue #41: path
+//!    search prefixes `ANY SHORTEST` .. `SHORTEST k GROUP` and Neo4j-style `shortestPath()` /
+//!    `allShortestPaths()` over one quantified edge, carried on its `ast::Quantifier::search`
+//!    and lowered to `gql:shortest`);
 //!    its module docs are the grammar of the supported subset; its expressions
 //!    compile into the three-valued evaluator (`eval.rs`), which runs them per row, with the
 //!    stage 1c scalar functions in `functions/` (one file per family);
@@ -42,7 +45,8 @@
 //!    marker; for stage 1b `gql:aggregate`, `gql:distinct`, `gql:bind`, `gql:trail`; for stage 2a
 //!    `gql:for` (`FOR` / `UNWIND`), `gql:lookup` (a component that is not the root scan found
 //!    per row by id or property index) and the unit row `inject(0)` of a query that does not
-//!    start with `MATCH`; `gql:chain` (a run of hops with only trail checks between them,
+//!    start with `MATCH`; `gql:shortest` (a path search over a quantified edge, issue #41);
+//!    `gql:chain` (a run of hops with only trail checks between them,
 //!    issue #38); their shared
 //!    run-time part is `runtime.rs`, the aggregation semantics `aggregate.rs`), handed to the
 //!    optimizer like any other plan.

@@ -18,6 +18,8 @@ pub(crate) mod step_gql_chain;
 pub(crate) mod step_gql_for;
 #[cfg(feature = "gql")]
 pub(crate) mod step_gql_lookup;
+#[cfg(feature = "gql")]
+pub(crate) mod step_gql_shortest;
 mod step_in;
 mod step_in_e;
 mod step_in_v;

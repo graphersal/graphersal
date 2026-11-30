@@ -382,6 +382,8 @@ impl<'g, S: GraphStorage + 'g> StepShortestPath<'g, S> {
             targets,
             max_distance: self.max_distance.as_ref().and_then(max_as_f64),
             selection: Selection::All,
+            min_hops: 0,
+            cycles: true,
         };
         let mut algorithm: Option<Algorithm> = None;
         let mut visited = 0usize;

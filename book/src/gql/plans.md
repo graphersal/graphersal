@@ -606,6 +606,53 @@ gql:project("p")                                                                
 
 A path variable that nothing reads labels nothing.
 
+## Shortest path search
+
+A path search over its quantified edge is one internal step, `gql:shortest`, in place of the
+`repeat()` of a quantified edge: it runs the search core of Gremlin's
+[`shortest_path()`](../traversal/steps/shortest_path.md) once per row and pushes the edges and
+inner vertices of each selected trail onto the path under the labels the `repeat()` would have
+set, so the path variable and the edge list read it the same way. The profile names the
+algorithm and the vertices visited:
+
+- **bidirectional bfs**: `ANY` / `ALL SHORTEST` (and the Neo4j-style functions) with a far node
+  bound before the step (`target`) over the edge's labels: one level of the smaller frontier at a
+  time from both ends until they meet.
+- **bfs**: the same without a bound far node (every vertex reached is a far node, its filters
+  follow the step), or with conditions on the edge (an edge traversal, `__.out_e("T").has(..)`).
+- **k-shortest trails**: `SHORTEST k`, `SHORTEST k GROUP` with `k` above 1, a lower bound of 2 or
+  more, or a cycle back to the start: a best-first enumeration of the trails by length plus the
+  BFS distance still needed to the target (walked backwards from it), so the trails leave it
+  shortest first.
+
+The planner walks a search between two pinned nodes last (pinned: bound by an earlier `MATCH`,
+or with an equality on an id, an indexed property or any property): each node is its own
+component (a scan, an index lookup or a `gql:lookup`), and the step gets the far node as its
+target. A search to an unpinned node starts from the pinned end, walked backwards when that end
+is the far one.
+
+```rhai,graph=modern
+g.gql("MATCH (a {name: 'marko'}), (b {name: 'ripple'}), p = ANY SHORTEST (a)-[:knows|created]->+(b) RETURN p").profile()
+```
+
+```text
+v() [path: labels(#3,#gv3)]                                                                                                               1       0       6
+has("name", P.eq("marko")) [path: labels(#3,#gv3)]                                                                                        1       6       1
+as("a") [path: labels(#3,#gv3,a)]                                                                                                         1       1       1
+v() [path: labels(#3,#gv3,a)]                                                                                                             1       1       6
+has("name", P.eq("ripple")) [path: labels(#3,#gv3,a)]                                                                                     1       6       1
+as("b") [path: labels(#3,#gv3,a,b)]                                                                                                       1       1       1
+gql:shortest("ANY SHORTEST", in("knows", "created"), {1,}, target) [search: bidirectional bfs, visited: 4] [path: labels(#3,#gv3,a,b)]    1       1       1
+where(P.eq("a")) [path: labels(#3,#gv3,a,b)]                                                                                              1       1       1
+gql:project("p")                                                                                                                          1       1       1
+```
+
+The search runs from `b` against the edges' direction (`in(..)`); the path still reads in text
+order. Access: `Read` on edges and vertices, like `out()`, plus the requests of an edge
+traversal. A root scan with an `element_id()` equality is not yet a point lookup (a full scan
+with `gql:filter`): to start a search at given ids, an indexed property or an earlier
+component is faster.
+
 ## EXISTS and pattern predicates
 
 A subquery is lowered in one of two ways.
