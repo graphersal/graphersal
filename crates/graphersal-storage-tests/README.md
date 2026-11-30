@@ -13,7 +13,7 @@ In the crate that implements `GraphStorage`:
 
 ```toml
 [dev-dependencies]
-graphersal-storage-tests = "=0.10.1"
+graphersal-storage-tests = "=0.10.2"
 ```
 
 ```rust
