@@ -1189,7 +1189,18 @@ fn edge_patterns_record_only_the_labels_they_read() {
         "MATCH (a)-[:knows]->(b)-[:created]->(c) RETURN c.name AS c",
     );
     assert!(!text.contains("where("), "{text}");
+    // Overlapping labels: the check runs; with the node between the hops unread the two hops
+    // are one `gql:chain` step holding the check (issue #38), else `where(P.neq(..))`.
     let text = profile(&graph, "MATCH (a)-[:knows]->(b)-->(c) RETURN c.name AS c");
+    assert!(
+        has_step(&text, r#"gql:chain(out("knows"), out())"#),
+        "{text}"
+    );
+    assert!(!text.contains("where("), "{text}");
+    let text = profile(
+        &graph,
+        "MATCH (a)-[:knows]->(b)-->(c) RETURN b.name AS b, c.name AS c",
+    );
     assert!(text.contains(r##"where(P.neq("#1"))"##), "{text}");
     // A cycle: where(P.eq(..)) right after the expansion.
     let text = profile(
