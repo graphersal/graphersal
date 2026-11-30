@@ -30,6 +30,7 @@ mod step_out_e;
 mod step_out_v;
 mod step_properties;
 pub(crate) mod step_sack_value;
+pub(crate) mod step_shortest_path;
 mod step_to_direction;
 mod step_unfold;
 mod step_union;

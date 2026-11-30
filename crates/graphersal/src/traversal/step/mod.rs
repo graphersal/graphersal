@@ -23,6 +23,9 @@ pub(crate) mod prop_path;
 pub mod sideeffect_steps;
 pub mod start_steps;
 
+pub use flatmap_steps::step_shortest_path::ShortestPathArg;
+pub(crate) use flatmap_steps::step_shortest_path::shortest_path_reason;
+
 /// What the plan as written states about the traversers reaching a step, for the requests of
 /// a write of the received elements ([`GraphStep::for_each_access_in`]): their element kind
 /// and labels when known. The default states nothing. Labels are stated only where they are
@@ -291,6 +294,29 @@ impl<'g, S: GraphStorage + 'g> GraphStep<'g, S> {
         }
     }
 
+    /// Hands a step-level `with(ShortestPath..)` option to this step: `None` when the step took
+    /// it, otherwise the `InvalidModulator` reason. Only `shortest_path()` takes one.
+    pub(crate) fn push_shortest_path_option(
+        &mut self,
+        key: crate::value::ShortestPath,
+        value: ShortestPathArg<'g, S>,
+    ) -> Option<String> {
+        match self {
+            GraphStep::FlatMap(_, step) => step.push_shortest_path_option(key, value),
+            GraphStep::Init(_, _)
+            | GraphStep::Map(_, _)
+            | GraphStep::Barrier(_, _)
+            | GraphStep::FlatBarrier(_, _)
+            | GraphStep::Filter(_, _)
+            | GraphStep::SideEffect(_, _)
+            | GraphStep::SideEffectMut(_, _)
+            | GraphStep::Append(_, _)
+            | GraphStep::As(_, _)
+            | GraphStep::Modulator(_, _)
+            | GraphStep::Count(_, _) => Some(shortest_path_reason::NOT_ACCEPTED.to_string()),
+        }
+    }
+
     /// What this step reads from the path of its incoming traversers.
     pub(crate) fn path_requirement(
         &self,
@@ -425,8 +451,8 @@ impl<'g, S: GraphStorage + 'g> GraphStep<'g, S> {
     ///   pattern states, `Data { None, None }` for a path, a list or an unknown kind), what
     ///   `drop()` asks on the same elements; `DETACH` asks nothing more;
     /// - `schema()`: `Read` on `Schema`;
-    /// - `v()` / `e()`: `Read` on `Data { Vertex | Edge, None }`; `out`/`in`/`both`: `Read` on
-    ///   edges and on vertices; `out_e`/`in_e`/`both_e`: `Read` on edges;
+    /// - `v()` / `e()`: `Read` on `Data { Vertex | Edge, None }`; `out`/`in`/`both` and
+    ///   `shortest_path()`: `Read` on edges and on vertices; `out_e`/`in_e`/`both_e`: `Read` on edges;
     ///   `out_v`/`in_v`/`both_v`/`other_v`: `Read` on vertices; `gql:chain` (GQL hops walked
     ///   in one step) like `out`; `subgraph()`: `Read` on
     ///   vertices (it copies the endpoints of the edges it receives);
@@ -629,9 +655,11 @@ impl<'g, S: GraphStorage + 'g> GraphStep<'g, S> {
             GraphStep::Init("e", _) | GraphStep::FlatMap("out_e" | "in_e" | "both_e", _) => {
                 visit(read(edge))
             }
+            // `shortest_path()` walks edges to vertices like `both()` (its children's own
+            // reads, the target scan's `v()` among them, come from the walk over children).
             // `gql:chain` (a run of GQL hops walked in one step, issue #38) reads what the
             // `out()` / `in()` steps it stands for read.
-            GraphStep::FlatMap("out" | "in" | "both" | "gql:chain", _) => {
+            GraphStep::FlatMap("out" | "in" | "both" | "shortest_path" | "gql:chain", _) => {
                 visit(read(edge))?;
                 visit(read(vertex))
             }
@@ -1039,6 +1067,13 @@ pub(crate) trait GraphStepModulator<'g, S: GraphStorage + 'g>:
     /// The child traversal of a `from(__...)`/`to(__...)` modulator, taken once like
     /// [`get_args`](Self::get_args); `None` for every other modulator.
     fn get_traversal(&mut self) -> Option<AnonymousTraversal<'g, S>> {
+        None
+    }
+    /// The option of a step-level `with(ShortestPath..)` modulator, taken once like
+    /// [`get_by`](Self::get_by); `None` for every other modulator.
+    fn get_shortest_path_option(
+        &mut self,
+    ) -> Option<(crate::value::ShortestPath, ShortestPathArg<'g, S>)> {
         None
     }
     /// Fails when the executor reaches this modulator; only the marker of a `by()` no step took
@@ -2251,6 +2286,16 @@ pub(crate) trait GraphStepFlatMap<'g, S: GraphStorage + 'g>:
     /// for a branching step with a stateful child traversal. Default `false`.
     fn is_batch(&self) -> bool {
         false
+    }
+    /// Takes a step-level `with(ShortestPath..)` option: `None` when accepted, otherwise the
+    /// `InvalidModulator` reason. The default rejects every option; only `shortest_path()`
+    /// takes them.
+    fn push_shortest_path_option(
+        &mut self,
+        _key: crate::value::ShortestPath,
+        _value: ShortestPathArg<'g, S>,
+    ) -> Option<String> {
+        Some(shortest_path_reason::NOT_ACCEPTED.to_string())
     }
     fn count(
         &self,

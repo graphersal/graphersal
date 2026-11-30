@@ -254,6 +254,7 @@ pub const INCOMPATIBILITIES: &[Incompatibility] = &[
             "map/Merge.feature::g_V_valueMapXlocationX_selectXvaluesX_unfold_mergeXseattle_vancouverX",
             "map/Product.feature::g_V_valueMapXlocationX_selectXvaluesX_unfold_productXdulles_seattle_vancouverX_unfold",
             "map/Select.feature::g_V_hasXname_gremlinX_inEXusesX_order_byXskill_ascX_asXaX_outV_asXbX_selectXa_bX_byXskillX_byXnameX",
+            "map/ShortestPath.feature::g_V_hasXname_danielX_shortestPath_targetXhasXname_stephenXX_edgesXbothEXusesXX",
             "map/ValueMap.feature::g_VX1X_valueMapXname_locationX_byXunfoldX_by",
         ],
     },
@@ -401,8 +402,8 @@ pub const INCOMPATIBILITIES: &[Incompatibility] = &[
     },
     Incompatibility {
         code: "graph-algorithms",
-        title: "Graph algorithm steps (pageRank, shortestPath, connectedComponent, peerPressure)",
-        why: "The GraphComputer vertex-program steps pageRank(), shortestPath(), connectedComponent() and peerPressure() (and their token classes) are not planned for the traversal language; these scenarios are also @GraphComputerOnly.",
+        title: "Graph algorithm steps (pageRank, connectedComponent, peerPressure)",
+        why: "The GraphComputer vertex-program steps pageRank(), connectedComponent() and peerPressure() (and their token classes) are not planned for the traversal language; these scenarios are also @GraphComputerOnly. shortestPath() is implemented as an OLTP step (see OLTP_FEATURES).",
         doc: "for_developers/tinkerpop_deviations.md#excluded-for-good",
         ids: &[
             "map/ConnectedComponent.feature::g_V_connectedComponent_hasXcomponentX",
@@ -421,24 +422,21 @@ pub const INCOMPATIBILITIES: &[Incompatibility] = &[
             "map/PeerPressure.feature::g_V_hasXname_rippleX_inXcreatedX_peerPressure_withXedges_outEX_withyXpropertyName_clusterX_repeatXunionXidentity__bothX_timesX2X_dedup_valueMapXname_clusterX",
             "map/PeerPressure.feature::g_V_peerPressure_hasXclusterX",
             "map/PeerPressure.feature::g_V_peerPressure_withXpropertyName_clusterX_withXedges_outEXknowsXX_pageRankX1X_byXrankX_withXedges_outEXknowsX_withXtimes_2X_group_byXclusterX_byXrank_sumX_limitX100X",
-            "map/ShortestPath.feature::g_V_both_dedup_shortestPath",
-            "map/ShortestPath.feature::g_V_hasXname_danielX_shortestPath_targetXhasXname_stephenXX_edgesXbothEXusesXX",
-            "map/ShortestPath.feature::g_V_hasXname_markoX_shortestPath",
-            "map/ShortestPath.feature::g_V_hasXname_markoX_shortestPath_maxDistanceX1X",
-            "map/ShortestPath.feature::g_V_hasXname_markoX_shortestPath_targetXhasLabelXsoftwareXX",
-            "map/ShortestPath.feature::g_V_hasXname_markoX_shortestPath_targetXhasXname_joshXX_distanceXweightX",
-            "map/ShortestPath.feature::g_V_hasXname_vadasX_shortestPath_distanceXweightX_maxDistanceX1_3X",
-            "map/ShortestPath.feature::g_V_hasXsong_name_MIGHT_AS_WELLX_shortestPath_targetXhasXsong_name_MAYBE_YOU_KNOW_HOW_I_FEELXX_edgesXoutEXfollowedByXX_distanceXweightX",
-            "map/ShortestPath.feature::g_V_shortestPath",
-            "map/ShortestPath.feature::g_V_shortestPath_directionXINX",
-            "map/ShortestPath.feature::g_V_shortestPath_edgesIncluded",
-            "map/ShortestPath.feature::g_V_shortestPath_edgesIncluded_edgesXoutEX",
-            "map/ShortestPath.feature::g_V_shortestPath_edgesXoutEX",
-            "map/ShortestPath.feature::g_V_shortestPath_targetXhasXname_markoXX",
-            "map/ShortestPath.feature::g_V_shortestPath_targetXvaluesXnameX_isXmarkoXX",
         ],
     },
 ];
+
+/// Features tagged `@GraphComputerOnly` whose step Graphersal implements as an ordinary (OLTP)
+/// step: their scenarios run instead of being skipped (`execute.rs`).
+pub const OLTP_FEATURES: &[&str] = &["map/ShortestPath.feature"];
+
+/// Whether the scenario `id` (`"<path>::<name>"`) belongs to one of [`OLTP_FEATURES`].
+pub fn runs_despite_graph_computer_only(id: &str) -> bool {
+    OLTP_FEATURES.iter().any(|feature| {
+        id.strip_prefix(feature)
+            .is_some_and(|rest| rest.starts_with("::"))
+    })
+}
 
 /// The incompatibility that lists a scenario id.
 pub fn deliberate(id: &str) -> Option<&'static Incompatibility> {

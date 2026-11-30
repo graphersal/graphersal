@@ -34,17 +34,17 @@ checked by every test run (see [Running and regenerating](#running-and-regenerat
 Scope of this run:
 
 <!-- tinkerpop:begin scope -->
-1675 in-scope scenarios; 215 excluded (strategies), 182 excluded (deliberate incompatibilities).
+1689 in-scope scenarios; 215 excluded (strategies), 168 excluded (deliberate incompatibilities).
 <!-- tinkerpop:end scope -->
 
 <!-- tinkerpop:begin headline -->
 | | Scenarios | Share |
 |---|---:|---:|
-| **Passed** | **1631** / 1675 | **97.4 %** |
-| Skipped | 5 / 1675 | 0.3 % |
-| Unsupported (not implemented) | 39 / 1675 | 2.3 % |
-| **Wrong behaviour of supported steps** | **0** / 1675 | **0.0 %** |
-| Passed of executed (non-skipped) | 1631 / 1670 | 97.7 % |
+| **Passed** | **1645** / 1689 | **97.4 %** |
+| Skipped | 5 / 1689 | 0.3 % |
+| Unsupported (not implemented) | 39 / 1689 | 2.3 % |
+| **Wrong behaviour of supported steps** | **0** / 1689 | **0.0 %** |
+| Passed of executed (non-skipped) | 1645 / 1684 | 97.7 % |
 
 Unsupported = translate 32, missing 7. Wrong behaviour = runtime 0, wrong_result 0, wrong_error 0, timeout 0, panic 0.
 <!-- tinkerpop:end headline -->
@@ -60,14 +60,14 @@ express (see [Classes](#classes)); the scenarios that ran but differed on purpos
 | `data` | 88.0 % | 73 | 83 | · | 10 | · |
 | `filter` | 98.9 % | 358 | 362 | · | 4 | · |
 | `integrated` | 100.0 % | 4 | 4 | · | · | · |
-| `map` | 97.1 % | 759 | 782 | 3 | 20 | · |
+| `map` | 97.1 % | 773 | 796 | 3 | 20 | · |
 | `semantics` | 97.2 % | 103 | 106 | · | 3 | · |
 | `sideEffect` | 98.0 % | 192 | 196 | 2 | 2 | · |
-| **all** | **97.4 %** | **1631** | **1675** | 5 | 39 | · |
+| **all** | **97.4 %** | **1645** | **1689** | 5 | 39 | · |
 <!-- tinkerpop:end categories -->
 
 <!-- tinkerpop:begin inventory -->
-`API inventory (TinkerPop 3.8.2): 19 of 151 methods, 5 of 21 token classes, 37 of 131 members of registered token classes not registered`
+`API inventory (TinkerPop 3.8.2): 18 of 151 methods, 4 of 21 token classes, 37 of 136 members of registered token classes not registered`
 <!-- tinkerpop:end inventory -->
 
 The largest remaining blockers are the `call()` step (its name is a Rhai built-in function), the
@@ -123,15 +123,15 @@ not exist. To move one back into scope, remove its id from the table and run the
 |---|---|---|---|---:|
 | `select-undeclared-label` | Select | select("a"), select("a", "b") and select(Pop.x, ..) on a step label that no as() or side-effect key of the query declares raise Graphersal's own detailed diagnostic, which names the label and shows how to declare it, before execution; TinkerPop silently filters the traverser out. A silent filter hides typos. | [for_developers/tinkerpop_deviations.md#deliberate-differences](../for_developers/tinkerpop_deviations.md#deliberate-differences) | 9 |
 | `property-element-order` | Orderability | order() over properties() elements: TinkerPop orders Property elements by their own total order (key, then value, with cross-type rules) and by property id; properties() here yields value-bearing handles that are ordered by value only, and Graphersal has no property ids. Property elements are handles, not values. | [users_guide/property_elements.md#deviations](../users_guide/property_elements.md#deviations) | 5 |
-| `multi-meta-properties` | AddVertex, Combine, Conjoin, Dedup, Difference, Disjunct, Drop, Element, Has, HasLabel, Intersect, Local, Merge, MergeVertex, Product, Repeat, Select, ValueMap | The storage model is one value per property key, by design, with no properties on properties: Cardinality.list and Cardinality.set fail with UnsupportedCardinality and meta-property arguments are not stored. Every non-passing scenario tagged @MultiProperties or @MetaProperties that runs here (the executable part of the reason) is listed. The scenarios that need the crew dataset (the multi-/meta-property dataset, which the GraphSON import loads with one value per key: several entries fold into an array and meta-properties into _meta) are listed too. | [users_guide/upserts.md#not-supported-yet](../users_guide/upserts.md#not-supported-yet) | 41 |
+| `multi-meta-properties` | AddVertex, Combine, Conjoin, Dedup, Difference, Disjunct, Drop, Element, Has, HasLabel, Intersect, Local, Merge, MergeVertex, Product, Repeat, Select, ShortestPath, ValueMap | The storage model is one value per property key, by design, with no properties on properties: Cardinality.list and Cardinality.set fail with UnsupportedCardinality and meta-property arguments are not stored. Every non-passing scenario tagged @MultiProperties or @MetaProperties that runs here (the executable part of the reason) is listed. The scenarios that need the crew dataset (the multi-/meta-property dataset, which the GraphSON import loads with one value per key: several entries fold into an array and meta-properties into _meta) are listed too. | [users_guide/upserts.md#not-supported-yet](../users_guide/upserts.md#not-supported-yet) | 42 |
 | `null-property-removal` | AddEdge, AddVertex, MergeEdge | Scenarios tagged @DisallowNullPropertyValues: TinkerPop removes the property on property(k, null); Graphersal stores a real null, and removal is the explicit remove_property() step. By design: no hidden deletes. | [users_guide/removing_properties.md](../users_guide/removing_properties.md) | 3 |
 | `map-to-string` | AsString | valueMap().asString() yields Java Map.toString text ({name=[marko]}) in TinkerPop; Graphersal never produces Java formats as data text (the physical codec is the only text form), so a map is a cast error. | [users_guide/property_elements.md#deviations](../users_guide/property_elements.md#deviations) | 2 |
 | `path-retraction-artefact` | Paths | expected result depends on TinkerPop's PathRetractionStrategy dropping repeat-loop labels; Graphersal returns the full shortest-path set (verified on TinkerPop: 24 with the strategy, 30 without) | [for_developers/tinkerpop_deviations.md#deliberate-differences](../for_developers/tinkerpop_deviations.md#deliberate-differences) | 1 |
 | `match-step` | Local, Match | The declarative match() step is not planned: declarative pattern matching will come through a Cypher/GQL front end on top of the same engine instead. match is also a reserved Rhai word. | [for_developers/tinkerpop_deviations.md#excluded-for-good](../for_developers/tinkerpop_deviations.md#excluded-for-good) | 36 |
 | `extra-number-types` | AsNumber, BigDecimal, BigInt, Byte, Sack, Short, TypeOf | The number model is int64 and float64 by design: GType.BYTE, SHORT, BIGINT, BIGDECIMAL, CHAR and BINARY and BigInteger literals have no Graphersal value type and are not planned; the width literals 1b/1s/1n/1m collapse to int64/float64 in the harness. | [for_developers/tinkerpop_deviations.md#excluded-for-good](../for_developers/tinkerpop_deviations.md#excluded-for-good) | 42 |
 | `io-step` | Read, Write | The io() source step with read()/write() and the IO tokens is not planned: GraphML import and export is Graphersal's own API (GraphSource::from_graphml, import_graphml, the CLI --graph), not a traversal step. | [for_developers/tinkerpop_deviations.md#excluded-for-good](../for_developers/tinkerpop_deviations.md#excluded-for-good) | 12 |
-| `graph-algorithms` | ConnectedComponent, PageRank, PeerPressure, ShortestPath | The GraphComputer vertex-program steps pageRank(), shortestPath(), connectedComponent() and peerPressure() (and their token classes) are not planned for the traversal language; these scenarios are also @GraphComputerOnly. | [for_developers/tinkerpop_deviations.md#excluded-for-good](../for_developers/tinkerpop_deviations.md#excluded-for-good) | 31 |
-| **all** | | | | **182** |
+| `graph-algorithms` | ConnectedComponent, PageRank, PeerPressure | The GraphComputer vertex-program steps pageRank(), connectedComponent() and peerPressure() (and their token classes) are not planned for the traversal language; these scenarios are also @GraphComputerOnly. shortestPath() is implemented as an OLTP step (see OLTP_FEATURES). | [for_developers/tinkerpop_deviations.md#excluded-for-good](../for_developers/tinkerpop_deviations.md#excluded-for-good) | 16 |
+| **all** | | | | **168** |
 <!-- tinkerpop:end incompat -->
 
 The report's "Deliberate incompatibilities" section has the same table, with the full id list per code.

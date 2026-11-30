@@ -319,6 +319,7 @@
   - [set_label](traversal/steps/set_label.md)
   - [set_schema](traversal/steps/set_schema.md)
   - [set_visualizer](traversal/steps/set_visualizer.md)
+  - [shortest_path](traversal/steps/shortest_path.md)
   - [shrink_to_fit](traversal/steps/shrink_to_fit.md)
   - [side_effect](traversal/steps/side_effect.md)
   - [similarity](traversal/steps/similarity.md)

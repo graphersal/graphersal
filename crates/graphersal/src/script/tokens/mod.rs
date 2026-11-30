@@ -22,6 +22,7 @@ mod profile_type;
 mod schema_mode;
 mod scope;
 mod set;
+mod shortest_path;
 mod t;
 mod temporal;
 mod uuid;
@@ -49,6 +50,7 @@ pub use profile_type::*;
 pub use schema_mode::*;
 pub use scope::*;
 pub use set::*;
+pub use shortest_path::*;
 pub use t::*;
 pub use temporal::ScriptDT;
 pub(crate) use temporal::{dynamic_temporal, is_temporal, register_temporal, temporal_to_dynamic};
@@ -100,6 +102,7 @@ marker_literals!(
     ScriptOperator => "Operator",
     ScriptBarrier => "Barrier",
     ScriptWithOptions => "WithOptions",
+    ScriptShortestPath => "ShortestPath",
     ScriptPop => "Pop",
     ScriptSchemaMode => "SchemaMode",
     ScriptDT => "DT",

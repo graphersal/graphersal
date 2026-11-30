@@ -256,6 +256,7 @@ pub(super) fn scope_with_access<'a>(
     scope.push("Operator", ScriptOperator);
     scope.push("Barrier", ScriptBarrier);
     scope.push("WithOptions", ScriptWithOptions);
+    scope.push("ShortestPath", ScriptShortestPath);
     scope.push("Pop", ScriptPop);
     scope.push("SchemaMode", ScriptSchemaMode);
     scope.push("first", Pop::First);

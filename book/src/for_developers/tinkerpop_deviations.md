@@ -7,7 +7,7 @@ behaviour for users.
 
 The scenarios of the rows `select()` of an undeclared label, `order()` of property elements,
 multi-properties and meta-properties, `property(k, null)`, and `asString()` of a map, and the families
-[excluded for good](#excluded-for-good) (`match()`, the extra number types, `io()`, the graph algorithms), are
+[excluded for good](#excluded-for-good) (`match()`, the extra number types, `io()`, the graph algorithms except `shortestPath()`), are
 excluded from the compatibility numbers: see
 [Deliberate incompatibilities](tinkerpop_compliance.md#deliberate-incompatibilities).
 
@@ -21,7 +21,7 @@ These TinkerPop features are not planned. Their scenarios are listed by id in
 | `match-step` | `match()` | declarative pattern matching is the start step [`gql()`](../gql/index.md) instead: ISO GQL queries on the same engine: reads (`MATCH ... WHERE ... RETURN ...`) and `INSERT` / `CREATE`, `SET`, `REMOVE`, `DELETE` and `MERGE` writes; `match` is also a reserved Rhai word |
 | `extra-number-types` | `GType.BYTE`/`SHORT`/`BIGINT`/`BIGDECIMAL`/`CHAR`/`BINARY`, `BigInteger` literals | the number model is `int64`/`float64`; see [Number widths](#number-width-literals-in-the-test-surface) |
 | `io-step` | `io()`, `read()`, `write()`, the `IO` tokens | GraphSON and GraphML import and export is Graphersal's own API (`GraphSource::from_graphson`, `from_graphml`, `import_graphson`, `import_graphml`, the CLI's `--graph`), not a traversal step ([GraphSON](#graphson)) |
-| `graph-algorithms` | `pageRank()`, `shortestPath()`, `connectedComponent()`, `peerPressure()` and their token classes | GraphComputer vertex programs, not planned for the traversal language (the scenarios are `@GraphComputerOnly` as well) |
+| `graph-algorithms` | `pageRank()`, `connectedComponent()`, `peerPressure()` and their token classes | GraphComputer vertex programs, not planned for the traversal language (the scenarios are `@GraphComputerOnly` as well); `shortestPath()` is an ordinary step instead, see [shortest_path](../traversal/steps/shortest_path.md) |
 
 Dates (`asDate`, `dateAdd`, `dateDiff`, `DT`, `GType.DATETIME`) are implemented as TinkerPop specifies them,
 with no deviation; Graphersal's additions are listed in
@@ -57,6 +57,8 @@ with no deviation; Graphersal's additions are listed in
 | Map keys `0.0` / `-0.0` | different keys (`Double.equals`) | the same key (`-0.0` is canonicalized when a number is built) | [Maps With Non-String Keys](../users_guide/value_keyed_maps.md#deviations-from-tinkerpop) |
 | Map with a non-string key as a property value | TinkerGraph stores any value | never storable (`InvalidPropertyValue`); a string-keyed map is storable | [Maps With Non-String Keys](../users_guide/value_keyed_maps.md#the-rule) |
 | `group()`/`groupCount()`/`tree()` vertex or edge key | the live element, compared by id | a snapshot (element map) materialized once per result; equal within one result | [Maps With Non-String Keys](../users_guide/value_keyed_maps.md#vertex-and-edge-keys-are-snapshots) |
+| `shortestPath()` start vertices | a GraphComputer program: every vertex the traversal halted at is one source, however many traversers reached it | an ordinary (OLTP) step: one result set per incoming traverser, its bulk kept, so `both().shortestPath()` repeats the paths of a vertex reached twice; `both().dedup().shortestPath()` gives TinkerPop's result | [shortest_path](../traversal/steps/shortest_path.md#deviations-from-tinkerpop) |
+| `shortestPath()` distances | `ShortestPath.distance` values are added as they come | every distance must be a number of at least 0; a missing, non-numeric or negative one fails the query (`help()` names the fix), so the search can stop at the first settled distance (Dijkstra) | [shortest_path](../traversal/steps/shortest_path.md#deviations-from-tinkerpop) |
 | `sideEffect(traversal)` and bulk | the child runs once per traverser | the child runs once per unit of a bulk-n traverser (the engine-wide bulk rule); the stream passes through unchanged | [Bulk and Barriers](../users_guide/bulk_and_barriers.md) |
 | `profile()` metrics | `TraversalMetrics` with camelCase keys (`traverserCount`, `elementCount`, `percentDur`, `dur`) and internal step ids | snake_case keys (`traverser_count`, `element_count`, `percent_duration`, `duration_ns`) plus our fields (`calls`, `count_in`, optional `timing`/`loops`/`memory`), ids are static plan positions `<step>.<child>.<step>` shared with error locations; step names are the canonical DSL rendering of the step (`has_label("person")`, `v(labels: ["person"]).count()`; `g.with("render.spelling", "camel")` gives `hasLabel("person")`), not the step class names (`HasStep([~label.eq(person)])`); a failing `profile()` is an error, `execute()` (ours) returns results, error and metrics of one run | [Profiling and execute()](../users_guide/profiling_and_execute.md) |
 | `limit()`/`count()` in a `repeat()` body | counts across the whole loop | counts per iteration (BFS) or per traverser (DFS); only `dedup()` has loop-wide state | [Recursive Traversals](../users_guide/recursive_traversals.md) |

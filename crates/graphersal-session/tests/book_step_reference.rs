@@ -51,6 +51,7 @@ const CATEGORIES: &[(&str, &[&str])] = &[
             "to_e",
             "to_v",
             "glob_path",
+            "shortest_path",
         ],
     ),
     (

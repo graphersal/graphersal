@@ -690,6 +690,9 @@ pub(crate) const DOCS: &[FnDoc] = docs! {
     "traversal" "set_visualizer":
         "Sets how results of g are displayed in this session (a V token such as V.Table or V.Json).",
         "{ g.set_visualizer(V.Json); g.v(1).values(\"name\").to_list() }" => "[\"marko\"]";
+    "traversal" "shortest_path":
+        "Yields every shortest path from each incoming vertex to each target vertex (ties included, the vertex alone when it is a target), configured by with(ShortestPath.target | edges | distance | maxDistance | includeEdges, value).",
+        "g.v(1).shortest_path().with(ShortestPath.target, __.has(\"name\", \"peter\")).unfold().values(\"name\").to_list()" => "[\"marko\", \"lop\", \"peter\"]";
     "traversal" "shrink_to_fit":
         "Releases the spare capacity a graph built by write queries keeps (slots and index room past the data) and returns its memory total before and after (before_bytes, after_bytes, released_bytes; measured false when the storage reports no figures); changes no data.",
         "{ g.inject(1).repeat(__.add_v(\"p\")).times(100).iterate(); g.shrink_to_fit().released_bytes > 0 }" => "true";
@@ -814,7 +817,7 @@ pub(crate) const DOCS: &[FnDoc] = docs! {
         "Graphersal form of where(traversal).",
         "g.v().where_t(__.out(\"created\")).values(\"name\").to_list()" => "[\"marko\", \"josh\", \"peter\"]";
     "traversal" "with":
-        "On g sets an execution option (g.with(\"key\", value), see the book page Execution Options Reference); after a step a WithOptions token configures it.",
+        "On g sets an execution option (g.with(\"key\", value), see the book page Execution Options Reference); after a step a WithOptions token configures it, and after shortest_path() a ShortestPath key (or its TinkerPop string) sets one of its options.",
         "g.with(\"random.seed\", 7).v().count().next()" => "6";
     "traversal" "with_bulk":
         "g.with_bulk(false) makes every merge keep bulk 1, so equal traversers collapse at barrier().",

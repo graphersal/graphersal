@@ -120,8 +120,8 @@ pub use tokens::{
     ArgBy, ArgP, Pick, ScriptBarrier, ScriptBy, ScriptCardinality, ScriptCastPolicy, ScriptColumn,
     ScriptDT, ScriptDirection, ScriptEdge, ScriptGType, ScriptMap, ScriptMerge, ScriptOperator,
     ScriptOrder, ScriptP, ScriptPick, ScriptPop, ScriptProfileType, ScriptSchemaMode, ScriptScope,
-    ScriptSet, ScriptSetTokens, ScriptT, ScriptTextP, ScriptUuid, ScriptUuidTokens, ScriptV,
-    ScriptVector, ScriptVertex, ScriptVertexRef, ScriptWithOptions,
+    ScriptSet, ScriptSetTokens, ScriptShortestPath, ScriptT, ScriptTextP, ScriptUuid,
+    ScriptUuidTokens, ScriptV, ScriptVector, ScriptVertex, ScriptVertexRef, ScriptWithOptions,
 };
 pub(crate) use vector_writes::attach_direct_writes;
 pub use vector_writes::saved_queries_writing_vectors;

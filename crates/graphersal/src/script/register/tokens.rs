@@ -280,6 +280,15 @@ pub(super) fn register(registry: &mut Registry) {
         registry.register_get(option.name(), move |_: &mut ScriptWithOptions| option);
     }
     registry.register_static_module("WithOptions", exported_module!(WithOptionsModule).into());
+    // `ShortestPath` token (`ShortestPath.target` dot form on the marker, `ShortestPath::target`
+    // module): the option keys of `shortest_path()`.
+    registry
+        .register_type_with_name::<crate::value::ShortestPath>("ShortestPath")
+        .register_type_with_name::<ScriptShortestPath>("ShortestPathTokens");
+    for option in crate::value::ShortestPath::ALL {
+        registry.register_get(option.name(), move |_: &mut ScriptShortestPath| option);
+    }
+    registry.register_static_module("ShortestPath", exported_module!(ShortestPathModule).into());
 
     register_set(registry);
     register_script_map(registry);

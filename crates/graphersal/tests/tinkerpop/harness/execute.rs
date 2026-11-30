@@ -5,7 +5,8 @@
 //!
 //! # Flow
 //!
-//! 1. `@GraphComputerOnly` → [`RawOutcome::Skipped`]; no other tag skips. A dataset that cannot be
+//! 1. `@GraphComputerOnly` → [`RawOutcome::Skipped`], except in the features whose step runs as
+//!    an OLTP step (`scope::OLTP_FEATURES`); no other tag skips. A dataset that cannot be
 //!    loaded (an unsupported test, or a `crew` scenario missing from the incompatibilities) is
 //!    skipped with the dataset's reason.
 //! 2. The traversal, the initializer and every `GraphCount` traversal are translated
@@ -203,7 +204,9 @@ impl ScenarioRun {
 
 /// Runs one scenario; never panics and never blocks longer than about [`WALL_CLOCK_LIMIT`].
 pub fn run(scenario: &Scenario) -> ScenarioRun {
-    if scenario.tags.iter().any(|t| t == "@GraphComputerOnly") {
+    if scenario.tags.iter().any(|t| t == "@GraphComputerOnly")
+        && !super::scope::runs_despite_graph_computer_only(&scenario.id)
+    {
         return ScenarioRun::new(RawOutcome::Skipped("@GraphComputerOnly".to_string()));
     }
     if let Err(SkipReason(reason)) = dataset_available(scenario.graph) {

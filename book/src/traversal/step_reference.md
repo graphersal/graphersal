@@ -114,7 +114,7 @@ unless a page says otherwise; the differences are collected in
 
 ### Walking the graph
 
-[`out`](steps/out.md) · [`in`](steps/in.md) · [`both`](steps/both.md) · [`out_e`](steps/out_e.md) · [`in_e`](steps/in_e.md) · [`both_e`](steps/both_e.md) · [`out_v`](steps/out_v.md) · [`in_v`](steps/in_v.md) · [`both_v`](steps/both_v.md) · [`other_v`](steps/other_v.md) · [`to_e`](steps/to_e.md) · [`to_v`](steps/to_v.md) · [`glob_path`](steps/glob_path.md)
+[`out`](steps/out.md) · [`in`](steps/in.md) · [`both`](steps/both.md) · [`out_e`](steps/out_e.md) · [`in_e`](steps/in_e.md) · [`both_e`](steps/both_e.md) · [`out_v`](steps/out_v.md) · [`in_v`](steps/in_v.md) · [`both_v`](steps/both_v.md) · [`other_v`](steps/other_v.md) · [`to_e`](steps/to_e.md) · [`to_v`](steps/to_v.md) · [`glob_path`](steps/glob_path.md) · [`shortest_path`](steps/shortest_path.md)
 
 ### Filters
 
