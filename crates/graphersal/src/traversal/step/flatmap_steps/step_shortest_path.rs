@@ -406,13 +406,14 @@ impl<'g, S: GraphStorage + 'g> StepShortestPath<'g, S> {
                     vertices.len()
                 });
                 for (i, vertex) in vertices.iter().enumerate() {
-                    if include_edges && i > 0 {
-                        if let Some(edge) = edges.get(i - 1) {
-                            steps.push(crate::value::path::TraverserPathStep {
-                                value: TraverserValue::Edge(*edge),
-                                label: None,
-                            });
-                        }
+                    if include_edges
+                        && i > 0
+                        && let Some(edge) = edges.get(i - 1)
+                    {
+                        steps.push(crate::value::path::TraverserPathStep {
+                            value: TraverserValue::Edge(*edge),
+                            label: None,
+                        });
                     }
                     steps.push(crate::value::path::TraverserPathStep {
                         value: TraverserValue::Vertex(*vertex),

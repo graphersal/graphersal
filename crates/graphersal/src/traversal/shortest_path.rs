@@ -246,6 +246,19 @@ pub(crate) type PathSink<'s, S> = dyn FnMut(
     ) -> TraverserResult<()>
     + 's;
 
+/// One path collected from a [`PathSink`] call: its vertices (start first) and the edges between
+/// them, owned.
+pub(crate) type CollectedPath<S> = (
+    Vec<<S as GraphStorage>::VertexId>,
+    Vec<<S as GraphStorage>::EdgeId>,
+);
+
+/// The visitor of `Tree::walk_to_root`: one call per path, as the vertex indices from the start
+/// vertex of the walk to the root, each with the edge to the vertex before it (`None` for the
+/// first).
+type ChainVisitor<'v, S> =
+    dyn FnMut(&[(u32, Option<<S as GraphStorage>::EdgeId>)]) -> TraverserResult<()> + 'v;
+
 /// The algorithm [`shortest_paths`] runs for `spec`.
 pub(crate) fn algorithm_for<S: GraphStorage>(spec: &SearchSpec<'_, '_, S>) -> Algorithm {
     if matches!(
@@ -412,7 +425,7 @@ impl<S: GraphStorage, D: Copy> Tree<S, D> {
         from: u32,
         limit: u64,
         on_path: &mut Vec<bool>,
-        visit: &mut dyn FnMut(&[(u32, Option<S::EdgeId>)]) -> TraverserResult<()>,
+        visit: &mut ChainVisitor<'_, S>,
     ) -> TraverserResult<u64> {
         if on_path.len() < self.nodes.len() {
             on_path.resize(self.nodes.len(), false);
@@ -716,7 +729,7 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
                 .saturating_mul(step)
                 .saturating_add(std::mem::size_of::<Traverser<S>>() as u64),
         );
-        if self.reported % CHECK_EVERY == 0 {
+        if self.reported.is_multiple_of(CHECK_EVERY) {
             self.check(context, held)?;
         }
         Ok(())
@@ -737,7 +750,7 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
         let mut edges = Vec::new();
         for &target in found {
             let distance: f64 = tree.dist[target as usize].into();
-            let mut pending: Vec<(Vec<S::VertexId>, Vec<S::EdgeId>)> = Vec::new();
+            let mut pending: Vec<CollectedPath<S>> = Vec::new();
             tree.walk_to_root(target, limit, &mut on_path, &mut |chain| {
                 // The chain runs from the target to the root: reverse it.
                 vertices.clear();
@@ -792,8 +805,7 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
             for &node in &frontier {
                 let vertex = tree.nodes[node as usize];
                 self.expand(context, vertex, false)?;
-                for i in 0..self.scratch.len() {
-                    let (edge, other) = self.scratch[i];
+                for &(edge, other) in &self.scratch {
                     match tree.get(&other) {
                         None => {
                             let index = tree.insert(other, reach);
@@ -873,8 +885,7 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
             for &node in frontier.iter() {
                 let vertex = tree.nodes[node as usize];
                 self.expand(context, vertex, !forward_side)?;
-                for i in 0..self.scratch.len() {
-                    let (edge, neighbour) = self.scratch[i];
+                for &(edge, neighbour) in &self.scratch {
                     match tree.get(&neighbour) {
                         None => {
                             let index = tree.insert(neighbour, reach);
@@ -928,7 +939,7 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
                 (forward.get(&vertex).unwrap_or(0), index)
             };
             // Start-side prefixes, each from the start to the meeting vertex.
-            let mut prefixes: Vec<(Vec<S::VertexId>, Vec<S::EdgeId>)> = Vec::new();
+            let mut prefixes: Vec<CollectedPath<S>> = Vec::new();
             forward.walk_to_root(forward_index, limit, &mut on_path, &mut |chain| {
                 let vertices = chain
                     .iter()
@@ -940,7 +951,7 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
                 Ok(())
             })?;
             // Target-side suffixes, each from the meeting vertex to the target.
-            let mut suffixes: Vec<(Vec<S::VertexId>, Vec<S::EdgeId>)> = Vec::new();
+            let mut suffixes: Vec<CollectedPath<S>> = Vec::new();
             let mut on_path_back = Vec::new();
             backward.walk_to_root(backward_index, limit, &mut on_path_back, &mut |chain| {
                 let vertices = chain
@@ -998,8 +1009,7 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
             next.clear();
             for &vertex in &frontier {
                 self.expand(context, vertex, true)?;
-                for i in 0..self.scratch.len() {
-                    let (_, other) = self.scratch[i];
+                for &(_, other) in &self.scratch {
                     if let std::collections::hash_map::Entry::Vacant(slot) = dist.entry(other) {
                         slot.insert(reach);
                         next.push(other);

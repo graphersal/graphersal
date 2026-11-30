@@ -141,6 +141,8 @@ fn brute(
     min: usize,
     max: usize,
 ) -> Vec<Vec<i64>> {
+    // A brute-force reference walk: the state is passed explicitly on purpose.
+    #[allow(clippy::too_many_arguments)]
     fn walk(
         edges: &[Edge],
         labels: &[&str],

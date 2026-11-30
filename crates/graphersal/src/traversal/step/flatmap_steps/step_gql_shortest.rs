@@ -7,7 +7,8 @@ use crate::gql::runtime::{Binding, Row, labels_read_by};
 use crate::graph::GraphStorage;
 use crate::traversal::optimizer::path_analysis::{PathAnalysis, PathMode, PathRequirement};
 use crate::traversal::shortest_path::{
-    Algorithm, EdgeSpec, SearchSpec, Selection, TargetSet, TargetSpec, WeightSpec, shortest_paths,
+    Algorithm, CollectedPath, EdgeSpec, SearchSpec, Selection, TargetSet, TargetSpec, WeightSpec,
+    shortest_paths,
 };
 use crate::*;
 
@@ -245,7 +246,7 @@ impl<'g, S: GraphStorage + 'g> StepGqlShortest<'g, S> {
                 ),
                 PathMode::None => (false, false),
             };
-            let mut found: Vec<(Vec<S::VertexId>, Vec<S::EdgeId>)> = Vec::new();
+            let mut found: Vec<CollectedPath<S>> = Vec::new();
             let mut sink = |vertices: &[S::VertexId], edges: &[S::EdgeId], _distance: f64| {
                 found.push((vertices.to_vec(), edges.to_vec()));
                 Ok(())
