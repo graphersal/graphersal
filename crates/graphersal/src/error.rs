@@ -9241,7 +9241,17 @@ fn gql_repeat_limit_help(max_loops: u32, step: &str, place: GqlSubqueryPlace) ->
         .min(u64::from(u32::MAX));
     let subquery = place.why_it_runs();
     let place = place.phrase();
-    let (edge, bounded, repeated) = match gql_quantified_edges(step).into_iter().next() {
+    let found = gql_quantified_edges(step).into_iter().next();
+    // A path search over the same edge (issue #41), when its text is a pattern that runs as
+    // written (no abbreviated `..` condition, an edge rather than a path pattern).
+    let search = found
+        .as_ref()
+        .filter(|edge| !edge.group && !edge.pattern.contains(".."))
+        .map_or_else(
+            || "(a:person)-[:knows]->+(b)".to_string(),
+            |edge| format!("(a){}(b)", edge.render()),
+        );
+    let (edge, bounded, repeated) = match found {
         Some(edge) => (
             format!(
                 "the quantified {} {}{place} of the gql() query",
@@ -9263,7 +9273,10 @@ fn gql_repeat_limit_help(max_loops: u32, step: &str, place: GqlSubqueryPlace) ->
          {repeated} until every path has used all the edges it can reach (trail), which takes \
          more iterations than the limit on a large or densely connected graph; the result is \
          never cut short.{subquery} Give the quantifier an upper bound, as in {bounded}for example \
-         g.gql(\"MATCH (a:person)-[:knows]->{{1,3}}(b) RETURN b.name\"). Or raise the limit for \
+         g.gql(\"MATCH (a:person)-[:knows]->{{1,3}}(b) RETURN b.name\"). When only the shortest \
+         paths matter, a path search finds them per pair of endpoints without walking every \
+         trail: g.gql(\"MATCH p = ANY SHORTEST {search} RETURN p\") (also ALL SHORTEST, \
+         SHORTEST k). Or raise the limit for \
          the query, g.with(\"repeat.max_loops\", {raised}).gql(..), for example \
          g.with(\"repeat.max_loops\", {raised}).gql(\"MATCH (a)-[:knows]->{{1,}}(b) RETURN \
          b.name\"). It is an administrative option: a script whose host restricts it needs \

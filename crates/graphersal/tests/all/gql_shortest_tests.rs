@@ -892,3 +892,39 @@ fn a_fixed_length_edge_is_searched_as_one_hop() {
     );
     assert!(found.is_empty());
 }
+
+#[test]
+fn the_loop_limit_advice_names_a_path_search() {
+    let graph = GraphSource::tinkerpop_modern();
+    let lock = graph.read();
+    for (query, search) in [
+        (
+            "MATCH (a:person)-[:knows|created]-+(b) RETURN b",
+            "MATCH p = ANY SHORTEST (a)-[:knows|created]-{1,}(b) RETURN p",
+        ),
+        // A condition abbreviated in the advice, and a longer path pattern: the generic example.
+        (
+            "MATCH (a)-[e WHERE e.weight > 0.1]->{1,}(b) RETURN b",
+            "MATCH p = ANY SHORTEST (a:person)-[:knows]->+(b) RETURN p",
+        ),
+        (
+            "MATCH (a) ((x)-[:knows]->(y)-[:created]->(z))+ (b) RETURN b",
+            "MATCH p = ANY SHORTEST (a:person)-[:knows]->+(b) RETURN p",
+        ),
+        // A one-edge path pattern is advised as its edge.
+        (
+            "MATCH (a) ((x)-[:knows]->(y))+ (b) RETURN b",
+            "MATCH p = ANY SHORTEST (a)-[:knows]->{1,}(b) RETURN p",
+        ),
+    ] {
+        let err = lock
+            .traversal()
+            .with("repeat.max_loops", 1)
+            .gql(query)
+            .to_list()
+            .unwrap_err();
+        let help = err.help().unwrap_or_default();
+        assert!(help.contains(search), "{query}: {help}");
+        assert!(lock.traversal().gql(search).to_list().is_ok(), "{search}");
+    }
+}
