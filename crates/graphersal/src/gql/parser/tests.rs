@@ -926,12 +926,12 @@ fn not_yet_supported_constructs() {
             Some("((x)-->(y)-->(z))"),
         ),
         (
-            "MATCH shortestPath((a)-->(b)) RETURN a",
+            "MATCH shortestPath((a)-->()-->(b)) RETURN a",
             "shortestPath",
             Some("repeat("),
         ),
         (
-            "MATCH ANY SHORTEST (a)-->(b) RETURN a",
+            "MATCH ANY SHORTEST (a)-->()-->(b) RETURN a",
             "ANY SHORTEST",
             None,
         ),
@@ -6027,7 +6027,7 @@ fn non_reserved_words_name_variables() {
     // The keyword forms keep their meaning.
     for (query, text) in [
         ("MATCH (n) RETURN n ORDER BY n.x NULLS FIRST", "NULLS"),
-        ("MATCH ANY SHORTEST (a)-->(b) RETURN a", "ANY SHORTEST"),
+        ("MATCH ANY SHORTEST (a)-->()-->(b) RETURN a", "ANY SHORTEST"),
     ] {
         let f = fail(query);
         assert_eq!(f.kind, GqlErrorKind::NotYet, "{query}: {f:?}");
@@ -6423,4 +6423,24 @@ fn procedure_call_errors() {
         assert_eq!(f.kind, GqlErrorKind::Refused, "{query}");
         assert_eq!(f.text, text, "{query}");
     }
+}
+
+#[test]
+fn a_path_search_over_one_edge_parses_quantified_or_not() {
+    // Issue #41: a fixed-length edge is searched as `{1,1}`, its variable one edge.
+    for query in [
+        "MATCH ANY SHORTEST (a)-->(b) RETURN a",
+        "MATCH p = shortestPath((a)-[e:T]->(b)) RETURN p",
+        "MATCH p = ALL SHORTEST (a)-[:T]->+(b) RETURN p",
+        "MATCH p = SHORTEST 2 GROUPS (a)-[:T]-{1,3}(b) RETURN p",
+    ] {
+        let q = ok(query);
+        let step = &q.matches[0].patterns[0].steps[0];
+        let quantifier = step.edge.quantifier.expect("a quantifier");
+        assert!(quantifier.search.is_some(), "{query}");
+    }
+    let q = ok("MATCH ANY SHORTEST (a)-->(b) RETURN a");
+    let quantifier = q.matches[0].patterns[0].steps[0].edge.quantifier.unwrap();
+    assert!(quantifier.single);
+    assert_eq!((quantifier.min, quantifier.max), (1, Some(1)));
 }

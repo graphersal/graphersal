@@ -147,7 +147,9 @@ Several rows (several starts, several far nodes) give one search per pair.
 - **Bounds.** The quantifier's bounds apply before the selection: `{2,5}` selects the shortest
   trails of 2 to 5 edges, so a far node one edge away is reached by its shortest longer trail,
   which may pass through a vertex twice (a trail repeats no edge, vertices it may). Without an
-  upper bound (`+`, `*`, `{m,}`) the search still ends: trails are finite. Neo4j-style
+  upper bound (`+`, `*`, `{m,}`) the search still ends: trails are finite. A fixed-length edge
+  is `{1,1}`: per pair one of its parallel edges (`ANY SHORTEST`) or all of them (`ALL
+  SHORTEST`); its variable is one edge, not a list. Neo4j-style
   `shortestPath()` takes a lower bound of 0 or 1 only (as Neo4j), the ISO forms take any.
 - **Start equal to target.** With a lower bound of 0 the zero-length path (the start alone) is
   the shortest. With a lower bound of 1 or more the ISO forms find the shortest trail from the

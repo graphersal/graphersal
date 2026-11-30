@@ -21,7 +21,7 @@
 //!    stage 2e: parenthesized path patterns, bound since 2e.T2, planned since 2e.T3
 //!    (`plan::Op::Group`), lowered since 2e.T4 (`repeat()` of the body); issue #41: path
 //!    search prefixes `ANY SHORTEST` .. `SHORTEST k GROUP` and Neo4j-style `shortestPath()` /
-//!    `allShortestPaths()` over one quantified edge, carried on its `ast::Quantifier::search`
+//!    `allShortestPaths()` over one edge (a fixed-length one as `{1,1}`), carried on its `ast::Quantifier::search`
 //!    and lowered to `gql:shortest`);
 //!    its module docs are the grammar of the supported subset; its expressions
 //!    compile into the three-valued evaluator (`eval.rs`), which runs them per row, with the

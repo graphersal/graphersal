@@ -58,7 +58,7 @@ The mandatory core of a GQL query, by construct.
 |---|---|---|---|
 | G002 | different-edges match mode | partial | the semantics is the default and only mode; writing `DIFFERENT EDGES` is not accepted yet |
 | G004 | path variables | supported | `p = (a)-->(b)`, `path_length(p)` (Cypher `length`); Cypher's `nodes(p)` / `relationships(p)` as [compatibility functions](aliases.md#compatibility-functions) |
-| G005 | path search prefix in a path pattern | partial | `ANY SHORTEST`, `ALL SHORTEST`, `SHORTEST k`, `SHORTEST k GROUP`, `ANY [k]` before a pattern of one quantified edge ([Shortest path search](subset.md#shortest-path-search)); `ALL` without `SHORTEST`, other pattern shapes `0A000` |
+| G005 | path search prefix in a path pattern | partial | `ANY SHORTEST`, `ALL SHORTEST`, `SHORTEST k`, `SHORTEST k GROUP`, `ANY [k]` before a pattern of one edge (quantified, or fixed-length as one hop) ([Shortest path search](subset.md#shortest-path-search)); `ALL` without `SHORTEST`, other pattern shapes `0A000` |
 | G010 | explicit `WALK` keyword | not yet | |
 | G011 | advanced path modes: `TRAIL` | partial | trail is the semantics of every `MATCH`; the keyword is accepted after a search prefix (`ALL SHORTEST TRAIL`), not alone yet |
 | G012 | advanced path modes: `SIMPLE` | not yet | |

@@ -754,11 +754,11 @@ fn failure(query: &str) -> String {
 fn refused_forms_name_the_supported_ones() {
     for (query, expected) in [
         (
-            "MATCH p = ANY SHORTEST (a)-[:T]->(b) RETURN p",
+            "MATCH p = ANY SHORTEST (a)-[:T]->()-[:T]->(b) RETURN p",
             "MATCH p = ANY SHORTEST (a)-[:knows]->+(b) RETURN p",
         ),
         (
-            "MATCH p = shortestPath((a)-[:T]->(b)) RETURN p",
+            "MATCH p = shortestPath((a)-[:T]->()-[:T]->(b)) RETURN p",
             "shortestPath((a)-[:knows*..30]->(b))",
         ),
         (
@@ -817,4 +817,78 @@ fn the_rhai_gql_call_runs_a_search() {
     )
     .unwrap();
     assert!(format!("{value:?}").contains('2'), "{value:?}");
+}
+
+#[test]
+fn a_fixed_length_edge_is_searched_as_one_hop() {
+    // `ANY SHORTEST (s)-[:T]->(t)` is `{1,1}`: per pair one of its parallel edges, `ALL
+    // SHORTEST` every one of them, `SHORTEST k` at most k.
+    let graph = fixture();
+    let all_edges = edges(&graph);
+    let forms: &[(&str, &[&str], Dir)] = &[
+        ("-[:T]->", &["T"], Dir::Out),
+        ("<-[:T]-", &["T"], Dir::In),
+        ("-[:T]-", &["T"], Dir::Both),
+        ("-[:T|U]->", &["T", "U"], Dir::Out),
+        ("-->", &["T", "U"], Dir::Out),
+    ];
+    for &(edge, labels, dir) in forms {
+        for &(prefix, sel) in SELECTORS {
+            let query = format!("MATCH p = {prefix} (s:P){edge}(t:P) {RET}");
+            let got = selected(&graph, &query);
+            for s in 0..=4 {
+                for t in 0..=4 {
+                    let all = brute(&all_edges, labels, dir, s, t, 1, 1);
+                    let mine = got.get(&(s, t)).cloned().unwrap_or_default();
+                    check(&mine, &all, sel, &format!("{query} ({s}, {t})"));
+                    let pinned = format!(
+                        "MATCH (s {{i: {s}}}), (t {{i: {t}}}), p = {prefix} (s){edge}(t) {RET}"
+                    );
+                    let mine = selected(&graph, &pinned)
+                        .get(&(s, t))
+                        .cloned()
+                        .unwrap_or_default();
+                    check(&mine, &all, sel, &pinned);
+                }
+            }
+        }
+        for (f, sel) in [
+            ("shortestPath", Sel::Paths(1)),
+            ("allShortestPaths", Sel::Groups(1)),
+        ] {
+            let query = format!("MATCH (s:P), (t:P) MATCH p = {f}((s){edge}(t)) {RET}");
+            let got = selected(&graph, &query);
+            for s in 0..=4 {
+                for t in (0..=4).filter(|&t| t != s) {
+                    let all = brute(&all_edges, labels, dir, s, t, 1, 1);
+                    let mine = got.get(&(s, t)).cloned().unwrap_or_default();
+                    check(&mine, &all, sel, &format!("{query} ({s}, {t})"));
+                }
+            }
+        }
+    }
+    // The edge variable stays one edge (not a list), the path has one edge.
+    let found = rows(
+        &graph,
+        "MATCH (s {i: 0}), (t {i: 1}), p = ALL SHORTEST (s)-[e:T]->(t) \
+         RETURN e.k AS k, type(e) AS ty, length(p) AS n",
+    );
+    let mut ks: Vec<i64> = found.iter().map(|r| integer(r, "k")).collect();
+    ks.sort_unstable();
+    assert_eq!(ks, [1, 3]);
+    for row in &found {
+        assert_eq!(integer(row, "n"), 1);
+        assert!(matches!(column(row, "ty"), Some(ElementProperty::String(t)) if t == "T"));
+    }
+    // Start equal to target: a self-loop is the one-hop cycle (ISO); no row for the function.
+    let found = rows(
+        &graph,
+        "MATCH (s {i: 1}), p = ANY SHORTEST (s)-[:T]->(s) RETURN p",
+    );
+    assert_eq!(found.len(), 1);
+    let found = rows(
+        &graph,
+        "MATCH (s {i: 1}) MATCH p = shortestPath((s)-[:T]->(s)) RETURN p",
+    );
+    assert!(found.is_empty());
 }

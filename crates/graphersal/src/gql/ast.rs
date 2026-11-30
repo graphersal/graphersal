@@ -851,10 +851,14 @@ pub(crate) struct Quantifier {
     /// The path search of the pattern this edge is the one edge of (issue #41: ISO `ANY
     /// SHORTEST`, `ALL SHORTEST`, `SHORTEST k`, `SHORTEST k GROUP`, `ANY k`, the Neo4j-style
     /// `shortestPath()` / `allShortestPaths()`): it selects among the edge's matches per pair of
-    /// endpoints. The parser accepts a path search only on a pattern of one quantified edge, so
+    /// endpoints. The parser accepts a path search only on a pattern of one edge (a fixed-length one gets
+    /// `{1,1}` and `single` set), so
     /// it rides on that edge's quantifier through the binder, the planner and the lowering;
     /// `None` everywhere else.
     pub(crate) search: Option<PathSearch>,
+    /// A fixed-length edge written with a path search (`ANY SHORTEST (a)-[e]->(b)`): the
+    /// search treats it as `{1,1}`, while its variable stays one edge, not a group variable.
+    pub(crate) single: bool,
 }
 
 /// A path search prefix (ISO/IEC 39075 16.6 `<path pattern prefix>`) or a Neo4j-style

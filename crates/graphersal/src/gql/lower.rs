@@ -4916,7 +4916,7 @@ impl<'q> Lowering<'q> {
         });
         for op in stage_ops.flatten() {
             if let Op::Expand(e) = op
-                && e.quantifier.is_some()
+                && e.quantifier.is_some_and(|q| !q.single)
                 && let Some(flag) = reversed.get_mut(e.edge.0)
             {
                 *flag = e.reversed;
@@ -4991,7 +4991,7 @@ impl<'q> Lowering<'q> {
         let walked_back = |id: BindingId| reversed.get(id.0).copied().unwrap_or(false);
         let step_parts = |parts: &mut Vec<PathPart>, steps: &[BoundStep]| {
             for step in steps {
-                if step.quantifier.is_some() {
+                if step.quantifier.is_some_and(|q| !q.single) {
                     parts.push(PathPart::Group {
                         edges: label(step.edge),
                         vertices: inner_labels.get(step.edge.0).cloned().unwrap_or_default(),

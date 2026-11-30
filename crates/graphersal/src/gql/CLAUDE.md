@@ -148,7 +148,7 @@ Files appear as their stage lands; this table is the target layout.
   selected trail's edges and inner vertices under the labels the `repeat()` would set and
   declares them in `produced_labels()` (the path analysis treats them like an `as()`); access
   like `out()`; parsed by `Parser::path_search` / `attach_search` onto
-  `ast::Quantifier::search` (one quantified edge only, else 0A000; only node patterns beside it
+  `ast::Quantifier::search` (one edge only, a fixed-length one as `{1,1}` with `Quantifier::single` so its variable stays one edge, else 0A000; only node patterns beside it
   in the clause, `check_search_clause`), binder `check_search_conditions` (no clause condition
   on the path or the edge list), planner `deferred` + `pinned` (a search between two pinned
   nodes is walked last, so the far node is its target), lowering `Lowered::searched`; tests

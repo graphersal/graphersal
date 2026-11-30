@@ -579,7 +579,7 @@ String literals use single quotes. A missing property is NULL. Edges in one matc
 label, properties}. Rows come in no defined order unless the query has ORDER BY: add one when \
 the order matters. Not yet supported (refused with a GQLSTATUS error and a Help line): \
 a quantifier nested inside a quantified path pattern, EXCEPT and INTERSECT (filter the first query's \
-rows with a pattern predicate instead, e.g. WHERE NOT (p)-[:created]->()), a SHORTEST search over more than one quantified edge, CALL { } IN TRANSACTIONS, vendor \
+rows with a pattern predicate instead, e.g. WHERE NOT (p)-[:created]->()), a SHORTEST search over more than one edge, CALL { } IN TRANSACTIONS, vendor \
 procedures (CALL db.labels(), apoc.*), a CALL of a saved query written in Rhai (run it with \
 run_saved_query) or with an argument that reads the row, non-deterministic functions (rand, randomUUID, date.realtime()), trigonometry, \
 and the write \

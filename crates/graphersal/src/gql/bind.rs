@@ -3389,7 +3389,7 @@ impl<'q> Binder<'q> {
                     clause,
                     segment,
                     kind: BindingKind::Edge,
-                    group: e.quantifier.is_some(),
+                    group: e.quantifier.is_some_and(|q| !q.single),
                 },
                 e.variable.as_ref(),
                 e.span,
@@ -4062,7 +4062,7 @@ impl<'q> Binder<'q> {
         let steps = |value: &mut dyn FnMut(Option<&Identifier>), steps: &[PatternStep]| {
             for step in steps {
                 value(step.node.variable.as_ref());
-                if step.edge.quantifier.is_none() {
+                if step.edge.quantifier.is_none_or(|q| q.single) {
                     value(step.edge.variable.as_ref());
                 }
             }

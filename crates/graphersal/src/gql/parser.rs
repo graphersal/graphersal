@@ -3764,35 +3764,44 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// Puts `search` on the one quantified edge of `pattern` (issue #41), the only pattern
-    /// shape a path search supports yet; checks the Neo4j-style lower bound (0 or 1).
+    /// Puts `search` on the one edge of `pattern` (issue #41; a fixed-length edge as `{1,1}`),
+    /// the only pattern shape a path search supports yet; checks the Neo4j-style lower bound
+    /// (0 or 1).
     #[inline(never)]
     fn attach_search(&self, pattern: &mut PathPattern, search: PathSearch) -> PResult<()> {
         use super::ast::SearchForm;
         let function = search.form != SearchForm::Iso;
         let edge = match (pattern.groups.is_empty(), pattern.steps.as_mut_slice()) {
-            (true, [step]) if step.edge.quantifier.is_some() => &mut step.edge,
+            (true, [step]) => &mut step.edge,
             _ => {
                 let alternative = if function {
-                    "give the one edge a variable length, as in MATCH p = \
+                    "search over one edge, as in MATCH p = \
                      shortestPath((a)-[:knows*..30]->(b)) RETURN p, or use Gremlin \
                      shortest_path() / repeat(), for example \
                      g.v(\"1\").repeat(__.out().simple_path()).until(__.has_id(\"5\")).path().limit(1)"
                 } else {
-                    "search over one quantified edge, as in MATCH p = ANY SHORTEST \
-                     (a)-[:knows]->+(b) RETURN p; a pattern without a quantifier has one \
-                     length, so write it without the prefix"
+                    "search over one edge, quantified or not, as in MATCH p = ANY SHORTEST \
+                     (a)-[:knows]->+(b) RETURN p"
                 };
                 return Err(self.not_yet(
                     search.span,
-                    "a shortest path search over a pattern other than one quantified edge",
+                    "a shortest path search over a pattern other than one edge",
                     alternative,
                 ));
             }
         };
-        let Some(quantifier) = edge.quantifier.as_mut() else {
-            return Ok(());
-        };
+        // A fixed-length edge is searched as `{1,1}` (one length: every pair's edges, ANY
+        // SHORTEST keeping one of parallel edges), its variable one edge.
+        let span = edge.span;
+        let quantifier = edge.quantifier.get_or_insert(Quantifier {
+            min: 1,
+            max: Some(1),
+            cypher: false,
+            empty: false,
+            span,
+            search: None,
+            single: true,
+        });
         if function && quantifier.min > 1 {
             let name = self.text(search.span).to_string();
             let b = self
@@ -4278,6 +4287,7 @@ impl<'a> Parser<'a> {
                     empty: true,
                     span,
                     search: None,
+                    single: false,
                 });
             }
             let b = err(
@@ -4297,6 +4307,7 @@ impl<'a> Parser<'a> {
             empty: false,
             span,
             search: None,
+            single: false,
         })
     }
 

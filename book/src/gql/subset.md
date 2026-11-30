@@ -295,8 +295,10 @@ g.v().has("name", "marko").out_e("knows").in_v().path().to_list()
 
 ### Shortest path search
 
-A path search prefix before a pattern of one quantified edge selects, for each pair of
-endpoints, the shortest of the trails the pattern matches (issue #41):
+A path search prefix before a pattern of one edge selects, for each pair of endpoints, the
+shortest of the trails the pattern matches (issue #41). The edge is usually quantified; a
+fixed-length edge is one hop (`{1,1}`: `ANY SHORTEST (a)-[e]->(b)` keeps one of parallel edges,
+`ALL SHORTEST` every one of them, and `e` stays one edge):
 
 | Prefix | Selects per pair of endpoints |
 |---|---|
@@ -325,7 +327,7 @@ g.v().has("name", "marko").shortest_path().with(ShortestPath.target, __.has("nam
 ```
 
 What is not supported yet is refused with `0A000` and names the supported form: a search over
-another pattern shape (a fixed-length edge, several edges, a parenthesized path pattern), another
+another pattern shape (several edges, a parenthesized path pattern), another
 edge pattern in the same `MATCH` clause (write it in a `MATCH` of its own), a condition in the
 clause's `WHERE` on the path or the edge list (filter after the clause with `FILTER`; a
 condition on the edge itself, `-[e:knows WHERE e.weight > 0.5]->+`, chooses the edges
