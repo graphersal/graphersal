@@ -21,9 +21,8 @@ pub(crate) const DEPRECATED_SINCE: &str = "0.11.0";
 /// (RFC 9745 allows only a date there: a structured-field date, `@` and Unix seconds; the
 /// version stays in the OpenAPI files' `x-deprecated-since`). A release step
 /// (`book/src/for_developers/release_plan.md`) sets it to the release date of the release that
-/// first ships the deprecation; until 0.11.0 is released it holds 2026-12-01T00:00:00Z, the day
-/// the versioned paths were decided.
-pub(crate) const DEPRECATION_HEADER: &str = "@1796083200";
+/// first ships the deprecation: 0.11.0, released 2026-12-02 (2026-12-02T00:00:00Z).
+pub(crate) const DEPRECATION_HEADER: &str = "@1796169600";
 
 /// Which OpenAPI file (and so which path prefix) an endpoint belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

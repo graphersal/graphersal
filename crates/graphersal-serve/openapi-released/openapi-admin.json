@@ -1,16 +1,14 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Graphersal dev server HTTP API (EXPERIMENTAL)",
-    "version": "0.10.2",
-    "summary": "The HTTP API of `graphersal --server`: EXPERIMENTAL, may change in any release.",
-    "description": "**EXPERIMENTAL.** The HTTP API of the Graphersal development server (`graphersal --server`), the playground's engine boundary over HTTP. It may change in any release, minor or patch; pin the exact Graphersal version and read this file from the same version (the server answers it at `GET /openapi.json`, with its own version in `info.version`). The server binds the loopback interface only and has no authentication besides the optional MCP token: it is a local development tool, not a production server.\n\nConventions: answers are JSON; an error is `{\"error\": \"...\"}` with a 4xx status (422 when the engine refuses). Form-like operations (`*/define`, `*/create`, `element/*`) answer 200 with `{ok: false, errors: [{field, message, help?}]}` for refused input. A page sends `X-Graphersal-Client: <id>` with every request so the change feed can name who committed. Request bodies are JSON (`Content-Type: application/json`). The schemas below are deliberately loose (objects with the documented keys); the authoritative descriptions of every answer are the Graphersal book's pages linked from `externalDocs`.",
+    "title": "Graphersal HTTP API v1: database management",
+    "version": "0.11.0",
+    "summary": "Schema writes and checks, catalog (saved queries, compression, indexes), jobs, store, memory, workload, advisor, export, run administration.",
+    "description": "**Public, versioned.** The public management part of the HTTP API of a Graphersal server: schema writes and checks, the catalog (saved query definitions, compression rules, property indexes, export/load), scheduled jobs, the Store (checkpoints, marks, views, forks, rollback, attic, backups, compaction), memory and workload reports, the storage advisor, export and save, layers, the system journal, the run administration and the MCP statistics. Data access (queries, profiling, reads) is described in `openapi.json`.\n\nThe HTTP API is versioned in its path: the public endpoints are served under `/api/v1/` (this file and `openapi-admin.json`), the endpoints of Graphersal's own UI under `/api/ui/` (`openapi-ui.json`, not public). The former unversioned `/api/...` paths stay served as deprecated aliases (operations with `deprecated: true`, `x-deprecated-since` and `x-replacement`; answers with the headers `Deprecation` and `Link: <new path>; rel=\"successor-version\"`) for at least two minor releases. `GET /api/info` (also `/api/v1/info`) is the version-neutral discovery endpoint: its `protocol` (`graphersal/1`) names the major version of this API, `apiPaths` and `openapiFiles` where it lives. Compatibility: additive changes (new endpoints, new optional request fields, new response fields) come in any release, so a client must ignore response fields it does not know; a removal or other breaking change of a public endpoint goes deprecate-then-remove. Before 1.0 such a removal may come in a minor release, never in a patch release, and only after the deprecation window (at least two minor releases). The policy: https://graphersal.dev/compatibility.html\n\nThe server binds the loopback interface only and has no authentication besides the optional MCP token (a host built on graphersal-serve may add its own).\n\nConventions: answers are JSON; an error is `{\"error\": \"...\"}` with a 4xx status (422 when the engine refuses). Form-like operations (`*/define`, `*/create`, `element/*`) answer 200 with `{ok: false, errors: [{field, message, help?}]}` for refused input. A page sends `X-Graphersal-Client: <id>` with every request so the change feed can name who committed. Request bodies are JSON (`Content-Type: application/json`). The schemas below are deliberately loose (objects with the documented keys); the authoritative descriptions of every answer are the Graphersal book's pages linked from `externalDocs`.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
-    },
-    "x-experimental": true,
-    "x-snapshot": "Baseline of the compatibility check: the operations of Graphersal 0.10.2's single openapi.json that are public from 0.11.0 on and belong to this file (database management), unchanged (their paths as 0.10.2 served them). The endpoints that moved to the UI-internal file are left out: they were never meant as a public API."
+    }
   },
   "externalDocs": {
     "description": "The dev server in the Graphersal book",
@@ -52,14 +50,54 @@
     }
   ],
   "paths": {
-    "/api/mcp/stats": {
+    "/openapi-admin.json": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "This description (database management)",
+        "description": "The OpenAPI description of the public database-management API (this file), with this server's version in `info.version`.",
+        "operationId": "getOpenapiAdminJson",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/openapi-admin.json": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "This description (under /api/v1)",
+        "description": "The same as `/openapi-admin.json`.",
+        "operationId": "getApiV1OpenapiAdminJson",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/mcp/stats": {
       "get": {
         "tags": [
           "MCP"
         ],
         "summary": "MCP usage statistics",
         "description": "How the MCP endpoint (`--mcp`) was used since the process started, kept in memory only (nothing is written; a restart starts from zero): `{startedAtMs, uptimeS, note, requests: {total, withoutSession, busy503}, methods: {<JSON-RPC method>: n, (notification), (other)}, sessions: {initialized, activeLast5Min, activeIsEstimate}, refusals: {queueFull, queueTimeout, clientLimit, tooManyConnections, stopping, unknownSession, unauthorized, invalidRequest}, latencyBucketsMs, tools: [..], savedQueries: [..], clients: [{name, version, initialized, requests, toolCalls}], clientsKept, clientsMax, readOnly, statelessSessions}`; a tool or saved-query row is `{name, calls, errors, totalMs, meanMs, maxMs, histogram, answerChars}` (most calls first; `histogram[i]` counts calls below `latencyBucketsMs[i]`, the last entry the slower ones). 404 without `--mcp`.",
-        "operationId": "getApiMcpStats",
+        "operationId": "getApiV1McpStats",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -75,14 +113,40 @@
         }
       }
     },
-    "/api/admin/runs": {
+    "/api/mcp/stats": {
+      "get": {
+        "tags": [
+          "MCP"
+        ],
+        "summary": "MCP usage statistics (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/mcp/stats` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/mcp/stats`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/mcp/stats>; rel=\"successor-version\"`. Call `/api/v1/mcp/stats` instead.\n\nHow the MCP endpoint (`--mcp`) was used since the process started, kept in memory only (nothing is written; a restart starts from zero): `{startedAtMs, uptimeS, note, requests: {total, withoutSession, busy503}, methods: {<JSON-RPC method>: n, (notification), (other)}, sessions: {initialized, activeLast5Min, activeIsEstimate}, refusals: {queueFull, queueTimeout, clientLimit, tooManyConnections, stopping, unknownSession, unauthorized, invalidRequest}, latencyBucketsMs, tools: [..], savedQueries: [..], clients: [{name, version, initialized, requests, toolCalls}], clientsKept, clientsMax, readOnly, statelessSessions}`; a tool or saved-query row is `{name, calls, errors, totalMs, meanMs, maxMs, histogram, answerChars}` (most calls first; `histogram[i]` counts calls below `latencyBucketsMs[i]`, the last entry the slower ones). 404 without `--mcp`.",
+        "operationId": "getApiMcpStats",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/mcp/stats",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/runs": {
       "get": {
         "tags": [
           "Server"
         ],
         "summary": "Run administration: every client's runs (off by default)",
         "description": "EXPERIMENTAL, off by default (`graphersal --server --admin-runs`, `ContextBuilder::admin_runs`): every run of this graph that is queued or running, whatever its client (pages, MCP sessions, AI Chat turns), oldest first; `textHeadChars` is how much of a query text is shown. The query texts are other clients' data: a host turns it on only for its administrator. A mounted graph lists only its own runs.",
-        "operationId": "getApiAdminRuns",
+        "operationId": "getApiV1AdminRuns",
         "parameters": [
           {
             "name": "X-Graphersal-Admin-Token",
@@ -91,7 +155,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The run administration's token, when the host set one (`--admin-runs-token`, `ContextBuilder::admin_runs(Some(token))`; `GET /api/info` `adminRuns.tokenRequired`). Missing or wrong: 403."
+            "description": "The run administration's token, when the host set one (`--admin-runs-token`, `ContextBuilder::admin_runs(Some(token))`; `GET /api/v1/info` `adminRuns.tokenRequired`). Missing or wrong: 403."
           }
         ],
         "responses": {
@@ -109,7 +173,7 @@
                         "properties": {
                           "id": {
                             "type": "integer",
-                            "description": "The registry's id of the run (for `POST /api/admin/runs/cancel`)."
+                            "description": "The registry's id of the run (for `POST /api/v1/admin/runs/cancel`)."
                           },
                           "client": {
                             "type": "string",
@@ -126,6 +190,7 @@
                             "type": "string",
                             "enum": [
                               "query",
+                              "gql",
                               "layout",
                               "tool",
                               "other"
@@ -216,14 +281,17 @@
         }
       }
     },
-    "/api/admin/runs/cancel": {
-      "post": {
+    "/api/admin/runs": {
+      "get": {
         "tags": [
           "Server"
         ],
-        "summary": "Run administration: kill a run by id (off by default)",
-        "description": "EXPERIMENTAL, off by default (see `GET /api/admin/runs`): cancels the run `id` whatever its client, an administrative act separate from a page's own `POST /api/cancel`. A run still waiting for the session runs nothing, a running one stops at its next check; both are rolled back. `{cancelled}`: whether such a run was registered (an ended run answers false).",
-        "operationId": "postApiAdminRunsCancel",
+        "summary": "Run administration: every client's runs (off by default) (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/admin/runs` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/admin/runs`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/admin/runs>; rel=\"successor-version\"`. Call `/api/v1/admin/runs` instead.\n\nEXPERIMENTAL, off by default (`graphersal --server --admin-runs`, `ContextBuilder::admin_runs`): every run of this graph that is queued or running, whatever its client (pages, MCP sessions, AI Chat turns), oldest first; `textHeadChars` is how much of a query text is shown. The query texts are other clients' data: a host turns it on only for its administrator. A mounted graph lists only its own runs.",
+        "operationId": "getApiAdminRuns",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/admin/runs",
         "parameters": [
           {
             "name": "X-Graphersal-Admin-Token",
@@ -232,7 +300,149 @@
             "schema": {
               "type": "string"
             },
-            "description": "The run administration's token, when the host set one (`--admin-runs-token`, `ContextBuilder::admin_runs(Some(token))`; `GET /api/info` `adminRuns.tokenRequired`). Missing or wrong: 403."
+            "description": "The run administration's token, when the host set one (`--admin-runs-token`, `ContextBuilder::admin_runs(Some(token))`; `GET /api/v1/info` `adminRuns.tokenRequired`). Missing or wrong: 403."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer",
+                            "description": "The registry's id of the run (for `POST /api/v1/admin/runs/cancel`)."
+                          },
+                          "client": {
+                            "type": "string",
+                            "description": "The client's key: `page:<X-Graphersal-Client>`, `mcp:<MCP session id>` (or `mcp`), `ai:<conversation>`."
+                          },
+                          "alias": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The client's own id of the run (a page's `runId`, an MCP request id)."
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "query",
+                              "gql",
+                              "layout",
+                              "tool",
+                              "other"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "queued",
+                              "running"
+                            ],
+                            "description": "`queued`: its job waits for the session; `running`: its job has started."
+                          },
+                          "cancelled": {
+                            "type": "boolean",
+                            "description": "Cancelled; it ends when it starts or at its next check."
+                          },
+                          "startedAtMs": {
+                            "type": "integer",
+                            "description": "When the run was registered, milliseconds since the Unix epoch."
+                          },
+                          "durationMs": {
+                            "type": "integer",
+                            "description": "Milliseconds since it was registered (waiting included)."
+                          },
+                          "text": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The first `textHeadChars` characters of the query text, when the run has one."
+                          },
+                          "identity": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The identity the host's request filter attached, if any."
+                          },
+                          "mount": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The mount path of the graph the run belongs to (`/db/<name>`), null at the root."
+                          }
+                        }
+                      }
+                    },
+                    "textHeadChars": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is missing or wrong, or the server is in allow-list mode.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The run administration is off (the default): `the run administration is off: start the server with --admin-runs`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/runs/cancel": {
+      "post": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Run administration: kill a run by id (off by default)",
+        "description": "EXPERIMENTAL, off by default (see `GET /api/v1/admin/runs`): cancels the run `id` whatever its client, an administrative act separate from a page's own `POST /api/v1/cancel`. A run still waiting for the session runs nothing, a running one stops at its next check; both are rolled back. `{cancelled}`: whether such a run was registered (an ended run answers false).",
+        "operationId": "postApiV1AdminRunsCancel",
+        "parameters": [
+          {
+            "name": "X-Graphersal-Admin-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The run administration's token, when the host set one (`--admin-runs-token`, `ContextBuilder::admin_runs(Some(token))`; `GET /api/v1/info` `adminRuns.tokenRequired`). Missing or wrong: 403."
           }
         ],
         "requestBody": {
@@ -248,7 +458,7 @@
                   "id": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "The run's `id` from `GET /api/admin/runs`."
+                    "description": "The run's `id` from `GET /api/v1/admin/runs`."
                   }
                 }
               }
@@ -307,14 +517,108 @@
         }
       }
     },
-    "/api/memory": {
+    "/api/admin/runs/cancel": {
+      "post": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Run administration: kill a run by id (off by default) (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/admin/runs/cancel` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/admin/runs/cancel`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/admin/runs/cancel>; rel=\"successor-version\"`. Call `/api/v1/admin/runs/cancel` instead.\n\nEXPERIMENTAL, off by default (see `GET /api/v1/admin/runs`): cancels the run `id` whatever its client, an administrative act separate from a page's own `POST /api/v1/cancel`. A run still waiting for the session runs nothing, a running one stops at its next check; both are rolled back. `{cancelled}`: whether such a run was registered (an ended run answers false).",
+        "operationId": "postApiAdminRunsCancel",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/admin/runs/cancel",
+        "parameters": [
+          {
+            "name": "X-Graphersal-Admin-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The run administration's token, when the host set one (`--admin-runs-token`, `ContextBuilder::admin_runs(Some(token))`; `GET /api/v1/info` `adminRuns.tokenRequired`). Missing or wrong: 403."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The run's `id` from `GET /api/v1/admin/runs`."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cancelled": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is missing or wrong, or the server is in allow-list mode.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The run administration is off (the default): `the run administration is off: start the server with --admin-runs`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/memory": {
       "get": {
         "tags": [
           "Graph"
         ],
         "summary": "Memory footprint",
         "description": "The graph's memory usage (`memoryUsage()`): structure, index and property bytes.",
-        "operationId": "getApiMemory",
+        "operationId": "getApiV1Memory",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -327,14 +631,37 @@
         }
       }
     },
-    "/api/memory/report": {
+    "/api/memory": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Memory footprint (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/memory` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/memory`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/memory>; rel=\"successor-version\"`. Call `/api/v1/memory` instead.\n\nThe graph's memory usage (`memoryUsage()`): structure, index and property bytes.",
+        "operationId": "getApiMemory",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/memory",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/memory/report": {
       "post": {
         "tags": [
           "Optimize"
         ],
         "summary": "Memory report",
         "description": "The memory report: one row per (element, label, property) with bytes, value types, size histogram, distinct strings, compression and index use; labels; the structure's totals. Read-only. `{ok: true, report}` or `{ok: false, error}`.",
-        "operationId": "postApiMemoryReport",
+        "operationId": "postApiV1MemoryReport",
         "requestBody": {
           "required": true,
           "content": {
@@ -390,14 +717,80 @@
         }
       }
     },
-    "/api/layer/diff": {
+    "/api/memory/report": {
+      "post": {
+        "tags": [
+          "Optimize"
+        ],
+        "summary": "Memory report (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/memory/report` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/memory/report`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/memory/report>; rel=\"successor-version\"`. Call `/api/v1/memory/report` instead.\n\nThe memory report: one row per (element, label, property) with bytes, value types, size histogram, distinct strings, compression and index use; labels; the structure's totals. Read-only. `{ok: true, report}` or `{ok: false, error}`.",
+        "operationId": "postApiMemoryReport",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/memory/report",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sample_every": {
+                    "type": "integer"
+                  },
+                  "max_elements": {
+                    "type": "integer"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "description": "The property rows and label rows kept, the largest (default 500 each)."
+                  },
+                  "max_rows": {
+                    "type": "integer"
+                  },
+                  "max_labels": {
+                    "type": "integer"
+                  },
+                  "path_depth": {
+                    "type": "integer"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "delta"
+                    ],
+                    "description": "`delta`: a layered graph's own elements only, the base as `shared_bytes`; the whole graph for any other storage (default `all`)."
+                  }
+                }
+              }
+            }
+          },
+          "description": "A spec; `{}` for a full walk with at most 500 rows per list (the rest counted in `rows_omitted`/`labels_omitted` with their bytes)."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/v1/layer/diff": {
       "post": {
         "tags": [
           "Graph"
         ],
         "summary": "Layer diff",
         "description": "What a layered graph (`--layer`, `--layer-store`) changed against its base: added, removed (with the base's values) and modified (base value -> layer value per property) vertices and edges, the form of the DSL's `g.layer_diff()` (snake_case keys). An empty diff on a graph without layers. Read-only. `{ok: true, diff: {added, removed, modified, truncated}}` or `{ok: false, error}`.",
-        "operationId": "postApiLayerDiff",
+        "operationId": "postApiV1LayerDiff",
         "requestBody": {
           "required": true,
           "content": {
@@ -467,14 +860,94 @@
         }
       }
     },
-    "/api/layer/reset": {
+    "/api/layer/diff": {
+      "post": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Layer diff (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/layer/diff` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/layer/diff`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/layer/diff>; rel=\"successor-version\"`. Call `/api/v1/layer/diff` instead.\n\nWhat a layered graph (`--layer`, `--layer-store`) changed against its base: added, removed (with the base's values) and modified (base value -> layer value per property) vertices and edges, the form of the DSL's `g.layer_diff()` (snake_case keys). An empty diff on a graph without layers. Read-only. `{ok: true, diff: {added, removed, modified, truncated}}` or `{ok: false, error}`.",
+        "operationId": "postApiLayerDiff",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/layer/diff",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kinds": {
+                    "description": "`vertex`, `edge` or a non-empty list of them (default both).",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "vertex",
+                          "edge"
+                        ]
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "vertex",
+                            "edge"
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "labels": {
+                    "description": "A label or a list of labels: an element matches with any label of its base or layer label set (`[]` matches nothing).",
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The entries of the three lists together; `truncated` says when more exist."
+                  }
+                }
+              }
+            }
+          },
+          "description": "A spec; `{}` for the whole diff."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/v1/layer/reset": {
       "post": {
         "tags": [
           "Graph"
         ],
         "summary": "Discard a layer's changes",
         "description": "Discards every change the served layer (`--layer`, `--layer-store`) made over its base (data, schema, catalog) in ONE commit (journaled on a layer store); the base is never written, the layer is served on, now equal to its base. No body. `{ok: true, reset: {added, modified, removed: {vertices, edges}, schema, definitions}, info}` (what was discarded, the new graph info) or `{ok: false, error}` (not a layer, a read-only graph). A writing route: refused on a read-only request.",
-        "operationId": "postApiLayerReset",
+        "operationId": "postApiV1LayerReset",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -487,14 +960,37 @@
         }
       }
     },
-    "/api/workload": {
+    "/api/layer/reset": {
+      "post": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Discard a layer's changes (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/layer/reset` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/layer/reset`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/layer/reset>; rel=\"successor-version\"`. Call `/api/v1/layer/reset` instead.\n\nDiscards every change the served layer (`--layer`, `--layer-store`) made over its base (data, schema, catalog) in ONE commit (journaled on a layer store); the base is never written, the layer is served on, now equal to its base. No body. `{ok: true, reset: {added, modified, removed: {vertices, edges}, schema, definitions}, info}` (what was discarded, the new graph info) or `{ok: false, error}` (not a layer, a read-only graph). A writing route: refused on a read-only request.",
+        "operationId": "postApiLayerReset",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/layer/reset",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workload": {
       "get": {
         "tags": [
           "Optimize"
         ],
         "summary": "Workload statistics",
         "description": "The workload statistics of the served graph: `{level, queries, properties, locks, jobs}` (level `off` outside a store), each row per channel with the windows `last_hour`, `last_two_days`, `last_ninety_days`. With `history` every row carries `history: [{start, count, failed, items, total_micros, max_micros}]` of that tier (an unknown tier is a 422).",
-        "operationId": "getApiWorkload",
+        "operationId": "getApiV1Workload",
         "parameters": [
           {
             "name": "history",
@@ -526,14 +1022,56 @@
         }
       }
     },
-    "/api/journal": {
+    "/api/workload": {
+      "get": {
+        "tags": [
+          "Optimize"
+        ],
+        "summary": "Workload statistics (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/workload` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/workload`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/workload>; rel=\"successor-version\"`. Call `/api/v1/workload` instead.\n\nThe workload statistics of the served graph: `{level, queries, properties, locks, jobs}` (level `off` outside a store), each row per channel with the windows `last_hour`, `last_two_days`, `last_ninety_days`. With `history` every row carries `history: [{start, count, failed, items, total_micros, max_micros}]` of that tier (an unknown tier is a 422).",
+        "operationId": "getApiWorkload",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/workload",
+        "parameters": [
+          {
+            "name": "history",
+            "in": "query",
+            "required": false,
+            "description": "A tier of buckets to add: minutes, hours or days.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "minutes",
+                "hours",
+                "days"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/journal": {
       "get": {
         "tags": [
           "Store"
         ],
         "summary": "System journal",
         "description": "One page of the served graph's system journal (book page \"System Journal\"): `{records, next_after, next_before?, truncated, more, notes}`, each record `{seq, origin: {id, name}, origin_seq, time, level, source, kind, message, op?, parent?, commit?, principal?, fields}`, oldest first. Page with `after` = the previous `next_after`. With `newest_first=true` the page holds the NEWEST matching records, newest first, and `next_before`: page backwards with `before` = the previous `next_before`, follow new records with `after` = `next_after`. A bad parameter is a 422.",
-        "operationId": "getApiJournal",
+        "operationId": "getApiV1Journal",
         "parameters": [
           {
             "name": "after",
@@ -660,14 +1198,151 @@
         }
       }
     },
-    "/api/schema/infer": {
+    "/api/journal": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "System journal (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/journal` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/journal`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/journal>; rel=\"successor-version\"`. Call `/api/v1/journal` instead.\n\nOne page of the served graph's system journal (book page \"System Journal\"): `{records, next_after, next_before?, truncated, more, notes}`, each record `{seq, origin: {id, name}, origin_seq, time, level, source, kind, message, op?, parent?, commit?, principal?, fields}`, oldest first. Page with `after` = the previous `next_after`. With `newest_first=true` the page holds the NEWEST matching records, newest first, and `next_before`: page backwards with `before` = the previous `next_before`, follow new records with `after` = `next_after`. A bad parameter is a 422.",
+        "operationId": "getApiJournal",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/journal",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Only records after this seq (the previous page's `next_after`).",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "Only records before this seq (with `newest_first`: the previous page's `next_before`).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "newest_first",
+            "in": "query",
+            "required": false,
+            "description": "`true`: the newest matching records, newest first (the page then has `next_before`).",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "description": "Only this level and the more severe ones.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "error",
+                "warn",
+                "notice",
+                "info"
+              ]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Only records at or after this time: RFC 3339 with a zone, or microseconds since the Unix epoch.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "description": "Only records before this time.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "description": "Only this source and the ones below it (`store` matches `store.backup`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Only records of this kind.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "op",
+            "in": "query",
+            "required": false,
+            "description": "Only records of this operation.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "required": false,
+            "description": "Only records of this instance id (a UUID).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "At most this many records (default 1000, at most 10000).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/schema/infer": {
       "get": {
         "tags": [
           "Schema"
         ],
         "summary": "Infer a schema",
         "description": "A schema inferred from the data (nothing stored).",
-        "operationId": "getApiSchemaInfer",
+        "operationId": "getApiV1SchemaInfer",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -680,14 +1355,37 @@
         }
       }
     },
-    "/api/schema/view": {
+    "/api/schema/infer": {
+      "get": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Infer a schema (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/schema/infer` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/schema/infer`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/schema/infer>; rel=\"successor-version\"`. Call `/api/v1/schema/infer` instead.\n\nA schema inferred from the data (nothing stored).",
+        "operationId": "getApiSchemaInfer",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/schema/infer",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/schema/view": {
       "post": {
         "tags": [
           "Schema"
         ],
         "summary": "Views of a draft schema",
         "description": "The schema views of the given schema with the graph's label counts, `source: \"given\"`; nothing stored.",
-        "operationId": "postApiSchemaView",
+        "operationId": "postApiV1SchemaView",
         "requestBody": {
           "required": false,
           "content": {
@@ -712,14 +1410,49 @@
         }
       }
     },
-    "/api/schema/set": {
+    "/api/schema/view": {
+      "post": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Views of a draft schema (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/schema/view` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/schema/view`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/schema/view>; rel=\"successor-version\"`. Call `/api/v1/schema/view` instead.\n\nThe schema views of the given schema with the graph's label counts, `source: \"given\"`; nothing stored.",
+        "operationId": "postApiSchemaView",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/schema/view",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "description": "A schema (the schema format)."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/v1/schema/set": {
       "post": {
         "tags": [
           "Schema"
         ],
         "summary": "Store a schema",
         "description": "Stores the schema, validated against the data (422 with the violations).",
-        "operationId": "postApiSchemaSet",
+        "operationId": "postApiV1SchemaSet",
         "parameters": [
           {
             "name": "mode",
@@ -766,14 +1499,71 @@
         }
       }
     },
-    "/api/schema/patch": {
+    "/api/schema/set": {
+      "post": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Store a schema (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/schema/set` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/schema/set`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/schema/set>; rel=\"successor-version\"`. Call `/api/v1/schema/set` instead.\n\nStores the schema, validated against the data (422 with the violations).",
+        "operationId": "postApiSchemaSet",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/schema/set",
+        "parameters": [
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "description": "Replaces the schema's mode.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "none"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "description": "A schema."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/schema/patch": {
       "post": {
         "tags": [
           "Schema"
         ],
         "summary": "Patch the schema",
         "description": "Applies a JSON Merge Patch (RFC 7396) to the stored schema.",
-        "operationId": "postApiSchemaPatch",
+        "operationId": "postApiV1SchemaPatch",
         "requestBody": {
           "required": false,
           "content": {
@@ -804,14 +1594,126 @@
         }
       }
     },
-    "/api/schema/validate": {
+    "/api/schema/patch": {
+      "post": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Patch the schema (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/schema/patch` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/schema/patch`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/schema/patch>; rel=\"successor-version\"`. Call `/api/v1/schema/patch` instead.\n\nApplies a JSON Merge Patch (RFC 7396) to the stored schema.",
+        "operationId": "postApiSchemaPatch",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/schema/patch",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "description": "A JSON Merge Patch."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/schema/validate": {
       "post": {
         "tags": [
           "Schema"
         ],
         "summary": "Validate a schema",
         "description": "Validates a schema against the data; changes nothing.",
+        "operationId": "postApiV1SchemaValidate",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/schema/validate": {
+      "post": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Validate a schema (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/schema/validate` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/schema/validate`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/schema/validate>; rel=\"successor-version\"`. Call `/api/v1/schema/validate` instead.\n\nValidates a schema against the data; changes nothing.",
         "operationId": "postApiSchemaValidate",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/schema/validate",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/schema/validate-patch": {
+      "post": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Validate a schema patch",
+        "description": "Validates the stored schema with a patch applied; changes nothing.",
+        "operationId": "postApiV1SchemaValidatePatch",
         "requestBody": {
           "required": false,
           "content": {
@@ -843,9 +1745,46 @@
         "tags": [
           "Schema"
         ],
-        "summary": "Validate a schema patch",
-        "description": "Validates the stored schema with a patch applied; changes nothing.",
+        "summary": "Validate a schema patch (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/schema/validate-patch` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/schema/validate-patch`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/schema/validate-patch>; rel=\"successor-version\"`. Call `/api/v1/schema/validate-patch` instead.\n\nValidates the stored schema with a patch applied; changes nothing.",
         "operationId": "postApiSchemaValidatePatch",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/schema/validate-patch",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/schema/diff": {
+      "post": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Diff a schema",
+        "description": "The differences between the stored schema and the given one.",
+        "operationId": "postApiV1SchemaDiff",
         "requestBody": {
           "required": false,
           "content": {
@@ -877,9 +1816,12 @@
         "tags": [
           "Schema"
         ],
-        "summary": "Diff a schema",
-        "description": "The differences between the stored schema and the given one.",
+        "summary": "Diff a schema (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/schema/diff` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/schema/diff`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/schema/diff>; rel=\"successor-version\"`. Call `/api/v1/schema/diff` instead.\n\nThe differences between the stored schema and the given one.",
         "operationId": "postApiSchemaDiff",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/schema/diff",
         "requestBody": {
           "required": false,
           "content": {
@@ -906,14 +1848,14 @@
         }
       }
     },
-    "/api/queries/define": {
+    "/api/v1/queries/define": {
       "post": {
         "tags": [
           "Catalog"
         ],
         "summary": "Define a saved query",
         "description": "`{ok: true, query}` or `{ok: false, errors}` (always 200); `replaces` renames in the same commit.",
-        "operationId": "postApiQueriesDefine",
+        "operationId": "postApiV1QueriesDefine",
         "requestBody": {
           "required": true,
           "content": {
@@ -973,14 +1915,84 @@
         }
       }
     },
-    "/api/queries/drop": {
+    "/api/queries/define": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Define a saved query (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/queries/define` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/queries/define`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/queries/define>; rel=\"successor-version\"`. Call `/api/v1/queries/define` instead.\n\n`{ok: true, query}` or `{ok: false, errors}` (always 200); `replaces` renames in the same commit.",
+        "operationId": "postApiQueriesDefine",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/queries/define",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "folder": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "language": {
+                    "type": "string",
+                    "enum": [
+                      "rhai",
+                      "gql"
+                    ]
+                  },
+                  "params": {
+                    "type": "array"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "replaces": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "body"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/queries/drop": {
       "post": {
         "tags": [
           "Catalog"
         ],
         "summary": "Drop a saved query",
         "description": "`{dropped}`.",
-        "operationId": "postApiQueriesDrop",
+        "operationId": "postApiV1QueriesDrop",
         "requestBody": {
           "required": true,
           "content": {
@@ -1020,14 +2032,64 @@
         }
       }
     },
-    "/api/queries/move": {
+    "/api/queries/drop": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Drop a saved query (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/queries/drop` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/queries/drop`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/queries/drop>; rel=\"successor-version\"`. Call `/api/v1/queries/drop` instead.\n\n`{dropped}`.",
+        "operationId": "postApiQueriesDrop",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/queries/drop",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/queries/move": {
       "post": {
         "tags": [
           "Catalog"
         ],
         "summary": "Move a saved query",
         "description": "The moved entry.",
-        "operationId": "postApiQueriesMove",
+        "operationId": "postApiV1QueriesMove",
         "requestBody": {
           "required": true,
           "content": {
@@ -1070,14 +2132,67 @@
         }
       }
     },
-    "/api/catalog/export": {
+    "/api/queries/move": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Move a saved query (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/queries/move` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/queries/move`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/queries/move>; rel=\"successor-version\"`. Call `/api/v1/queries/move` instead.\n\nThe moved entry.",
+        "operationId": "postApiQueriesMove",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/queries/move",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "folder": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/export": {
       "get": {
         "tags": [
           "Catalog"
         ],
         "summary": "Export the catalog",
         "description": "The catalog file `{\"definitions\": [..]}` (every kind).",
-        "operationId": "getApiCatalogExport",
+        "operationId": "getApiV1CatalogExport",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -1090,14 +2205,37 @@
         }
       }
     },
-    "/api/catalog/load": {
+    "/api/catalog/export": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Export the catalog (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/catalog/export` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/catalog/export`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/catalog/export>; rel=\"successor-version\"`. Call `/api/v1/catalog/export` instead.\n\nThe catalog file `{\"definitions\": [..]}` (every kind).",
+        "operationId": "getApiCatalogExport",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/catalog/export",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/catalog/load": {
       "post": {
         "tags": [
           "Catalog"
         ],
         "summary": "Load a catalog file",
         "description": "Stores a catalog file in one commit: `{loaded, graph}`. With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) a catalog with a job that writes outside the root is refused with 403 and nothing is loaded.",
-        "operationId": "postApiCatalogLoad",
+        "operationId": "postApiV1CatalogLoad",
         "parameters": [
           {
             "name": "replace",
@@ -1149,14 +2287,76 @@
         }
       }
     },
-    "/api/compression": {
+    "/api/catalog/load": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Load a catalog file (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/catalog/load` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/catalog/load`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/catalog/load>; rel=\"successor-version\"`. Call `/api/v1/catalog/load` instead.\n\nStores a catalog file in one commit: `{loaded, graph}`. With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) a catalog with a job that writes outside the root is refused with 403 and nothing is loaded.",
+        "operationId": "postApiCatalogLoad",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/catalog/load",
+        "parameters": [
+          {
+            "name": "replace",
+            "in": "query",
+            "required": false,
+            "description": "true: drop the definitions the file does not have.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "description": "A catalog file."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "description": "With a file root (`ContextBuilder::file_root`, EXPERIMENTAL): the catalog holds a job that writes outside the root (a stored job path must be absolute and inside the root); nothing is loaded: `nothing was loaded: job '<name>' writes '<path>' (<reason>); stored job paths must be absolute, and paths must lie inside the server's file root`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/compression": {
       "get": {
         "tags": [
           "Catalog"
         ],
         "summary": "Compression rules",
         "description": "The compression rules with their stats.",
-        "operationId": "getApiCompression",
+        "operationId": "getApiV1Compression",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -1169,14 +2369,37 @@
         }
       }
     },
-    "/api/compression/define": {
+    "/api/compression": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Compression rules (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/compression` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/compression`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/compression>; rel=\"successor-version\"`. Call `/api/v1/compression` instead.\n\nThe compression rules with their stats.",
+        "operationId": "getApiCompression",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/compression",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/compression/define": {
       "post": {
         "tags": [
           "Catalog"
         ],
         "summary": "Define a compression rule",
         "description": "`{ok: true, rule}` or `{ok: false, errors}` (always 200).",
-        "operationId": "postApiCompressionDefine",
+        "operationId": "postApiV1CompressionDefine",
         "requestBody": {
           "required": true,
           "content": {
@@ -1236,14 +2459,84 @@
         }
       }
     },
-    "/api/compression/estimate": {
+    "/api/compression/define": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Define a compression rule (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/compression/define` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/compression/define`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/compression/define>; rel=\"successor-version\"`. Call `/api/v1/compression/define` instead.\n\n`{ok: true, rule}` or `{ok: false, errors}` (always 200).",
+        "operationId": "postApiCompressionDefine",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/compression/define",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "element": {
+                    "type": "string"
+                  },
+                  "codec": {
+                    "type": "string"
+                  },
+                  "minBytes": {
+                    "type": "integer"
+                  },
+                  "dictionary": {
+                    "type": "boolean"
+                  },
+                  "replaces": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "label",
+                  "path"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/compression/estimate": {
       "post": {
         "tags": [
           "Catalog"
         ],
         "summary": "Estimate compression",
         "description": "What candidate rules would save on the current data; changes nothing. `{ok: true, estimate}` or `{ok: false, errors}`.",
-        "operationId": "postApiCompressionEstimate",
+        "operationId": "postApiV1CompressionEstimate",
         "requestBody": {
           "required": true,
           "content": {
@@ -1291,14 +2584,72 @@
         }
       }
     },
-    "/api/compression/drop-many": {
+    "/api/compression/estimate": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Estimate compression (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/compression/estimate` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/compression/estimate`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/compression/estimate>; rel=\"successor-version\"`. Call `/api/v1/compression/estimate` instead.\n\nWhat candidate rules would save on the current data; changes nothing. `{ok: true, estimate}` or `{ok: false, errors}`.",
+        "operationId": "postApiCompressionEstimate",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/compression/estimate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "element": {
+                    "type": "string"
+                  },
+                  "codec": {},
+                  "minBytes": {
+                    "type": "integer"
+                  },
+                  "dictionary": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "label",
+                  "path"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/v1/compression/drop-many": {
       "post": {
         "tags": [
           "Catalog"
         ],
         "summary": "Drop several compression rules in one commit",
         "description": "`{dropped}`: how many; a name not stored is skipped.",
-        "operationId": "postApiCompressionDropMany",
+        "operationId": "postApiV1CompressionDropMany",
         "requestBody": {
           "required": true,
           "content": {
@@ -1341,14 +2692,164 @@
         }
       }
     },
-    "/api/compression/drop": {
+    "/api/compression/drop-many": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Drop several compression rules in one commit (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/compression/drop-many` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/compression/drop-many`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/compression/drop-many>; rel=\"successor-version\"`. Call `/api/v1/compression/drop-many` instead.\n\n`{dropped}`: how many; a name not stored is skipped.",
+        "operationId": "postApiCompressionDropMany",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/compression/drop-many",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "names"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/compression/drop": {
       "post": {
         "tags": [
           "Catalog"
         ],
         "summary": "Drop a compression rule",
         "description": "`{dropped}`.",
+        "operationId": "postApiV1CompressionDrop",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/compression/drop": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Drop a compression rule (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/compression/drop` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/compression/drop`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/compression/drop>; rel=\"successor-version\"`. Call `/api/v1/compression/drop` instead.\n\n`{dropped}`.",
         "operationId": "postApiCompressionDrop",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/compression/drop",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/compression/recompress": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Recompress",
+        "description": "The rule's entry after a new dictionary and re-encode (422 when there is none).",
+        "operationId": "postApiV1CompressionRecompress",
         "requestBody": {
           "required": true,
           "content": {
@@ -1393,9 +2894,12 @@
         "tags": [
           "Catalog"
         ],
-        "summary": "Recompress",
-        "description": "The rule's entry after a new dictionary and re-encode (422 when there is none).",
+        "summary": "Recompress (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/compression/recompress` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/compression/recompress`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/compression/recompress>; rel=\"successor-version\"`. Call `/api/v1/compression/recompress` instead.\n\nThe rule's entry after a new dictionary and re-encode (422 when there is none).",
         "operationId": "postApiCompressionRecompress",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/compression/recompress",
         "requestBody": {
           "required": true,
           "content": {
@@ -1435,14 +2939,14 @@
         }
       }
     },
-    "/api/indexes": {
+    "/api/v1/indexes": {
       "get": {
         "tags": [
           "Catalog"
         ],
         "summary": "Property indexes",
         "description": "The property indexes with their stats.",
-        "operationId": "getApiIndexes",
+        "operationId": "getApiV1Indexes",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -1455,14 +2959,37 @@
         }
       }
     },
-    "/api/indexes/create": {
+    "/api/indexes": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Property indexes (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/indexes` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/indexes`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/indexes>; rel=\"successor-version\"`. Call `/api/v1/indexes` instead.\n\nThe property indexes with their stats.",
+        "operationId": "getApiIndexes",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/indexes",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/indexes/create": {
       "post": {
         "tags": [
           "Catalog"
         ],
         "summary": "Create a property index",
         "description": "`{ok: true, index}` or `{ok: false, errors}` (always 200).",
-        "operationId": "postApiIndexesCreate",
+        "operationId": "postApiV1IndexesCreate",
         "requestBody": {
           "required": true,
           "content": {
@@ -1515,14 +3042,77 @@
         }
       }
     },
-    "/api/indexes/drop": {
+    "/api/indexes/create": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Create a property index (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/indexes/create` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/indexes/create`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/indexes/create>; rel=\"successor-version\"`. Call `/api/v1/indexes/create` instead.\n\n`{ok: true, index}` or `{ok: false, errors}` (always 200).",
+        "operationId": "postApiIndexesCreate",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/indexes/create",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "element": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "transform": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "key"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/indexes/drop": {
       "post": {
         "tags": [
           "Catalog"
         ],
         "summary": "Drop a property index",
         "description": "`{dropped}`.",
-        "operationId": "postApiIndexesDrop",
+        "operationId": "postApiV1IndexesDrop",
         "requestBody": {
           "required": true,
           "content": {
@@ -1562,14 +3152,64 @@
         }
       }
     },
-    "/api/jobs": {
+    "/api/indexes/drop": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Drop a property index (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/indexes/drop` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/indexes/drop`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/indexes/drop>; rel=\"successor-version\"`. Call `/api/v1/indexes/drop` instead.\n\n`{dropped}`.",
+        "operationId": "postApiIndexesDrop",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/indexes/drop",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/jobs": {
       "get": {
         "tags": [
           "Jobs"
         ],
         "summary": "Scheduled jobs",
         "description": "`{timeZone, store, jobs}`: the system jobs, then the jobs of users, each with schedule, enabled, nextAt, last run, run counts, `scheduled`/`reason`; a user job with action, args, path and effects.",
-        "operationId": "getApiJobs",
+        "operationId": "getApiV1Jobs",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -1582,14 +3222,37 @@
         }
       }
     },
-    "/api/jobs/define": {
+    "/api/jobs": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Scheduled jobs (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/jobs` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/jobs`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/jobs>; rel=\"successor-version\"`. Call `/api/v1/jobs` instead.\n\n`{timeZone, store, jobs}`: the system jobs, then the jobs of users, each with schedule, enabled, nextAt, last run, run counts, `scheduled`/`reason`; a user job with action, args, path and effects.",
+        "operationId": "getApiJobs",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/jobs",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/define": {
       "post": {
         "tags": [
           "Jobs"
         ],
         "summary": "Define a job",
         "description": "Defines or replaces a job of a user: `{ok: true, job}` or `{ok: false, errors}` (always 200). With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) a backup job's `path` is resolved under the root (a relative path is relative to the root; `..` and symbolic links are resolved) and the job stores the resolved path; a path that leaves the root is refused in `{ok: false, errors}` (still 200).",
-        "operationId": "postApiJobsDefine",
+        "operationId": "postApiV1JobsDefine",
         "requestBody": {
           "required": true,
           "content": {
@@ -1663,14 +3326,98 @@
         }
       }
     },
-    "/api/jobs/drop": {
+    "/api/jobs/define": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Define a job (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/jobs/define` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/jobs/define`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/jobs/define>; rel=\"successor-version\"`. Call `/api/v1/jobs/define` instead.\n\nDefines or replaces a job of a user: `{ok: true, job}` or `{ok: false, errors}` (always 200). With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) a backup job's `path` is resolved under the root (a relative path is relative to the root; `..` and symbolic links are resolved) and the job stores the resolved path; a path that leaves the root is refused in `{ok: false, errors}` (still 200).",
+        "operationId": "postApiJobsDefine",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/jobs/define",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "schedule": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "query",
+                      "checkpoint",
+                      "backup"
+                    ]
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "type": "object"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "timeout_ms": {
+                    "type": "integer"
+                  },
+                  "memory_limit": {
+                    "type": "integer"
+                  },
+                  "run_on": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "schedule",
+                  "action"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/drop": {
       "post": {
         "tags": [
           "Jobs"
         ],
         "summary": "Drop a job",
         "description": "`{dropped}`.",
-        "operationId": "postApiJobsDrop",
+        "operationId": "postApiV1JobsDrop",
         "requestBody": {
           "required": true,
           "content": {
@@ -1710,14 +3457,64 @@
         }
       }
     },
-    "/api/jobs/enable": {
+    "/api/jobs/drop": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Drop a job (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/jobs/drop` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/jobs/drop`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/jobs/drop>; rel=\"successor-version\"`. Call `/api/v1/jobs/drop` instead.\n\n`{dropped}`.",
+        "operationId": "postApiJobsDrop",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/jobs/drop",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/enable": {
       "post": {
         "tags": [
           "Jobs"
         ],
         "summary": "Switch a job",
         "description": "Switches a job on or off: its entry.",
-        "operationId": "postApiJobsEnable",
+        "operationId": "postApiV1JobsEnable",
         "requestBody": {
           "required": true,
           "content": {
@@ -1761,14 +3558,68 @@
         }
       }
     },
-    "/api/jobs/schedule": {
+    "/api/jobs/enable": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Switch a job (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/jobs/enable` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/jobs/enable`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/jobs/enable>; rel=\"successor-version\"`. Call `/api/v1/jobs/enable` instead.\n\nSwitches a job on or off: its entry.",
+        "operationId": "postApiJobsEnable",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/jobs/enable",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "enabled"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/schedule": {
       "post": {
         "tags": [
           "Jobs"
         ],
         "summary": "Schedule a system job",
         "description": "A system job's schedule (`null`: its built-in one): its entry.",
-        "operationId": "postApiJobsSchedule",
+        "operationId": "postApiV1JobsSchedule",
         "requestBody": {
           "required": true,
           "content": {
@@ -1814,14 +3665,70 @@
         }
       }
     },
-    "/api/jobs/run": {
+    "/api/jobs/schedule": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Schedule a system job (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/jobs/schedule` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/jobs/schedule`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/jobs/schedule>; rel=\"successor-version\"`. Call `/api/v1/jobs/schedule` instead.\n\nA system job's schedule (`null`: its built-in one): its entry.",
+        "operationId": "postApiJobsSchedule",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/jobs/schedule",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "schedule": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/run": {
       "post": {
         "tags": [
           "Jobs"
         ],
         "summary": "Run a job now",
         "description": "Runs a job now and answers when it has finished: its entry (`last` = this run). Other requests are served meanwhile; 422 while the job or another job of its type runs.",
-        "operationId": "postApiJobsRun",
+        "operationId": "postApiV1JobsRun",
         "requestBody": {
           "required": true,
           "content": {
@@ -1861,14 +3768,64 @@
         }
       }
     },
-    "/api/jobs/history": {
+    "/api/jobs/run": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Run a job now (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/jobs/run` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/jobs/run`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/jobs/run>; rel=\"successor-version\"`. Call `/api/v1/jobs/run` instead.\n\nRuns a job now and answers when it has finished: its entry (`last` = this run). Other requests are served meanwhile; 422 while the job or another job of its type runs.",
+        "operationId": "postApiJobsRun",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/jobs/run",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/history": {
       "get": {
         "tags": [
           "Jobs"
         ],
         "summary": "Job run history",
         "description": "`{tier, buckets}`: the job's runs per minute, hour or day.",
-        "operationId": "getApiJobsHistory",
+        "operationId": "getApiV1JobsHistory",
         "parameters": [
           {
             "name": "name",
@@ -1909,14 +3866,65 @@
         }
       }
     },
-    "/api/advise": {
+    "/api/jobs/history": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Job run history (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/jobs/history` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/jobs/history`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/jobs/history>; rel=\"successor-version\"`. Call `/api/v1/jobs/history` instead.\n\n`{tier, buckets}`: the job's runs per minute, hour or day.",
+        "operationId": "getApiJobsHistory",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/jobs/history",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The job's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tier",
+            "in": "query",
+            "required": false,
+            "description": "minutes (default), hours or days.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "minutes",
+                "hours",
+                "days"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/advise": {
       "post": {
         "tags": [
           "Optimize"
         ],
         "summary": "Storage advice",
         "description": "The storage advisor's recommendations (create or drop an index, add or drop a compression rule), each with evidence, cost, memory effect, impact (ordered by it), confidence and its command; `dismissed` and `applied` outcomes. Read-only. `{ok: true, advice}` or `{ok: false, error}`.",
-        "operationId": "postApiAdvise",
+        "operationId": "postApiV1Advise",
         "requestBody": {
           "required": true,
           "content": {
@@ -1981,14 +3989,89 @@
         }
       }
     },
-    "/api/advise/apply": {
+    "/api/advise": {
+      "post": {
+        "tags": [
+          "Optimize"
+        ],
+        "summary": "Storage advice (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/advise` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/advise`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/advise>; rel=\"successor-version\"`. Call `/api/v1/advise` instead.\n\nThe storage advisor's recommendations (create or drop an index, add or drop a compression rule), each with evidence, cost, memory effect, impact (ordered by it), confidence and its command; `dismissed` and `applied` outcomes. Read-only. `{ok: true, advice}` or `{ok: false, error}`.",
+        "operationId": "postApiAdvise",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/advise",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "everything": {
+                    "type": "boolean"
+                  },
+                  "min_filter_runs": {
+                    "type": "integer"
+                  },
+                  "min_index_elements": {
+                    "type": "integer"
+                  },
+                  "min_observed_days": {
+                    "type": "integer"
+                  },
+                  "min_compression_bytes": {
+                    "type": "integer"
+                  },
+                  "min_saving_bytes": {
+                    "type": "integer"
+                  },
+                  "min_saving_percent": {
+                    "type": "integer"
+                  },
+                  "hot_reads": {
+                    "type": "integer"
+                  },
+                  "max_estimates": {
+                    "type": "integer"
+                  },
+                  "min_dedup_saving_bytes": {
+                    "type": "integer"
+                  },
+                  "dedup_distinct_ratio": {
+                    "type": "integer"
+                  },
+                  "max_dedup_estimates": {
+                    "type": "integer"
+                  }
+                },
+                "description": "The advisor's thresholds; `{}`: the defaults, `everything: true`: every candidate."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/v1/advise/apply": {
       "post": {
         "tags": [
           "Optimize"
         ],
         "summary": "Apply one or several recommendations",
         "description": "Recomputes the advice for `spec`, finds `id` and runs its catalog command (one commit): `{ok: true, id, kind, result}` or `{ok: false, error}`. With `ids` instead of `id`: applies every recommendation named in ONE commit (all new compression rules in one pass over the data), all or nothing: `{ok: true, applied: [{id, kind, title, memory_bytes}], memory_bytes}` or `{ok: false, error}`.",
-        "operationId": "postApiAdviseApply",
+        "operationId": "postApiV1AdviseApply",
         "requestBody": {
           "required": true,
           "content": {
@@ -2062,14 +4145,98 @@
         }
       }
     },
-    "/api/advise/dismiss": {
+    "/api/advise/apply": {
+      "post": {
+        "tags": [
+          "Optimize"
+        ],
+        "summary": "Apply one or several recommendations (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/advise/apply` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/advise/apply`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/advise/apply>; rel=\"successor-version\"`. Call `/api/v1/advise/apply` instead.\n\nRecomputes the advice for `spec`, finds `id` and runs its catalog command (one commit): `{ok: true, id, kind, result}` or `{ok: false, error}`. With `ids` instead of `id`: applies every recommendation named in ONE commit (all new compression rules in one pass over the data), all or nothing: `{ok: true, applied: [{id, kind, title, memory_bytes}], memory_bytes}` or `{ok: false, error}`.",
+        "operationId": "postApiAdviseApply",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/advise/apply",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Several recommendation ids, applied in one commit (instead of `id`)."
+                  },
+                  "spec": {
+                    "type": "object",
+                    "properties": {
+                      "everything": {
+                        "type": "boolean"
+                      },
+                      "min_filter_runs": {
+                        "type": "integer"
+                      },
+                      "min_index_elements": {
+                        "type": "integer"
+                      },
+                      "min_observed_days": {
+                        "type": "integer"
+                      },
+                      "min_compression_bytes": {
+                        "type": "integer"
+                      },
+                      "min_saving_bytes": {
+                        "type": "integer"
+                      },
+                      "min_saving_percent": {
+                        "type": "integer"
+                      },
+                      "hot_reads": {
+                        "type": "integer"
+                      },
+                      "max_estimates": {
+                        "type": "integer"
+                      }
+                    },
+                    "description": "The advisor's thresholds; `{}`: the defaults, `everything: true`: every candidate."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/advise/dismiss": {
       "post": {
         "tags": [
           "Optimize"
         ],
         "summary": "Dismiss a recommendation",
         "description": "Hides it for `days` (without: for good); kept in the store's workload sidecar. `{ok}`.",
-        "operationId": "postApiAdviseDismiss",
+        "operationId": "postApiV1AdviseDismiss",
         "requestBody": {
           "required": true,
           "content": {
@@ -2109,14 +4276,64 @@
         }
       }
     },
-    "/api/advise/restore": {
+    "/api/advise/dismiss": {
+      "post": {
+        "tags": [
+          "Optimize"
+        ],
+        "summary": "Dismiss a recommendation (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/advise/dismiss` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/advise/dismiss`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/advise/dismiss>; rel=\"successor-version\"`. Call `/api/v1/advise/dismiss` instead.\n\nHides it for `days` (without: for good); kept in the store's workload sidecar. `{ok}`.",
+        "operationId": "postApiAdviseDismiss",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/advise/dismiss",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "days": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/advise/restore": {
       "post": {
         "tags": [
           "Optimize"
         ],
         "summary": "Restore a recommendation",
         "description": "Lists a dismissed recommendation again. `{ok}`.",
-        "operationId": "postApiAdviseRestore",
+        "operationId": "postApiV1AdviseRestore",
         "requestBody": {
           "required": true,
           "content": {
@@ -2153,14 +4370,61 @@
         }
       }
     },
-    "/api/export": {
+    "/api/advise/restore": {
+      "post": {
+        "tags": [
+          "Optimize"
+        ],
+        "summary": "Restore a recommendation (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/advise/restore` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/advise/restore`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/advise/restore>; rel=\"successor-version\"`. Call `/api/v1/advise/restore` instead.\n\nLists a dismissed recommendation again. `{ok}`.",
+        "operationId": "postApiAdviseRestore",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/advise/restore",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/export": {
       "get": {
         "tags": [
           "Files"
         ],
         "summary": "Download the graph",
         "description": "The graph as GraphSON (`.json`), GraphML or a packed snapshot (`gsnap`, binary).",
-        "operationId": "getApiExport",
+        "operationId": "getApiV1Export",
         "parameters": [
           {
             "name": "format",
@@ -2198,14 +4462,62 @@
         }
       }
     },
-    "/api/save": {
+    "/api/export": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Download the graph (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/export` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/export`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/export>; rel=\"successor-version\"`. Call `/api/v1/export` instead.\n\nThe graph as GraphSON (`.json`), GraphML or a packed snapshot (`gsnap`, binary).",
+        "operationId": "getApiExport",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/export",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "description": "graphson, graphml or gsnap.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "graphson",
+                "graphml",
+                "gsnap"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file (binary for gsnap).",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/v1/save": {
       "post": {
         "tags": [
           "Files"
         ],
         "summary": "Save to the source file",
         "description": "Writes the graph back to its `--graph` file (and the schema to `--schema`): `{path, format, bytes, warnings, schemaPath?, warning?}`.",
-        "operationId": "postApiSave",
+        "operationId": "postApiV1Save",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -2224,14 +4536,86 @@
         }
       }
     },
-    "/api/store": {
+    "/api/save": {
+      "post": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Save to the source file (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/save` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/save`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/save>; rel=\"successor-version\"`. Call `/api/v1/save` instead.\n\nWrites the graph back to its `--graph` file (and the schema to `--schema`): `{path, format, bytes, warnings, schemaPath?, warning?}`.",
+        "operationId": "postApiSave",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/save",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/store": {
       "get": {
         "tags": [
           "Store"
         ],
         "summary": "Store info",
         "description": "`{store: null}` without a store, else position, snapshots, marks, WAL, creation parameters, damage, compaction.",
+        "operationId": "getApiV1Store",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/store": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Store info (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/store` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store>; rel=\"successor-version\"`. Call `/api/v1/store` instead.\n\n`{store: null}` without a store, else position, snapshots, marks, WAL, creation parameters, damage, compaction.",
         "operationId": "getApiStore",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/store/summary": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Store info without the sizes",
+        "description": "The Store menu's first call: `{store: null}` without a store, else the answer of `GET /api/v1/store` with `compaction`, `compactionError`, `storeBytes`, `storeBytesText`, `graphBytes` and `graphBytesText` null and `detailsPending: true`. Reads no WAL, no attic WAL, no blob, walks no graph: its cost does not grow with the history.",
+        "operationId": "getApiV1StoreSummary",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -2249,9 +4633,12 @@
         "tags": [
           "Store"
         ],
-        "summary": "Store info without the sizes",
-        "description": "The Store menu's first call: `{store: null}` without a store, else the answer of `GET /api/store` with `compaction`, `compactionError`, `storeBytes`, `storeBytesText`, `graphBytes` and `graphBytesText` null and `detailsPending: true`. Reads no WAL, no attic WAL, no blob, walks no graph: its cost does not grow with the history.",
+        "summary": "Store info without the sizes (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/store/summary` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/summary`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/summary>; rel=\"successor-version\"`. Call `/api/v1/store/summary` instead.\n\nThe Store menu's first call: `{store: null}` without a store, else the answer of `GET /api/v1/store` with `compaction`, `compactionError`, `storeBytes`, `storeBytesText`, `graphBytes` and `graphBytesText` null and `detailsPending: true`. Reads no WAL, no attic WAL, no blob, walks no graph: its cost does not grow with the history.",
         "operationId": "getApiStoreSummary",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/summary",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -2264,14 +4651,14 @@
         }
       }
     },
-    "/api/store/details": {
+    "/api/v1/store/details": {
       "get": {
         "tags": [
           "Store"
         ],
         "summary": "Store sizes and compaction advice",
-        "description": "The Store menu's second call: `{details: {commitSeq, compaction, compactionError, storeBytes, storeBytesText, graphBytes, graphBytesText}}`, the keys `GET /api/store/summary` leaves null.",
-        "operationId": "getApiStoreDetails",
+        "description": "The Store menu's second call: `{details: {commitSeq, compaction, compactionError, storeBytes, storeBytesText, graphBytes, graphBytesText}}`, the keys `GET /api/v1/store/summary` leaves null.",
+        "operationId": "getApiV1StoreDetails",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -2287,14 +4674,40 @@
         }
       }
     },
-    "/api/store/checkpoint": {
+    "/api/store/details": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Store sizes and compaction advice (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/store/details` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/details`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/details>; rel=\"successor-version\"`. Call `/api/v1/store/details` instead.\n\nThe Store menu's second call: `{details: {commitSeq, compaction, compactionError, storeBytes, storeBytesText, graphBytes, graphBytesText}}`, the keys `GET /api/v1/store/summary` leaves null.",
+        "operationId": "getApiStoreDetails",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/details",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/v1/store/checkpoint": {
       "post": {
         "tags": [
           "Store"
         ],
         "summary": "Checkpoint",
         "description": "Writes a checkpoint (422 with the diagnostic on failure; 409 without a store).",
-        "operationId": "postApiStoreCheckpoint",
+        "operationId": "postApiV1StoreCheckpoint",
         "requestBody": {
           "required": true,
           "content": {
@@ -2328,14 +4741,58 @@
         }
       }
     },
-    "/api/store/mark": {
+    "/api/store/checkpoint": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Checkpoint (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/store/checkpoint` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/checkpoint`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/checkpoint>; rel=\"successor-version\"`. Call `/api/v1/store/checkpoint` instead.\n\nWrites a checkpoint (422 with the diagnostic on failure; 409 without a store).",
+        "operationId": "postApiStoreCheckpoint",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/checkpoint",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/store/mark": {
       "post": {
         "tags": [
           "Store"
         ],
         "summary": "Mark",
         "description": "Names the current position.",
-        "operationId": "postApiStoreMark",
+        "operationId": "postApiV1StoreMark",
         "requestBody": {
           "required": true,
           "content": {
@@ -2375,14 +4832,64 @@
         }
       }
     },
-    "/api/store/snapshot": {
+    "/api/store/mark": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Mark (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/store/mark` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/mark`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/mark>; rel=\"successor-version\"`. Call `/api/v1/store/mark` instead.\n\nNames the current position.",
+        "operationId": "postApiStoreMark",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/mark",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/store/snapshot": {
       "get": {
         "tags": [
           "Store"
         ],
         "summary": "Download a snapshot",
         "description": "A stored snapshot as `.gsnap` (no `commit`: the latest), with the store's embedding models (and their licences) unless `models=without`.",
-        "operationId": "getApiStoreSnapshot",
+        "operationId": "getApiV1StoreSnapshot",
         "parameters": [
           {
             "name": "commit",
@@ -2437,14 +4944,79 @@
         }
       }
     },
-    "/api/store/view": {
+    "/api/store/snapshot": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Download a snapshot (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/store/snapshot` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/snapshot`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/snapshot>; rel=\"successor-version\"`. Call `/api/v1/store/snapshot` instead.\n\nA stored snapshot as `.gsnap` (no `commit`: the latest), with the store's embedding models (and their licences) unless `models=without`.",
+        "operationId": "getApiStoreSnapshot",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/snapshot",
+        "parameters": [
+          {
+            "name": "commit",
+            "in": "query",
+            "required": false,
+            "description": "The snapshot's commit.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "models",
+            "in": "query",
+            "required": false,
+            "description": "`with` (the default) carries the store's embedding models; `without` leaves them out.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "with",
+                "without"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file (binary for gsnap).",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/v1/store/view": {
       "post": {
         "tags": [
           "Store"
         ],
         "summary": "Open a read-only view",
         "description": "Serves the state at `target` read-only: `{view, graph}`.",
-        "operationId": "postApiStoreView",
+        "operationId": "postApiV1StoreView",
         "requestBody": {
           "required": true,
           "content": {
@@ -2482,14 +5054,62 @@
         }
       }
     },
-    "/api/store/live": {
+    "/api/store/view": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Open a read-only view (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/store/view` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/view`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/view>; rel=\"successor-version\"`. Call `/api/v1/store/view` instead.\n\nServes the state at `target` read-only: `{view, graph}`.",
+        "operationId": "postApiStoreView",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/view",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {}
+                },
+                "required": [
+                  "target"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/store/live": {
       "post": {
         "tags": [
           "Store"
         ],
         "summary": "Back to the live graph",
         "description": "Closes the view.",
-        "operationId": "postApiStoreLive",
+        "operationId": "postApiV1StoreLive",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -2505,14 +5125,40 @@
         }
       }
     },
-    "/api/store/fork": {
+    "/api/store/live": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Back to the live graph (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/store/live` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/live`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/live>; rel=\"successor-version\"`. Call `/api/v1/store/live` instead.\n\nCloses the view.",
+        "operationId": "postApiStoreLive",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/live",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          }
+        }
+      }
+    },
+    "/api/v1/store/fork": {
       "post": {
         "tags": [
           "Store"
         ],
         "summary": "Fork",
         "description": "Copies the state at `target` into a new store `dir`: `{fork}` (409: the directory exists). With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
-        "operationId": "postApiStoreFork",
+        "operationId": "postApiV1StoreFork",
         "requestBody": {
           "required": true,
           "content": {
@@ -2559,14 +5205,71 @@
         }
       }
     },
-    "/api/store/rollback": {
+    "/api/store/fork": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Fork (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/store/fork` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/fork`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/fork>; rel=\"successor-version\"`. Call `/api/v1/store/fork` instead.\n\nCopies the state at `target` into a new store `dir`: `{fork}` (409: the directory exists). With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
+        "operationId": "postApiStoreFork",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/fork",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {},
+                  "dir": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "dir"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403FileRoot"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500FileRoot"
+          }
+        }
+      }
+    },
+    "/api/v1/store/rollback": {
       "post": {
         "tags": [
           "Store"
         ],
         "summary": "Roll back",
         "description": "Rolls the store back to `target` (the undone commits go to the attic unless `delete`).",
-        "operationId": "postApiStoreRollback",
+        "operationId": "postApiV1StoreRollback",
         "requestBody": {
           "required": true,
           "content": {
@@ -2607,14 +5310,65 @@
         }
       }
     },
-    "/api/store/attic/changes": {
+    "/api/store/rollback": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Roll back (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/store/rollback` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/rollback`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/rollback>; rel=\"successor-version\"`. Call `/api/v1/store/rollback` instead.\n\nRolls the store back to `target` (the undone commits go to the attic unless `delete`).",
+        "operationId": "postApiStoreRollback",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/rollback",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {},
+                  "delete": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "target"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/store/attic/changes": {
       "get": {
         "tags": [
           "Store"
         ],
         "summary": "Attic changes",
         "description": "One page of the commits of an attic entry with totals.",
-        "operationId": "getApiStoreAtticChanges",
+        "operationId": "getApiV1StoreAtticChanges",
         "parameters": [
           {
             "name": "id",
@@ -2665,14 +5419,75 @@
         }
       }
     },
-    "/api/store/attic/restore": {
+    "/api/store/attic/changes": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Attic changes (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/store/attic/changes` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/attic/changes`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/attic/changes>; rel=\"successor-version\"`. Call `/api/v1/store/attic/changes` instead.\n\nOne page of the commits of an attic entry with totals.",
+        "operationId": "getApiStoreAtticChanges",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/attic/changes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "The attic entry.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "First commit.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "At most 500 (default 100).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/store/attic/restore": {
       "post": {
         "tags": [
           "Store"
         ],
         "summary": "Restore from the attic",
         "description": "Replays an attic entry onto the live graph.",
-        "operationId": "postApiStoreAtticRestore",
+        "operationId": "postApiV1StoreAtticRestore",
         "requestBody": {
           "required": true,
           "content": {
@@ -2712,14 +5527,64 @@
         }
       }
     },
-    "/api/store/attic/fork": {
+    "/api/store/attic/restore": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Restore from the attic (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/store/attic/restore` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/attic/restore`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/attic/restore>; rel=\"successor-version\"`. Call `/api/v1/store/attic/restore` instead.\n\nReplays an attic entry onto the live graph.",
+        "operationId": "postApiStoreAtticRestore",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/attic/restore",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/store/attic/fork": {
       "post": {
         "tags": [
           "Store"
         ],
         "summary": "Fork an attic entry",
         "description": "Copies an attic entry into a new store `dir`. With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
-        "operationId": "postApiStoreAtticFork",
+        "operationId": "postApiV1StoreAtticFork",
         "requestBody": {
           "required": true,
           "content": {
@@ -2769,14 +5634,74 @@
         }
       }
     },
-    "/api/store/attic/remove": {
+    "/api/store/attic/fork": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Fork an attic entry (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/store/attic/fork` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/attic/fork`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/attic/fork>; rel=\"successor-version\"`. Call `/api/v1/store/attic/fork` instead.\n\nCopies an attic entry into a new store `dir`. With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
+        "operationId": "postApiStoreAtticFork",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/attic/fork",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "dir": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "dir"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403FileRoot"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500FileRoot"
+          }
+        }
+      }
+    },
+    "/api/v1/store/attic/remove": {
       "post": {
         "tags": [
           "Store"
         ],
         "summary": "Remove an attic entry",
         "description": "Deletes an attic entry.",
-        "operationId": "postApiStoreAtticRemove",
+        "operationId": "postApiV1StoreAtticRemove",
         "requestBody": {
           "required": true,
           "content": {
@@ -2816,14 +5741,64 @@
         }
       }
     },
-    "/api/store/verify": {
+    "/api/store/attic/remove": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Remove an attic entry (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/store/attic/remove` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/attic/remove`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/attic/remove>; rel=\"successor-version\"`. Call `/api/v1/store/attic/remove` instead.\n\nDeletes an attic entry.",
+        "operationId": "postApiStoreAtticRemove",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/attic/remove",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/v1/store/verify": {
       "post": {
         "tags": [
           "Store"
         ],
         "summary": "Verify",
         "description": "Reads and checks every file: `{verify: {ok, problems, notes, ...}}`.",
-        "operationId": "postApiStoreVerify",
+        "operationId": "postApiV1StoreVerify",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -2839,14 +5814,40 @@
         }
       }
     },
-    "/api/store/backup": {
+    "/api/store/verify": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Verify (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/store/verify` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/verify`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/verify>; rel=\"successor-version\"`. Call `/api/v1/store/verify` instead.\n\nReads and checks every file: `{verify: {ok, problems, notes, ...}}`.",
+        "operationId": "postApiStoreVerify",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/verify",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/v1/store/backup": {
       "post": {
         "tags": [
           "Store"
         ],
         "summary": "Back up",
         "description": "A verified backup into `dir` (default `<store>-backup`; an existing backup takes an increment). With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
-        "operationId": "postApiStoreBackup",
+        "operationId": "postApiV1StoreBackup",
         "requestBody": {
           "required": true,
           "content": {
@@ -2892,14 +5893,70 @@
         }
       }
     },
-    "/api/store/compaction": {
+    "/api/store/backup": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Back up (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/store/backup` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/backup`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/backup>; rel=\"successor-version\"`. Call `/api/v1/store/backup` instead.\n\nA verified backup into `dir` (default `<store>-backup`; an existing backup takes an increment). With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
+        "operationId": "postApiStoreBackup",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/backup",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dir": {
+                    "type": "string"
+                  },
+                  "full": {
+                    "type": "boolean"
+                  },
+                  "from_memory": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403FileRoot"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500FileRoot"
+          }
+        }
+      }
+    },
+    "/api/v1/store/compaction": {
       "get": {
         "tags": [
           "Store"
         ],
         "summary": "Compaction advice",
         "description": "`{compaction: {recommended, reason, reclaimableBytes, ...}}`.",
-        "operationId": "getApiStoreCompaction",
+        "operationId": "getApiV1StoreCompaction",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -2915,14 +5972,84 @@
         }
       }
     },
-    "/api/store/compact": {
+    "/api/store/compaction": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Compaction advice (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/store/compaction` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/compaction`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/compaction>; rel=\"successor-version\"`. Call `/api/v1/store/compaction` instead.\n\n`{compaction: {recommended, reason, reclaimableBytes, ...}}`.",
+        "operationId": "getApiStoreCompaction",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/compaction",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/v1/store/compact": {
       "post": {
         "tags": [
           "Store"
         ],
         "summary": "Compact",
         "description": "Prunes and compacts the store; 409 with `marksUnreachable` when a prune would lose marks and `dropMarks` is not true.",
+        "operationId": "postApiV1StoreCompact",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dropMarks": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/store/compact": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Compact (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/store/compact` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/store/compact`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/store/compact>; rel=\"successor-version\"`. Call `/api/v1/store/compact` instead.\n\nPrunes and compacts the store; 409 with `marksUnreachable` when a prune would lose marks and `dropMarks` is not true.",
         "operationId": "postApiStoreCompact",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/store/compact",
         "requestBody": {
           "required": true,
           "content": {

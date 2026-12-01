@@ -1,16 +1,14 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Graphersal dev server HTTP API (EXPERIMENTAL)",
-    "version": "0.10.2",
-    "summary": "The HTTP API of `graphersal --server`: EXPERIMENTAL, may change in any release.",
-    "description": "**EXPERIMENTAL.** The HTTP API of the Graphersal development server (`graphersal --server`), the playground's engine boundary over HTTP. It may change in any release, minor or patch; pin the exact Graphersal version and read this file from the same version (the server answers it at `GET /openapi.json`, with its own version in `info.version`). The server binds the loopback interface only and has no authentication besides the optional MCP token: it is a local development tool, not a production server.\n\nConventions: answers are JSON; an error is `{\"error\": \"...\"}` with a 4xx status (422 when the engine refuses). Form-like operations (`*/define`, `*/create`, `element/*`) answer 200 with `{ok: false, errors: [{field, message, help?}]}` for refused input. A page sends `X-Graphersal-Client: <id>` with every request so the change feed can name who committed. Request bodies are JSON (`Content-Type: application/json`). The schemas below are deliberately loose (objects with the documented keys); the authoritative descriptions of every answer are the Graphersal book's pages linked from `externalDocs`.",
+    "title": "Graphersal HTTP API v1: data access",
+    "version": "0.11.0",
+    "summary": "Queries (Gremlin in Rhai, GQL, saved queries), their profiling, the graph's schema, statistics, elements and change feed.",
+    "description": "**Public, versioned.** The public data-access part of the HTTP API of a Graphersal server (`graphersal --server` and every host built on the graphersal-serve crate): run queries (`POST /api/v1/execute`, `POST /api/v1/gql`, `POST /api/v1/query`), profile them (the `profile` option), stop them (`POST /api/v1/cancel`), read the graph's summary, schema, statistics and single elements, follow the change feed, discover the saved queries; the probes, these descriptions and the MCP endpoint. Managing the database (schema writes, catalog, jobs, store, memory, advisor) is described in `openapi-admin.json`.\n\nThe HTTP API is versioned in its path: the public endpoints are served under `/api/v1/` (this file and `openapi-admin.json`), the endpoints of Graphersal's own UI under `/api/ui/` (`openapi-ui.json`, not public). The former unversioned `/api/...` paths stay served as deprecated aliases (operations with `deprecated: true`, `x-deprecated-since` and `x-replacement`; answers with the headers `Deprecation` and `Link: <new path>; rel=\"successor-version\"`) for at least two minor releases. `GET /api/info` (also `/api/v1/info`) is the version-neutral discovery endpoint: its `protocol` (`graphersal/1`) names the major version of this API, `apiPaths` and `openapiFiles` where it lives. Compatibility: additive changes (new endpoints, new optional request fields, new response fields) come in any release, so a client must ignore response fields it does not know; a removal or other breaking change of a public endpoint goes deprecate-then-remove. Before 1.0 such a removal may come in a minor release, never in a patch release, and only after the deprecation window (at least two minor releases). The policy: https://graphersal.dev/compatibility.html\n\nThe server binds the loopback interface only and has no authentication besides the optional MCP token (a host built on graphersal-serve may add its own).\n\nConventions: answers are JSON; an error is `{\"error\": \"...\"}` with a 4xx status (422 when the engine refuses). Form-like operations (`*/define`, `*/create`, `element/*`) answer 200 with `{ok: false, errors: [{field, message, help?}]}` for refused input. A page sends `X-Graphersal-Client: <id>` with every request so the change feed can name who committed. Request bodies are JSON (`Content-Type: application/json`). The schemas below are deliberately loose (objects with the documented keys); the authoritative descriptions of every answer are the Graphersal book's pages linked from `externalDocs`.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
-    },
-    "x-experimental": true,
-    "x-snapshot": "Baseline of the compatibility check: the operations of Graphersal 0.10.2's single openapi.json that are public from 0.11.0 on and belong to this file (data access), unchanged (their paths as 0.10.2 served them). The endpoints that moved to the UI-internal file are left out: they were never meant as a public API."
+    }
   },
   "externalDocs": {
     "description": "The dev server in the Graphersal book",
@@ -46,14 +44,172 @@
     }
   ],
   "paths": {
-    "/api/info": {
+    "/openapi.json": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "This description (data access)",
+        "description": "The OpenAPI description of the public data-access API (this file), with this server's version in `info.version`. The other two files: `/openapi-admin.json` (public database management) and `/openapi-ui.json` (UI-internal, not public).",
+        "operationId": "getOpenapiJson",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/openapi.json": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "This description (under /api/v1)",
+        "description": "The same as `/openapi.json`.",
+        "operationId": "getApiV1OpenapiJson",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/info": {
       "get": {
         "tags": [
           "Server"
         ],
         "summary": "Server info",
-        "description": "What the page needs to switch to this server: `protocol` (`graphersal/1` in every answer of every Graphersal host: the playground recognizes a host by it, never by `server`; a breaking change of this API bumps the number), `server` (the host's name: `graphersal-dev` for the CLI's dev server, `ContextBuilder::server_name`), `dev` (`true` for a development server such as the CLI's: the playground shows its DEV badge; `ContextBuilder::dev`), `version`, `saveable`, `source`, `presets` (the limits in force), `mcp` (`{endpoint, readOnly, client}` or null), `ai` (`{provider, model, readOnly, sendsDataTo, maxToolCallsPerTurn}` or null; never the key), `damageFound`, `embedders`, `readOnly` (`--read-only`, a Store the process may not write, or the host's runtime read-only toggle on (`ContextBuilder::runtime_read_only`, EXPERIMENTAL; then modifying requests answer the one refusal `the graph is served read-only: writes are refused`, the writes that are no commit with 409): every write is refused), `uiProfile` (only when the host set one: `--ui-profile`, `ContextBuilder::ui_profile`; a built-in profile name or a profile object, EXPERIMENTAL), `adminRuns` (only when the host turned the run administration on: `{tokenRequired}`, EXPERIMENTAL; `--admin-runs`, `ContextBuilder::admin_runs`: `GET /api/admin/runs`, `POST /api/admin/runs/cancel`), `apiMode` (only in allow-list mode: `\"allow-list\"`, EXPERIMENTAL; `ContextBuilder::api_allow_list`: the server then answers only `GET /api/info`, `GET /api/changes` and `POST /api/query` for its selected saved queries, every other `/api/` endpoint and `/mcp` answer 403), `mountPath` (only when the host serves this graph under a URL prefix, `ContextBuilder::mount_path`, EXPERIMENTAL: the prefix such as `/db/acme`, no trailing `/`; then `openapi` is `<mountPath>/openapi.json` and `mcp.endpoint` `<mountPath>/mcp`; the host strips the prefix before the server routes, so every path of this description is relative to it). Answered without the session. On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) `readOnly` (and the `mcp` status's `readOnly`) is `true` for that request, while the graph stays writable for other requests.",
+        "description": "What the page needs to switch to this server: `protocol` (`graphersal/1` in every answer of every Graphersal host: the playground recognizes a host by it, never by `server`; a breaking change of this API bumps the number), `server` (the host's name: `graphersal-dev` for the CLI's dev server, `ContextBuilder::server_name`), `dev` (`true` for a development server such as the CLI's: the playground shows its DEV badge; `ContextBuilder::dev`), `version`, `saveable`, `source`, `presets` (the limits in force), `mcp` (`{endpoint, readOnly, client}` or null), `ai` (`{provider, model, readOnly, sendsDataTo, maxToolCallsPerTurn}` or null; never the key), `damageFound`, `embedders`, `readOnly` (`--read-only`, a Store the process may not write, or the host's runtime read-only toggle on (`ContextBuilder::runtime_read_only`, EXPERIMENTAL; then modifying requests answer the one refusal `the graph is served read-only: writes are refused`, the writes that are no commit with 409): every write is refused), `uiProfile` (only when the host set one: `--ui-profile`, `ContextBuilder::ui_profile`; a built-in profile name or a profile object, EXPERIMENTAL), `adminRuns` (only when the host turned the run administration on: `{tokenRequired}`, EXPERIMENTAL; `--admin-runs`, `ContextBuilder::admin_runs`: `GET /api/v1/admin/runs`, `POST /api/v1/admin/runs/cancel`), `apiMode` (only in allow-list mode: `\"allow-list\"`, EXPERIMENTAL; `ContextBuilder::api_allow_list`: the server then answers only `GET /api/v1/info`, `GET /api/v1/changes` and `POST /api/v1/query` for its selected saved queries, every other `/api/` endpoint and `/mcp` answer 403), `mountPath` (only when the host serves this graph under a URL prefix, `ContextBuilder::mount_path`, EXPERIMENTAL: the prefix such as `/db/acme`, no trailing `/`; then `openapi` is `<mountPath>/openapi.json` and `mcp.endpoint` `<mountPath>/mcp`; the host strips the prefix before the server routes, so every path of this description is relative to it). `protocol` names the MAJOR VERSION of this HTTP API: `graphersal/1` is `/api/v1`; a breaking change that needs a new version path (`/api/v2`) bumps it, deprecations and additions do not. `apiPaths` (`{v1, ui}`: `<mountPath>/api/v1` and `<mountPath>/api/ui`, where the public and the UI-internal endpoints live) and `openapiFiles` (`{data, admin, ui}`: the paths of the three OpenAPI descriptions, under the mount) say where everything is. Answered without the session. On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) `readOnly` (and the `mcp` status's `readOnly`) is `true` for that request, while the graph stays writable for other requests.",
+        "operationId": "getApiV1Info",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "readOnly": {
+                      "type": "boolean",
+                      "description": "Writes are refused for this request: the server is read-only (`--read-only`, a Store the process may not write, the host's runtime read-only toggle on) or the host marked the request read-only (`Request::mark_read_only`)."
+                    },
+                    "apiPaths": {
+                      "type": "object",
+                      "description": "Where the API lives (under the mount): `v1` the public endpoints, `ui` the UI-internal ones.",
+                      "properties": {
+                        "v1": {
+                          "type": "string"
+                        },
+                        "ui": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "openapiFiles": {
+                      "type": "object",
+                      "description": "The paths of the OpenAPI descriptions (under the mount).",
+                      "properties": {
+                        "data": {
+                          "type": "string"
+                        },
+                        "admin": {
+                          "type": "string"
+                        },
+                        "ui": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "protocol": {
+                      "type": "string",
+                      "description": "`graphersal/<major version of the HTTP API>`: `graphersal/1` = `/api/v1`."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/info": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Server info (version-neutral discovery)",
+        "description": "The version-neutral discovery endpoint: `GET /api/info` stays served unversioned (not deprecated), so a client can find out which API versions a host speaks (`protocol`, `apiPaths`) before it picks one; it answers exactly like `GET /api/v1/info`.\n\nWhat the page needs to switch to this server: `protocol` (`graphersal/1` in every answer of every Graphersal host: the playground recognizes a host by it, never by `server`; a breaking change of this API bumps the number), `server` (the host's name: `graphersal-dev` for the CLI's dev server, `ContextBuilder::server_name`), `dev` (`true` for a development server such as the CLI's: the playground shows its DEV badge; `ContextBuilder::dev`), `version`, `saveable`, `source`, `presets` (the limits in force), `mcp` (`{endpoint, readOnly, client}` or null), `ai` (`{provider, model, readOnly, sendsDataTo, maxToolCallsPerTurn}` or null; never the key), `damageFound`, `embedders`, `readOnly` (`--read-only`, a Store the process may not write, or the host's runtime read-only toggle on (`ContextBuilder::runtime_read_only`, EXPERIMENTAL; then modifying requests answer the one refusal `the graph is served read-only: writes are refused`, the writes that are no commit with 409): every write is refused), `uiProfile` (only when the host set one: `--ui-profile`, `ContextBuilder::ui_profile`; a built-in profile name or a profile object, EXPERIMENTAL), `adminRuns` (only when the host turned the run administration on: `{tokenRequired}`, EXPERIMENTAL; `--admin-runs`, `ContextBuilder::admin_runs`: `GET /api/v1/admin/runs`, `POST /api/v1/admin/runs/cancel`), `apiMode` (only in allow-list mode: `\"allow-list\"`, EXPERIMENTAL; `ContextBuilder::api_allow_list`: the server then answers only `GET /api/v1/info`, `GET /api/v1/changes` and `POST /api/v1/query` for its selected saved queries, every other `/api/` endpoint and `/mcp` answer 403), `mountPath` (only when the host serves this graph under a URL prefix, `ContextBuilder::mount_path`, EXPERIMENTAL: the prefix such as `/db/acme`, no trailing `/`; then `openapi` is `<mountPath>/openapi.json` and `mcp.endpoint` `<mountPath>/mcp`; the host strips the prefix before the server routes, so every path of this description is relative to it). `protocol` names the MAJOR VERSION of this HTTP API: `graphersal/1` is `/api/v1`; a breaking change that needs a new version path (`/api/v2`) bumps it, deprecations and additions do not. `apiPaths` (`{v1, ui}`: `<mountPath>/api/v1` and `<mountPath>/api/ui`, where the public and the UI-internal endpoints live) and `openapiFiles` (`{data, admin, ui}`: the paths of the three OpenAPI descriptions, under the mount) say where everything is. Answered without the session. On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) `readOnly` (and the `mcp` status's `readOnly`) is `true` for that request, while the graph stays writable for other requests.",
         "operationId": "getApiInfo",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "readOnly": {
+                      "type": "boolean",
+                      "description": "Writes are refused for this request: the server is read-only (`--read-only`, a Store the process may not write, the host's runtime read-only toggle on) or the host marked the request read-only (`Request::mark_read_only`)."
+                    },
+                    "apiPaths": {
+                      "type": "object",
+                      "description": "Where the API lives (under the mount): `v1` the public endpoints, `ui` the UI-internal ones.",
+                      "properties": {
+                        "v1": {
+                          "type": "string"
+                        },
+                        "ui": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "openapiFiles": {
+                      "type": "object",
+                      "description": "The paths of the OpenAPI descriptions (under the mount).",
+                      "properties": {
+                        "data": {
+                          "type": "string"
+                        },
+                        "admin": {
+                          "type": "string"
+                        },
+                        "ui": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "protocol": {
+                      "type": "string",
+                      "description": "`graphersal/<major version of the HTTP API>`: `graphersal/1` = `/api/v1`."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/changes": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Change feed",
+        "description": "`{version, commitSeq, recent: [{version, by, commitSeq, detail?}], view, mcp, damageFound, readOnly}` (`readOnly`: read-only now; it changes at run time with the host's runtime read-only toggle); `by` is the client of the commit (`X-Graphersal-Client` of a page, `mcp`, or `ai` with the conversation id in `detail`); when the host attaches identities to requests, a commit made under another identity than this request's (anonymous included) reads `by: \"another identity\"` without `detail`, so no other principal's page id is shown. Polled by the page to reload on changes it did not make. On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) `readOnly` (and the `mcp` status's `readOnly`) is `true` for that request, while the graph stays writable for other requests.",
+        "operationId": "getApiV1Changes",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -79,9 +235,12 @@
         "tags": [
           "Server"
         ],
-        "summary": "Change feed",
-        "description": "`{version, commitSeq, recent: [{version, by, commitSeq, detail?}], view, mcp, damageFound, readOnly}` (`readOnly`: read-only now; it changes at run time with the host's runtime read-only toggle); `by` is the client of the commit (`X-Graphersal-Client` of a page, `mcp`, or `ai` with the conversation id in `detail`); when the host attaches identities to requests, a commit made under another identity than this request's (anonymous included) reads `by: \"another identity\"` without `detail`, so no other principal's page id is shown. Polled by the page to reload on changes it did not make. On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) `readOnly` (and the `mcp` status's `readOnly`) is `true` for that request, while the graph stays writable for other requests.",
+        "summary": "Change feed (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/changes` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/changes`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/changes>; rel=\"successor-version\"`. Call `/api/v1/changes` instead.\n\n`{version, commitSeq, recent: [{version, by, commitSeq, detail?}], view, mcp, damageFound, readOnly}` (`readOnly`: read-only now; it changes at run time with the host's runtime read-only toggle); `by` is the client of the commit (`X-Graphersal-Client` of a page, `mcp`, or `ai` with the conversation id in `detail`); when the host attaches identities to requests, a commit made under another identity than this request's (anonymous included) reads `by: \"another identity\"` without `detail`, so no other principal's page id is shown. Polled by the page to reload on changes it did not make. On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) `readOnly` (and the `mcp` status's `readOnly`) is `true` for that request, while the graph stays writable for other requests.",
         "operationId": "getApiChanges",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/changes",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -102,14 +261,14 @@
         }
       }
     },
-    "/api/cancel": {
+    "/api/v1/cancel": {
       "post": {
         "tags": [
           "Server"
         ],
         "summary": "Stop the page's runs",
         "description": "Cancels the run `runId` of this page (`X-Graphersal-Client`), or without one every run of this page (queries and force-layout slices): a run still waiting for the session runs nothing, a running one stops at its next check; both are rolled back. Never cancels another page's, an MCP client's or an AI Chat turn's run; when the host attaches identities to requests, a run belongs to the identity and the page id together, so another identity (anonymous included) with the same `X-Graphersal-Client` cancels nothing. `{cancelled}`: whether such a run was found. The body is optional.",
-        "operationId": "postApiCancel",
+        "operationId": "postApiV1Cancel",
         "requestBody": {
           "required": false,
           "content": {
@@ -121,7 +280,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "description": "The page's own id of the run, as given to `POST /api/execute`."
+                    "description": "The page's own id of the run, as given to `POST /api/v1/execute`."
                   }
                 }
               }
@@ -140,14 +299,35 @@
         }
       }
     },
-    "/api/graph": {
-      "get": {
+    "/api/cancel": {
+      "post": {
         "tags": [
-          "Graph"
+          "Server"
         ],
-        "summary": "Graph info",
-        "description": "The served graph's info (name, counts, schema mode, catalog counts, store).",
-        "operationId": "getApiGraph",
+        "summary": "Stop the page's runs (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/cancel` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/cancel`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/cancel>; rel=\"successor-version\"`. Call `/api/v1/cancel` instead.\n\nCancels the run `runId` of this page (`X-Graphersal-Client`), or without one every run of this page (queries and force-layout slices): a run still waiting for the session runs nothing, a running one stops at its next check; both are rolled back. Never cancels another page's, an MCP client's or an AI Chat turn's run; when the host attaches identities to requests, a run belongs to the identity and the page id together, so another identity (anonymous included) with the same `X-Graphersal-Client` cancels nothing. `{cancelled}`: whether such a run was found. The body is optional.",
+        "operationId": "postApiCancel",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/cancel",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "runId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "The page's own id of the run, as given to `POST /api/v1/execute`."
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -160,14 +340,57 @@
         }
       }
     },
-    "/api/execute": {
+    "/api/v1/graph": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Graph info",
+        "description": "The served graph's info (name, counts, schema mode, catalog counts, store).",
+        "operationId": "getApiV1Graph",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graph": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Graph info (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/graph` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/graph`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/graph>; rel=\"successor-version\"`. Call `/api/v1/graph` instead.\n\nThe served graph's info (name, counts, schema mode, catalog counts, store).",
+        "operationId": "getApiGraph",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/graph",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/execute": {
       "post": {
         "tags": [
           "Queries"
         ],
         "summary": "Run a script",
-        "description": "Runs a script (Gremlin in Rhai, `g.gql(..)` for GQL) as ONE unit (it commits when the answer is `ok`, and is rolled back otherwise). The answer is the playground's ExecuteResponse: `{ok, terminal, results | table | subgraph | text, execution: {error?, profile?}, mutated, changes, change_summary, ...}`; a failing script is reported in `execution.error` with status 200. On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) it runs under the reading authorizer: a script that would write fails with a permission error and changes nothing. The failure is reported in `execution.error` with status 200.",
-        "operationId": "postApiExecute",
+        "description": "Runs a script (Gremlin in Rhai, `g.gql(..)` for GQL) as ONE unit (it commits when the answer is `ok`, and is rolled back otherwise). The answer is the playground's ExecuteResponse: `{ok, terminal, results | table | subgraph | text, execution: {error?, profile?}, mutated, changes, change_summary, ...}`; a failing script is reported in `execution.error` with status 200. On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) it runs under the reading authorizer: a script that would write fails with a permission error and changes nothing. The failure is reported in `execution.error` with status 200.\n\n**Profiling.** Set `options.profile: true` to get the traversal metrics of the run together with its results (the HTTP form of Gremlin's `.profile()`, without giving up the results). The metrics describe the OPTIMIZED physical plan: each entry of `metrics` is one step as it really ran after the optimizer's rules (a pushed-down filter shows inside its source step, e.g. `v(labels: [\"person\"])`; the rules that fired are listed in `optimizer_rules_applied`). Per step: `name` (the step with its arguments, in the spelling of `options.spelling`), `id` (its position), `duration_ns` and `percent_duration` (its share of the whole run; a lazy pipeline interleaves its steps, so the time is attributed where it was spent), `counts` (`traverser_count`: traversers it emitted, `element_count`: the elements they stand for, bulk expanded), `calls`, `count_in` (traversers it received), `timing` (`min_duration_ns`, `max_duration_ns`), `loops` (only for `repeat`: `total_loops`, `max_depth`, `avg_loops_per_traverser`), `path_recording` (only for a step that records path history, what it records), `memory` (only with `profile_types: [\"memory\"]`: `bytes_materialized`, `bytes_retained`, `alloc_count` and `source`: `tracked` when the host installs the counting allocator, as `graphersal --server` does (`GET /api/v1/info` `memoryTracked`), else `estimated`), and `nested` (the metrics of the child traversals of `repeat`, `union`, `where`, ...). Beside `metrics`: `duration_ns` (the whole run) and `query_memory` (`peak_bytes` of the materialized data, the limit it ran under: `limit_bytes` and the option that sets it, `limit`; `source`). `profile_types` takes `\"memory\"` (the only extra section today); an unknown type fails the run with an error naming the known ones; without `profile` it is ignored. Profiling never changes the results, but measuring memory costs a little time. The metrics are a diagnostic: their numbers vary from run to run, and new keys may appear in any release (ignore keys you do not know). For `POST /api/v1/execute` the metrics are `execution.profile` (null without `profile`); they are collected for a script whose LAST statement is a traversal without a terminal step (`g.v().out().values(\"name\")`: the server runs it as `execute(#{profile, profile_types})`); a script that ends in an explicit terminal (`.to_list()`, `.next()`, `.count().next()`) or in a non-traversal value answers `profile: null`. For the profile of one traversal inside a longer script, end the script with it, or call `.profile()` / `.profile_with(ProfileType.MEMORY)` in the script (the answer is then the metrics as the result, `terminal: \"profile\"`).",
+        "operationId": "postApiV1Execute",
         "requestBody": {
           "required": true,
           "content": {
@@ -180,13 +403,39 @@
                   },
                   "options": {
                     "type": "object",
-                    "description": "RunOptions: display limits (`maxRows`, `maxItems`, `noLimit`, `offset`), `profile`, `profileTypes`, subgraph limits, ..."
+                    "description": "RunOptions (snake_case keys): display limits (`max_rows`, `max_items`, `no_limit`, `offset`), `profile`, `profile_types`, `spelling`, subgraph limits (`subgraph_max_elements`, `subgraph_degrees`); an unknown key is a 400.",
+                    "properties": {
+                      "profile": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Collect the traversal metrics of the run (see **Profiling** above)."
+                      },
+                      "profile_types": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "memory"
+                          ]
+                        },
+                        "description": "Extra metric sections: `[\"memory\"]` adds each step's `memory` section. Ignored without `profile`."
+                      },
+                      "spelling": {
+                        "type": "string",
+                        "enum": [
+                          "snake",
+                          "camel"
+                        ],
+                        "default": "snake",
+                        "description": "The spelling of step names in the profile and in error messages."
+                      }
+                    }
                   },
                   "runId": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "description": "The page's own id of this run: `POST /api/cancel` with it cancels exactly this run."
+                    "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
                   }
                 },
                 "required": [
@@ -201,7 +450,19 @@
             "description": "JSON answer.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "execution": {
+                      "type": "object",
+                      "properties": {
+                        "profile": {
+                          "$ref": "#/components/schemas/Profile"
+                        }
+                      }
+                    }
+                  }
+                }
               }
             }
           },
@@ -211,14 +472,106 @@
         }
       }
     },
-    "/api/query": {
+    "/api/execute": {
+      "post": {
+        "tags": [
+          "Queries"
+        ],
+        "summary": "Run a script (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/execute` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/execute`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/execute>; rel=\"successor-version\"`. Call `/api/v1/execute` instead.\n\nRuns a script (Gremlin in Rhai, `g.gql(..)` for GQL) as ONE unit (it commits when the answer is `ok`, and is rolled back otherwise). The answer is the playground's ExecuteResponse: `{ok, terminal, results | table | subgraph | text, execution: {error?, profile?}, mutated, changes, change_summary, ...}`; a failing script is reported in `execution.error` with status 200. On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) it runs under the reading authorizer: a script that would write fails with a permission error and changes nothing. The failure is reported in `execution.error` with status 200.\n\n**Profiling.** Set `options.profile: true` to get the traversal metrics of the run together with its results (the HTTP form of Gremlin's `.profile()`, without giving up the results). The metrics describe the OPTIMIZED physical plan: each entry of `metrics` is one step as it really ran after the optimizer's rules (a pushed-down filter shows inside its source step, e.g. `v(labels: [\"person\"])`; the rules that fired are listed in `optimizer_rules_applied`). Per step: `name` (the step with its arguments, in the spelling of `options.spelling`), `id` (its position), `duration_ns` and `percent_duration` (its share of the whole run; a lazy pipeline interleaves its steps, so the time is attributed where it was spent), `counts` (`traverser_count`: traversers it emitted, `element_count`: the elements they stand for, bulk expanded), `calls`, `count_in` (traversers it received), `timing` (`min_duration_ns`, `max_duration_ns`), `loops` (only for `repeat`: `total_loops`, `max_depth`, `avg_loops_per_traverser`), `path_recording` (only for a step that records path history, what it records), `memory` (only with `profile_types: [\"memory\"]`: `bytes_materialized`, `bytes_retained`, `alloc_count` and `source`: `tracked` when the host installs the counting allocator, as `graphersal --server` does (`GET /api/v1/info` `memoryTracked`), else `estimated`), and `nested` (the metrics of the child traversals of `repeat`, `union`, `where`, ...). Beside `metrics`: `duration_ns` (the whole run) and `query_memory` (`peak_bytes` of the materialized data, the limit it ran under: `limit_bytes` and the option that sets it, `limit`; `source`). `profile_types` takes `\"memory\"` (the only extra section today); an unknown type fails the run with an error naming the known ones; without `profile` it is ignored. Profiling never changes the results, but measuring memory costs a little time. The metrics are a diagnostic: their numbers vary from run to run, and new keys may appear in any release (ignore keys you do not know). For `POST /api/v1/execute` the metrics are `execution.profile` (null without `profile`); they are collected for a script whose LAST statement is a traversal without a terminal step (`g.v().out().values(\"name\")`: the server runs it as `execute(#{profile, profile_types})`); a script that ends in an explicit terminal (`.to_list()`, `.next()`, `.count().next()`) or in a non-traversal value answers `profile: null`. For the profile of one traversal inside a longer script, end the script with it, or call `.profile()` / `.profile_with(ProfileType.MEMORY)` in the script (the answer is then the metrics as the result, `terminal: \"profile\"`).",
+        "operationId": "postApiExecute",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/execute",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "script": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "object",
+                    "description": "RunOptions (snake_case keys): display limits (`max_rows`, `max_items`, `no_limit`, `offset`), `profile`, `profile_types`, `spelling`, subgraph limits (`subgraph_max_elements`, `subgraph_degrees`); an unknown key is a 400.",
+                    "properties": {
+                      "profile": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Collect the traversal metrics of the run (see **Profiling** above)."
+                      },
+                      "profile_types": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "memory"
+                          ]
+                        },
+                        "description": "Extra metric sections: `[\"memory\"]` adds each step's `memory` section. Ignored without `profile`."
+                      },
+                      "spelling": {
+                        "type": "string",
+                        "enum": [
+                          "snake",
+                          "camel"
+                        ],
+                        "default": "snake",
+                        "description": "The spelling of step names in the profile and in error messages."
+                      }
+                    }
+                  },
+                  "runId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
+                  }
+                },
+                "required": [
+                  "script"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "execution": {
+                      "type": "object",
+                      "properties": {
+                        "profile": {
+                          "$ref": "#/components/schemas/Profile"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/v1/query": {
       "post": {
         "tags": [
           "Queries"
         ],
         "summary": "Run a saved query",
-        "description": "One run of the saved query `name` with the named arguments `params` (an object; absent or null: none), as ONE unit like `POST /api/execute` but without the display: `{ok: true, results, mutated, changes}` (`results`: every result as JSON, never cut; `changes`: `{data, schema, definitions}`) or `{ok: false, error: {message, help?, ...}, mutated, changes}` with status 200 (an unknown query, a parameter its schema refuses, a write the authorizer denies). The server binds no parameter: the caller passes every one. The playground profile API's `query(name, params)` calls it. A full server runs any saved query under the playground's authorizer; a server in allow-list mode (`GET /api/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) runs only the saved queries its host selected, under the host's access policy, and answers 403 `the saved query \"<name>\" is not offered by this server` for any other name (an unknown one included). On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) it runs under the reading authorizer: a saved query that would write fails with a permission error and changes nothing. The failure is `{ok: false, error}` with status 200.",
-        "operationId": "postApiQuery",
+        "description": "One run of the saved query `name` with the named arguments `params` (an object; absent or null: none), as ONE unit like `POST /api/v1/execute` but without the display: `{ok: true, results, mutated, changes}` (`results`: every result as JSON, never cut; `changes`: `{data, schema, definitions}`) or `{ok: false, error: {message, help?, ...}, mutated, changes}` with status 200 (an unknown query, a parameter its schema refuses, a write the authorizer denies). The server binds no parameter: the caller passes every one. The playground profile API's `query(name, params)` calls it. A full server runs any saved query under the playground's authorizer; a server in allow-list mode (`GET /api/v1/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) runs only the saved queries its host selected, under the host's access policy, and answers 403 `the saved query \"<name>\" is not offered by this server` for any other name (an unknown one included). On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) it runs under the reading authorizer: a saved query that would write fails with a permission error and changes nothing. The failure is `{ok: false, error}` with status 200.\n\n**Profiling.** `POST /api/v1/query` takes no `options` and answers no profile. To profile a saved query, read its text (`GET /api/v1/queries/get?name=<name>`) and run that text with `options.profile`: a Gremlin (Rhai) body through `POST /api/v1/execute` (its parameters bound as `let` statements first), a GQL body through `POST /api/v1/gql` with the same `params`.",
+        "operationId": "postApiV1Query",
         "requestBody": {
           "required": true,
           "content": {
@@ -241,7 +594,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128,
-                    "description": "The page's own id of this run: `POST /api/cancel` with it cancels exactly this run."
+                    "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
                   }
                 },
                 "required": [
@@ -276,14 +629,386 @@
         }
       }
     },
-    "/api/statistics": {
+    "/api/query": {
+      "post": {
+        "tags": [
+          "Queries"
+        ],
+        "summary": "Run a saved query (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/query` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/query`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/query>; rel=\"successor-version\"`. Call `/api/v1/query` instead.\n\nOne run of the saved query `name` with the named arguments `params` (an object; absent or null: none), as ONE unit like `POST /api/v1/execute` but without the display: `{ok: true, results, mutated, changes}` (`results`: every result as JSON, never cut; `changes`: `{data, schema, definitions}`) or `{ok: false, error: {message, help?, ...}, mutated, changes}` with status 200 (an unknown query, a parameter its schema refuses, a write the authorizer denies). The server binds no parameter: the caller passes every one. The playground profile API's `query(name, params)` calls it. A full server runs any saved query under the playground's authorizer; a server in allow-list mode (`GET /api/v1/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) runs only the saved queries its host selected, under the host's access policy, and answers 403 `the saved query \"<name>\" is not offered by this server` for any other name (an unknown one included). On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) it runs under the reading authorizer: a saved query that would write fails with a permission error and changes nothing. The failure is `{ok: false, error}` with status 200.\n\n**Profiling.** `POST /api/v1/query` takes no `options` and answers no profile. To profile a saved query, read its text (`GET /api/v1/queries/get?name=<name>`) and run that text with `options.profile`: a Gremlin (Rhai) body through `POST /api/v1/execute` (its parameters bound as `let` statements first), a GQL body through `POST /api/v1/gql` with the same `params`.",
+        "operationId": "postApiQuery",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/query",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "params": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "The named arguments (parameter name -> value)."
+                  },
+                  "runId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "description": "Allow-list mode: a saved query the server does not offer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/gql": {
+      "post": {
+        "tags": [
+          "Queries"
+        ],
+        "summary": "Run a GQL query",
+        "description": "One run of the GQL query `query` with the parameters `params` (an object: `$name` in the query reads the entry `name`; absent or null: none), for GQL users who send the query text and its parameters directly instead of a script (`POST /api/v1/execute` with `g.gql(\"..\")`) or a saved query (`POST /api/v1/query`). Parameters are typed from JSON as in the playground's GQL tabs and the MCP `gql` tool: an integer stays an integer, a number with a fraction a float, a string a string, an array a list, an object a map; a value is never spliced into the query text. It runs as ONE unit like `POST /api/v1/execute`: a write (`INSERT`, `SET`, `REMOVE`, `DELETE`, `MERGE`) commits when the run succeeds and is rolled back completely when it fails. The answer is that of `POST /api/v1/query`: `{ok: true, results, mutated, changes}` (`results`: one JSON object per row, column name -> value, every row, never cut; `changes`: `{data, schema, definitions}`) or `{ok: false, error: {message, help?, ...}, mutated, changes}` with status 200 (a syntax error, a parameter the query reads but `params` lacks, a write the authorizer denies, a write refused because the server is read-only). With `options.profile` both answers also carry `profile`: the traversal metrics of the run, as `execution.profile` of `POST /api/v1/execute` (on a failure the partial metrics or null). It runs under the playground's authorizer; on a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) under the reading authorizer: a query that would write fails with a permission error and changes nothing. A server in allow-list mode (`GET /api/v1/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) does not offer it (403). Stop it with `POST /api/v1/cancel` and its `runId`; the run administration lists it with kind `gql`.\n\n**Profiling.** Set `options.profile: true` to get the traversal metrics of the run together with its results (the HTTP form of Gremlin's `.profile()`, without giving up the results). The metrics describe the OPTIMIZED physical plan: each entry of `metrics` is one step as it really ran after the optimizer's rules (a pushed-down filter shows inside its source step, e.g. `v(labels: [\"person\"])`; the rules that fired are listed in `optimizer_rules_applied`). Per step: `name` (the step with its arguments, in the spelling of `options.spelling`), `id` (its position), `duration_ns` and `percent_duration` (its share of the whole run; a lazy pipeline interleaves its steps, so the time is attributed where it was spent), `counts` (`traverser_count`: traversers it emitted, `element_count`: the elements they stand for, bulk expanded), `calls`, `count_in` (traversers it received), `timing` (`min_duration_ns`, `max_duration_ns`), `loops` (only for `repeat`: `total_loops`, `max_depth`, `avg_loops_per_traverser`), `path_recording` (only for a step that records path history, what it records), `memory` (only with `profile_types: [\"memory\"]`: `bytes_materialized`, `bytes_retained`, `alloc_count` and `source`: `tracked` when the host installs the counting allocator, as `graphersal --server` does (`GET /api/v1/info` `memoryTracked`), else `estimated`), and `nested` (the metrics of the child traversals of `repeat`, `union`, `where`, ...). Beside `metrics`: `duration_ns` (the whole run) and `query_memory` (`peak_bytes` of the materialized data, the limit it ran under: `limit_bytes` and the option that sets it, `limit`; `source`). `profile_types` takes `\"memory\"` (the only extra section today); an unknown type fails the run with an error naming the known ones; without `profile` it is ignored. Profiling never changes the results, but measuring memory costs a little time. The metrics are a diagnostic: their numbers vary from run to run, and new keys may appear in any release (ignore keys you do not know). For `POST /api/v1/gql` the metrics are the answer's `profile` (absent without `options.profile`), of the GQL query's lowered pipeline: GQL compiles into the same traversal steps, so the metrics read like those of Gremlin. On a failed run `profile` is the partial metrics or null.",
+        "operationId": "postApiV1Gql",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The GQL query (a read such as `MATCH (p:person) WHERE p.age > $min RETURN p.name`, or a write such as `INSERT (:city {name: $name})`)."
+                  },
+                  "params": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "The parameter values (parameter name without `$` -> value)."
+                  },
+                  "options": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "The RunOptions of `POST /api/v1/execute` (snake_case keys); here only `profile` (boolean), `profile_types` (e.g. `[\"memory\"]`) and `spelling` (`\"snake\"` or `\"camel\"`, of the step names in the profile and errors) matter. An unknown key is a 400.",
+                    "properties": {
+                      "profile": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Collect the traversal metrics of the run (see **Profiling** above)."
+                      },
+                      "profile_types": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "memory"
+                          ]
+                        },
+                        "description": "Extra metric sections: `[\"memory\"]` adds each step's `memory` section. Ignored without `profile`."
+                      },
+                      "spelling": {
+                        "type": "string",
+                        "enum": [
+                          "snake",
+                          "camel"
+                        ],
+                        "default": "snake",
+                        "description": "The spelling of step names in the profile and in error messages."
+                      }
+                    }
+                  },
+                  "runId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
+                  }
+                },
+                "required": [
+                  "query"
+                ]
+              },
+              "example": {
+                "query": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name",
+                "params": {
+                  "min": 30
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer: `{ok, results | error, mutated, changes, profile?}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "profile": {
+                      "$ref": "#/components/schemas/Profile"
+                    }
+                  }
+                },
+                "example": {
+                  "ok": true,
+                  "results": [
+                    {
+                      "name": "josh"
+                    },
+                    {
+                      "name": "peter"
+                    }
+                  ],
+                  "mutated": false,
+                  "changes": {
+                    "data": false,
+                    "schema": false,
+                    "definitions": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "description": "Allow-list mode: the endpoint is not offered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gql": {
+      "post": {
+        "tags": [
+          "Queries"
+        ],
+        "summary": "Run a GQL query (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/v1/gql` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/gql`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/gql>; rel=\"successor-version\"`. Call `/api/v1/gql` instead.\n\nOne run of the GQL query `query` with the parameters `params` (an object: `$name` in the query reads the entry `name`; absent or null: none), for GQL users who send the query text and its parameters directly instead of a script (`POST /api/v1/execute` with `g.gql(\"..\")`) or a saved query (`POST /api/v1/query`). Parameters are typed from JSON as in the playground's GQL tabs and the MCP `gql` tool: an integer stays an integer, a number with a fraction a float, a string a string, an array a list, an object a map; a value is never spliced into the query text. It runs as ONE unit like `POST /api/v1/execute`: a write (`INSERT`, `SET`, `REMOVE`, `DELETE`, `MERGE`) commits when the run succeeds and is rolled back completely when it fails. The answer is that of `POST /api/v1/query`: `{ok: true, results, mutated, changes}` (`results`: one JSON object per row, column name -> value, every row, never cut; `changes`: `{data, schema, definitions}`) or `{ok: false, error: {message, help?, ...}, mutated, changes}` with status 200 (a syntax error, a parameter the query reads but `params` lacks, a write the authorizer denies, a write refused because the server is read-only). With `options.profile` both answers also carry `profile`: the traversal metrics of the run, as `execution.profile` of `POST /api/v1/execute` (on a failure the partial metrics or null). It runs under the playground's authorizer; on a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) under the reading authorizer: a query that would write fails with a permission error and changes nothing. A server in allow-list mode (`GET /api/v1/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) does not offer it (403). Stop it with `POST /api/v1/cancel` and its `runId`; the run administration lists it with kind `gql`.\n\n**Profiling.** Set `options.profile: true` to get the traversal metrics of the run together with its results (the HTTP form of Gremlin's `.profile()`, without giving up the results). The metrics describe the OPTIMIZED physical plan: each entry of `metrics` is one step as it really ran after the optimizer's rules (a pushed-down filter shows inside its source step, e.g. `v(labels: [\"person\"])`; the rules that fired are listed in `optimizer_rules_applied`). Per step: `name` (the step with its arguments, in the spelling of `options.spelling`), `id` (its position), `duration_ns` and `percent_duration` (its share of the whole run; a lazy pipeline interleaves its steps, so the time is attributed where it was spent), `counts` (`traverser_count`: traversers it emitted, `element_count`: the elements they stand for, bulk expanded), `calls`, `count_in` (traversers it received), `timing` (`min_duration_ns`, `max_duration_ns`), `loops` (only for `repeat`: `total_loops`, `max_depth`, `avg_loops_per_traverser`), `path_recording` (only for a step that records path history, what it records), `memory` (only with `profile_types: [\"memory\"]`: `bytes_materialized`, `bytes_retained`, `alloc_count` and `source`: `tracked` when the host installs the counting allocator, as `graphersal --server` does (`GET /api/v1/info` `memoryTracked`), else `estimated`), and `nested` (the metrics of the child traversals of `repeat`, `union`, `where`, ...). Beside `metrics`: `duration_ns` (the whole run) and `query_memory` (`peak_bytes` of the materialized data, the limit it ran under: `limit_bytes` and the option that sets it, `limit`; `source`). `profile_types` takes `\"memory\"` (the only extra section today); an unknown type fails the run with an error naming the known ones; without `profile` it is ignored. Profiling never changes the results, but measuring memory costs a little time. The metrics are a diagnostic: their numbers vary from run to run, and new keys may appear in any release (ignore keys you do not know). For `POST /api/v1/gql` the metrics are the answer's `profile` (absent without `options.profile`), of the GQL query's lowered pipeline: GQL compiles into the same traversal steps, so the metrics read like those of Gremlin. On a failed run `profile` is the partial metrics or null.",
+        "operationId": "postApiGql",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/gql",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The GQL query (a read such as `MATCH (p:person) WHERE p.age > $min RETURN p.name`, or a write such as `INSERT (:city {name: $name})`)."
+                  },
+                  "params": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "The parameter values (parameter name without `$` -> value)."
+                  },
+                  "options": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "The RunOptions of `POST /api/v1/execute` (snake_case keys); here only `profile` (boolean), `profile_types` (e.g. `[\"memory\"]`) and `spelling` (`\"snake\"` or `\"camel\"`, of the step names in the profile and errors) matter. An unknown key is a 400.",
+                    "properties": {
+                      "profile": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Collect the traversal metrics of the run (see **Profiling** above)."
+                      },
+                      "profile_types": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "memory"
+                          ]
+                        },
+                        "description": "Extra metric sections: `[\"memory\"]` adds each step's `memory` section. Ignored without `profile`."
+                      },
+                      "spelling": {
+                        "type": "string",
+                        "enum": [
+                          "snake",
+                          "camel"
+                        ],
+                        "default": "snake",
+                        "description": "The spelling of step names in the profile and in error messages."
+                      }
+                    }
+                  },
+                  "runId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
+                  }
+                },
+                "required": [
+                  "query"
+                ]
+              },
+              "example": {
+                "query": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name",
+                "params": {
+                  "min": 30
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer: `{ok, results | error, mutated, changes, profile?}`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "profile": {
+                      "$ref": "#/components/schemas/Profile"
+                    }
+                  }
+                },
+                "example": {
+                  "ok": true,
+                  "results": [
+                    {
+                      "name": "josh"
+                    },
+                    {
+                      "name": "peter"
+                    }
+                  ],
+                  "mutated": false,
+                  "changes": {
+                    "data": false,
+                    "schema": false,
+                    "definitions": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "description": "Allow-list mode: the endpoint is not offered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/statistics": {
       "get": {
         "tags": [
           "Graph"
         ],
         "summary": "Statistics",
         "description": "`{statistics, memory, process, limits: {presets, defaults}}`: the graph's data counts, its memory footprint (incl. `workload_bytes`), the memory of the process beside it (`process.memory`: RSS, live heap; models; the AI Chat history with `--ai`) and the limits every query runs under.",
+        "operationId": "getApiV1Statistics",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/statistics": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Statistics (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/statistics` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/statistics`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/statistics>; rel=\"successor-version\"`. Call `/api/v1/statistics` instead.\n\n`{statistics, memory, process, limits: {presets, defaults}}`: the graph's data counts, its memory footprint (incl. `workload_bytes`), the memory of the process beside it (`process.memory`: RSS, live heap; models; the AI Chat history with `--ai`) and the limits every query runs under.",
         "operationId": "getApiStatistics",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/statistics",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/schema": {
+      "get": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Schema views",
+        "description": "The schema views of the graph (stored or inferred, per label).",
+        "operationId": "getApiV1Schema",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -301,9 +1026,32 @@
         "tags": [
           "Schema"
         ],
-        "summary": "Schema views",
-        "description": "The schema views of the graph (stored or inferred, per label).",
+        "summary": "Schema views (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/schema` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/schema`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/schema>; rel=\"successor-version\"`. Call `/api/v1/schema` instead.\n\nThe schema views of the graph (stored or inferred, per label).",
         "operationId": "getApiSchema",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/schema",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/schema/stored": {
+      "get": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Stored schema",
+        "description": "The stored schema (`null` without one).",
+        "operationId": "getApiV1SchemaStored",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -321,9 +1069,12 @@
         "tags": [
           "Schema"
         ],
-        "summary": "Stored schema",
-        "description": "The stored schema (`null` without one).",
+        "summary": "Stored schema (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/schema/stored` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/schema/stored`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/schema/stored>; rel=\"successor-version\"`. Call `/api/v1/schema/stored` instead.\n\nThe stored schema (`null` without one).",
         "operationId": "getApiSchemaStored",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/schema/stored",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -336,14 +1087,14 @@
         }
       }
     },
-    "/api/element": {
+    "/api/v1/element": {
       "get": {
         "tags": [
           "Elements"
         ],
         "summary": "One element",
         "description": "One element with its properties (the inspector); `null` when it no longer exists.",
-        "operationId": "getApiElement",
+        "operationId": "getApiV1Element",
         "parameters": [
           {
             "name": "kind",
@@ -383,14 +1134,64 @@
         }
       }
     },
-    "/api/queries": {
+    "/api/element": {
+      "get": {
+        "tags": [
+          "Elements"
+        ],
+        "summary": "One element (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/element` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/element`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/element>; rel=\"successor-version\"`. Call `/api/v1/element` instead.\n\nOne element with its properties (the inspector); `null` when it no longer exists.",
+        "operationId": "getApiElement",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/element",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "description": "vertex or edge",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "vertex",
+                "edge"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "The element id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/v1/queries": {
       "get": {
         "tags": [
           "Catalog"
         ],
         "summary": "Saved queries",
         "description": "The saved queries with their params, status, writes and effects.",
-        "operationId": "getApiQueries",
+        "operationId": "getApiV1Queries",
         "parameters": [
           {
             "name": "folder",
@@ -417,14 +1218,88 @@
         }
       }
     },
-    "/api/queries/get": {
+    "/api/queries": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Saved queries (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/queries` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/queries`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/queries>; rel=\"successor-version\"`. Call `/api/v1/queries` instead.\n\nThe saved queries with their params, status, writes and effects.",
+        "operationId": "getApiQueries",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/queries",
+        "parameters": [
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "description": "Only this folder and below.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/v1/queries/get": {
       "get": {
         "tags": [
           "Catalog"
         ],
         "summary": "One saved query",
         "description": "One saved query with its body, dialect and meta; `null` when there is none.",
+        "operationId": "getApiV1QueriesGet",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The query's name.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/queries/get": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "One saved query (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/queries/get` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/queries/get`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/queries/get>; rel=\"successor-version\"`. Call `/api/v1/queries/get` instead.\n\nOne saved query with its body, dialect and meta; `null` when there is none.",
         "operationId": "getApiQueriesGet",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/queries/get",
         "parameters": [
           {
             "name": "name",
@@ -563,34 +1438,17 @@
         }
       }
     },
-    "/openapi.json": {
-      "get": {
-        "tags": [
-          "Server"
-        ],
-        "summary": "This description",
-        "description": "The OpenAPI description of this API (also at `/api/openapi.json`), with this server's version.",
-        "operationId": "getOpenapiJson",
-        "responses": {
-          "200": {
-            "description": "JSON answer.",
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/openapi.json": {
       "get": {
         "tags": [
           "Server"
         ],
-        "summary": "This description (under /api)",
-        "description": "The same as `/openapi.json`.",
+        "summary": "This description (under /api/v1) (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/v1/openapi.json` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/v1/openapi.json`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/v1/openapi.json>; rel=\"successor-version\"`. Call `/api/v1/openapi.json` instead.\n\nThe same as `/openapi.json`.",
         "operationId": "openapiUnderApi",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/v1/openapi.json",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -616,6 +1474,154 @@
         "required": [
           "error"
         ]
+      },
+      "Profile": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "description": "The traversal metrics of a profiled run (`options.profile`), of the optimized plan.",
+        "properties": {
+          "duration_ns": {
+            "type": "integer",
+            "description": "The whole run."
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepMetrics"
+            }
+          },
+          "optimizer_rules_applied": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "query_memory": {
+            "type": "object",
+            "properties": {
+              "peak_bytes": {
+                "type": "integer"
+              },
+              "limit_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "limit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "tracked",
+                  "estimated"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "StepMetrics": {
+        "type": "object",
+        "description": "The metrics of one step of the optimized plan.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path_recording": {
+            "type": "string"
+          },
+          "duration_ns": {
+            "type": "integer"
+          },
+          "percent_duration": {
+            "type": "number"
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "traverser_count": {
+                "type": "integer"
+              },
+              "element_count": {
+                "type": "integer"
+              }
+            }
+          },
+          "calls": {
+            "type": "integer"
+          },
+          "count_in": {
+            "type": "integer"
+          },
+          "timing": {
+            "type": "object",
+            "properties": {
+              "min_duration_ns": {
+                "type": "integer"
+              },
+              "max_duration_ns": {
+                "type": "integer"
+              }
+            }
+          },
+          "loops": {
+            "type": "object",
+            "properties": {
+              "total_loops": {
+                "type": "integer"
+              },
+              "max_depth": {
+                "type": "integer"
+              },
+              "avg_loops_per_traverser": {
+                "type": "number"
+              }
+            }
+          },
+          "memory": {
+            "type": "object",
+            "properties": {
+              "bytes_materialized": {
+                "type": "integer"
+              },
+              "bytes_retained": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "alloc_count": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "tracked",
+                  "estimated"
+                ]
+              }
+            }
+          },
+          "nested": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepMetrics"
+            }
+          }
+        }
       }
     },
     "responses": {
