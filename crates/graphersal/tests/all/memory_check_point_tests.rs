@@ -16,6 +16,7 @@ use graphersal::error::DiagnosticError;
 use graphersal::exec::{self, memory_limit_scope};
 use graphersal::persist::{self, PersistError, ReadOptions, RecoveryTarget, Store, StoreOptions};
 use graphersal::prelude::*;
+use graphersal::system_journal::JournalQuery;
 
 /// The packed snapshot of `graph` and the manifest's estimate of its memory.
 fn packed(graph: &TraversalGraph) -> (Vec<u8>, u64) {
@@ -424,7 +425,17 @@ fn a_checkpoint_that_does_not_fit_fails_and_leaves_the_store_unchanged() {
                 .unwrap();
         }
         let snapshots = store.info().unwrap().snapshots.len();
-        let before = listing(&path);
+        // The system journal is instance data, never part of the store's data: its own flusher
+        // thread writes batched records 500 ms after the oldest one (here `store.opened` and
+        // the refusal's `store.checkpoint_failed`), which may fall between the two listings.
+        // It is checked through the journal API below instead.
+        let store_files = |path: &std::path::Path| -> Vec<_> {
+            listing(path)
+                .into_iter()
+                .filter(|(name, _)| !name.starts_with("journal"))
+                .collect()
+        };
+        let before = store_files(&path);
         let refused = memory_limit_scope(100_000, || store.checkpoint(None));
         match refused {
             Err(PersistError::Graph(err)) => {
@@ -434,7 +445,14 @@ fn a_checkpoint_that_does_not_fit_fails_and_leaves_the_store_unchanged() {
             Ok(_) => panic!("{name}: the checkpoint was not refused"),
         }
         assert_eq!(store.info().unwrap().snapshots.len(), snapshots, "{name}");
-        assert!(before == listing(&path), "{name}: the files changed");
+        assert!(before == store_files(&path), "{name}: the files changed");
+        let journal = store.journal().unwrap();
+        journal.flush().unwrap();
+        let failed = journal
+            .query(&JournalQuery::new().kind("store.checkpoint_failed"))
+            .unwrap()
+            .records;
+        assert_eq!(failed.len(), 1, "{name}: the refusal is journaled");
         assert!(
             store.damage_found().unwrap().is_empty(),
             "{name}: not damage"

@@ -30,7 +30,9 @@ use graphersal::persist::{Store, StoreOptions};
 let (graph, _report) = GraphSONImport::new().load_file("graph.jsonl")?;
 Store::create_with_dir("graph-data", graph.into_inner(), StoreOptions::new())?;
 # Ok::<(), Box<dyn std::error::Error>>(())
-``` A path ending in
+```
+
+A path ending in
 `.gstore` (or `Store::create_file`) makes a [single-file store](single_file_store.md).
 `StoreOptions::with_chunk_bytes` sets the snapshot chunk size, which is fixed for the store's
 life ([Checkpoints](store_checkpoints.md#the-chunk-size)).

@@ -153,7 +153,13 @@ pub(crate) enum TargetSpec<'a, 'g, S: GraphStorage + 'g> {
 }
 
 /// Which paths to one target are reported.
+///
+/// Only GQL path searches (`gql:shortest`) build `Limit`, `Shortest` and `Groups`;
+/// `shortest_path()` always asks for `All`. Without the `gql` feature those three variants are
+/// never constructed, but the search core keeps handling them (the trail search, the
+/// algorithm choice) instead of gating every arm, so their dead-code warning is allowed there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "gql"), allow(dead_code))]
 pub(crate) enum Selection {
     /// Every shortest path (ties included): TinkerPop's `shortestPath()`, GQL `ALL SHORTEST`.
     All,
