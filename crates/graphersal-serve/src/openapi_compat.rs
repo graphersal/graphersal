@@ -506,10 +506,11 @@ fn openapi_compat_report() {
         &new.iter().collect::<Vec<_>>(),
         Some(&ui),
     );
-    let versions: Vec<&str> = old
+    let mut versions: Vec<&str> = old
         .iter()
         .filter_map(|spec| spec["info"]["version"].as_str())
         .collect();
+    versions.dedup();
     let compared = format!(
         "Compared: `crates/graphersal-serve/openapi.json` and `openapi-admin.json` (version {}) \
          against the snapshot `crates/graphersal-serve/openapi-released/` (version {}).",
