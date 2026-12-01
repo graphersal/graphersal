@@ -3934,6 +3934,43 @@ fn nested_bodies_are_bounded() {
     ok("CALL { CALL { CALL { RETURN 1 AS x } RETURN x } RETURN x } RETURN x");
 }
 
+/// The deepest shapes of [`nested_bodies_are_bounded`] on a thread with a fixed stack, smaller
+/// than the 2 MiB a test thread gets by default, so a parser frame on the recursive path that
+/// grows fails here on every platform before it overflows somewhere (Windows CI did at 0.10.2,
+/// debug build). Measured on aarch64 macOS: the deepest shape needs about 850 KiB in a debug
+/// build and 520 KiB in a release build; the budgets leave room for other targets.
+#[test]
+fn nested_bodies_fit_a_fixed_stack() {
+    const BUDGET: usize = if cfg!(debug_assertions) {
+        1536 * 1024
+    } else {
+        768 * 1024
+    };
+    let mut call = "RETURN 1 AS x".to_string();
+    let mut exists = "(n)-->()".to_string();
+    let mut count = "(n)-->()".to_string();
+    for _ in 0..300 {
+        call = format!("CALL {{ {call} }} RETURN x");
+        exists = format!("EXISTS {{ MATCH (n) WHERE {exists} RETURN n }}");
+        count = format!("COUNT {{ MATCH (n) WITH n WHERE {count} > 0 RETURN n }}");
+    }
+    let deep = format!("{}1{}", "[x IN ".repeat(300), " | x]".repeat(300));
+    let queries = [
+        call,
+        format!("MATCH (n) WHERE {exists} RETURN n"),
+        format!("MATCH (n) WHERE {count} > 0 RETURN n"),
+        format!("RETURN 1 AS x UNION RETURN {deep} AS x"),
+        format!("CALL {{ RETURN {deep} AS x }} RETURN x"),
+    ];
+    let kinds = std::thread::Builder::new()
+        .stack_size(BUDGET)
+        .spawn(move || queries.iter().map(|q| fail(q).kind).collect::<Vec<_>>())
+        .expect("spawn")
+        .join()
+        .expect("join");
+    assert!(kinds.iter().all(|k| *k == GqlErrorKind::Limit), "{kinds:?}");
+}
+
 /// Random token sequences over the stage 2d forms: the parser never panics.
 #[test]
 fn random_composite_queries_never_panic() {

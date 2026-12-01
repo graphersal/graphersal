@@ -2070,28 +2070,43 @@ impl<'a> Parser<'a> {
             self.procedure_stages(stages)?;
             return Ok(true);
         }
-        let stage = match keyword {
-            _ if call => Stage::Call(Box::new(self.call_clause()?)),
-            Some(Keyword::Match | Keyword::Optional) => {
-                let clause = self.match_clause()?;
-                matches.push(clause);
-                Stage::Match(matches.len() - 1)
-            }
-            Some(keyword @ (Keyword::With | Keyword::Let | Keyword::Filter)) => {
-                self.pipeline_stage(keyword)?
-            }
-            Some(Keyword::For | Keyword::Unwind) => Stage::For(self.for_clause()?),
-            Some(Keyword::Insert | Keyword::Create) => Stage::Insert(self.insert_clause()?),
-            Some(Keyword::Set) => Stage::Set(self.set_clause()?),
-            Some(Keyword::Remove) => Stage::Remove(self.remove_clause()?),
+        if !call && matches!(keyword, Some(Keyword::Match | Keyword::Optional)) {
+            self.match_stage(matches, stages)?;
+            return Ok(true);
+        }
+        // Each form parses in a function of its own (a non-capturing closure), so this frame,
+        // on the recursive path of every nested body, holds one result instead of one per
+        // clause form (unoptimized builds give every temporary its own slot).
+        let parse: fn(&mut Self) -> PResult<Stage> = match keyword {
+            _ if call => |p| Ok(Stage::Call(Box::new(p.call_clause()?))),
+            Some(Keyword::With) => |p| Ok(Stage::With(p.with_clause()?)),
+            Some(Keyword::Let) => |p| Ok(Stage::Let(p.let_clause()?)),
+            Some(Keyword::Filter) => |p| Ok(Stage::Filter(p.filter_clause()?)),
+            Some(Keyword::For | Keyword::Unwind) => |p| Ok(Stage::For(p.for_clause()?)),
+            Some(Keyword::Insert | Keyword::Create) => |p| Ok(Stage::Insert(p.insert_clause()?)),
+            Some(Keyword::Set) => |p| Ok(Stage::Set(p.set_clause()?)),
+            Some(Keyword::Remove) => |p| Ok(Stage::Remove(p.remove_clause()?)),
             Some(Keyword::Delete | Keyword::Detach | Keyword::Nodetach) => {
-                Stage::Delete(self.delete_clause()?)
+                |p| Ok(Stage::Delete(p.delete_clause()?))
             }
-            Some(Keyword::Merge) => Stage::Merge(self.merge_clause()?),
+            Some(Keyword::Merge) => |p| Ok(Stage::Merge(p.merge_clause()?)),
             _ => return Ok(false),
         };
-        stages.push(stage);
+        stages.push(parse(self)?);
         Ok(true)
+    }
+
+    /// A `MATCH` / `OPTIONAL MATCH` clause, pushed onto `matches` with its stage.
+    #[inline(never)]
+    fn match_stage(
+        &mut self,
+        matches: &mut Vec<MatchClause>,
+        stages: &mut Vec<Stage>,
+    ) -> PResult<()> {
+        let clause = self.match_clause()?;
+        matches.push(clause);
+        stages.push(Stage::Match(matches.len() - 1));
+        Ok(())
     }
 
     /// The error at a token that continues no clause of the pipeline and is not `RETURN`.
@@ -2601,17 +2616,20 @@ impl<'a> Parser<'a> {
         error
     }
 
-    /// `WITH`, `LET` or `FILTER`, first or after another clause.
-    fn pipeline_stage(&mut self, keyword: Keyword) -> PResult<Stage> {
-        Ok(match keyword {
-            Keyword::Let => Stage::Let(self.let_clause()?),
-            Keyword::Filter => Stage::Filter(self.filter_clause()?),
-            _ => Stage::With(Box::new(self.with_clause()?)),
-        })
+    /// `WITH [DISTINCT] items [ORDER BY ..] [OFFSET|SKIP n] [LIMIT n] [WHERE expr]`. Boxed and
+    /// split ([`Self::with_head`]), so the frame on the recursive path through `WHERE` is small.
+    fn with_clause(&mut self) -> PResult<Box<WithClause>> {
+        let mut clause = self.with_head()?;
+        if self.eat_kw(Keyword::Where).is_some() {
+            clause.where_clause = Some(self.expr()?);
+        }
+        clause.span = clause.span.to(self.last);
+        Ok(clause)
     }
 
-    /// `WITH [DISTINCT] items [ORDER BY ..] [OFFSET|SKIP n] [LIMIT n] [WHERE expr]`.
-    fn with_clause(&mut self) -> PResult<WithClause> {
+    /// `WITH` through its `LIMIT`, without the `WHERE` part; its span starts at `WITH`.
+    #[inline(never)]
+    fn with_head(&mut self) -> PResult<Box<WithClause>> {
         let start = self.expect_kw(Keyword::With, &["WITH"])?;
         let (distinct, star, items) = self.projection()?;
         let order_by = if self.at_kw(Keyword::Order) {
@@ -2621,21 +2639,16 @@ impl<'a> Parser<'a> {
         };
         let offset = self.offset_clause()?;
         let limit = self.limit_clause()?;
-        let where_clause = if self.eat_kw(Keyword::Where).is_some() {
-            Some(self.expr()?)
-        } else {
-            None
-        };
-        Ok(WithClause {
+        Ok(Box::new(WithClause {
             distinct,
             star,
             items,
             order_by,
             offset,
             limit,
-            where_clause,
-            span: start.to(self.last),
-        })
+            where_clause: None,
+            span: start,
+        }))
     }
 
     /// `ORDER BY`, `OFFSET` / `SKIP` or `LIMIT` after a `WITH` clause that could not take it
@@ -3526,21 +3539,11 @@ impl<'a> Parser<'a> {
         if let Some(keyword) = optional
             && matches!(self.peek().kind, TokenKind::LBrace | TokenKind::LParen)
         {
-            return Err(self.not_yet(
-                keyword.to(self.peek().span),
-                "an OPTIONAL block (OPTIONAL { } / OPTIONAL ( ))",
-                "write each optional part as OPTIONAL MATCH, for example \
-                 MATCH (p:person) OPTIONAL MATCH (p)-[:created]->(s) RETURN p, s",
-            ));
+            return Err(self.optional_block(keyword));
         }
         let keyword = self.expect_kw(Keyword::Match, &["MATCH"])?;
         let start = optional.unwrap_or(keyword);
-        self.check_match_prefix(true)?;
-        let mut patterns = vec![self.path_pattern()?];
-        while self.eat(&TokenKind::Comma).is_some() {
-            patterns.push(self.path_pattern()?);
-        }
-        self.check_search_clause(&patterns)?;
+        let patterns = self.match_patterns()?;
         let where_clause = if self.eat_kw(Keyword::Where).is_some() {
             Some(self.expr()?)
         } else {
@@ -3552,6 +3555,30 @@ impl<'a> Parser<'a> {
             where_clause,
             span: start.to(self.last),
         })
+    }
+
+    /// The refusal of `OPTIONAL { }` / `OPTIONAL ( )` at `OPTIONAL` (`keyword`).
+    #[inline(never)]
+    fn optional_block(&self, keyword: Span) -> Box<GqlErrorBuilder> {
+        self.not_yet(
+            keyword.to(self.peek().span),
+            "an OPTIONAL block (OPTIONAL { } / OPTIONAL ( ))",
+            "write each optional part as OPTIONAL MATCH, for example \
+             MATCH (p:person) OPTIONAL MATCH (p)-[:created]->(s) RETURN p, s",
+        )
+    }
+
+    /// The path patterns of a `MATCH` clause after `MATCH`, with their path search checks. Out
+    /// of line, so the patterns' temporaries stay off the recursive path through `WHERE`.
+    #[inline(never)]
+    fn match_patterns(&mut self) -> PResult<Vec<PathPattern>> {
+        self.check_match_prefix(true)?;
+        let mut patterns = vec![self.path_pattern()?];
+        while self.eat(&TokenKind::Comma).is_some() {
+            patterns.push(self.path_pattern()?);
+        }
+        self.check_search_clause(&patterns)?;
+        Ok(patterns)
     }
 
     /// Refuses the GQL match modes and path modes at the start of a `MATCH` (`TRAIL`,
@@ -4856,15 +4883,22 @@ impl<'a> Parser<'a> {
             }
             compared = bp == BP_COMPARE;
             chained = false;
-            acc = match infix {
-                Infix::Binary(op, bp) => self.binary_rhs(acc, op, bp + 1)?,
-                Infix::LtMinus => self.lt_minus_rhs(acc)?,
-                Infix::StartsWith => self.string_rhs(acc, BinaryOp::StartsWith)?,
-                Infix::EndsWith => self.string_rhs(acc, BinaryOp::EndsWith)?,
-                Infix::Is => self.is_rhs(acc)?,
-            };
+            acc = self.infix_rhs(acc, infix)?;
         }
         Ok(acc)
+    }
+
+    /// The operator at `infix` and its right operand. Out of line, so the recursive frame of
+    /// [`Self::expr_bp_inner`] holds one result instead of one per operator form.
+    #[inline(never)]
+    fn infix_rhs(&mut self, acc: (Expr, usize), infix: Infix) -> PResult<(Expr, usize)> {
+        match infix {
+            Infix::Binary(op, bp) => self.binary_rhs(acc, op, bp + 1),
+            Infix::LtMinus => self.lt_minus_rhs(acc),
+            Infix::StartsWith => self.string_rhs(acc, BinaryOp::StartsWith),
+            Infix::EndsWith => self.string_rhs(acc, BinaryOp::EndsWith),
+            Infix::Is => self.is_rhs(acc),
+        }
     }
 
     /// A chained comparison `a < b < c` (Cypher compatibility form, P0 U5): `a < b AND b < c`,
@@ -5872,6 +5906,19 @@ impl<'a> Parser<'a> {
         if form == SubqueryForm::Braces && self.whole_query_body() {
             return self.whole_query_subquery(kind);
         }
+        self.match_subquery_body(kind, form, close, close_text)
+    }
+
+    /// The body of [`Self::subquery_body`] that is `MATCH` clauses or a pattern list. Out of
+    /// line, as are its errors, so the recursive path of whole-query bodies stays small.
+    #[inline(never)]
+    fn match_subquery_body(
+        &mut self,
+        kind: SubqueryKind,
+        form: SubqueryForm,
+        close: &TokenKind,
+        close_text: &'static str,
+    ) -> PResult<SubqueryBody> {
         let mut matches = Vec::new();
         let block = matches!(
             self.peek().keyword(),
@@ -5880,40 +5927,12 @@ impl<'a> Parser<'a> {
         if block {
             while let Some(Keyword::Match | Keyword::Optional) = self.peek().keyword() {
                 if self.at_kw(Keyword::Optional) {
-                    return Err(self.not_yet(
-                        self.peek().span.to(self.nth(1).span),
-                        &format!("OPTIONAL MATCH inside {}", kind_name(kind)),
-                        "leave the OPTIONAL MATCH out: an optional part never changes whether \
-                         EXISTS finds a match",
-                    ));
+                    return Err(self.optional_in_subquery(kind));
                 }
                 matches.push(self.match_clause()?);
             }
         } else {
-            if let Some(e) = self.subquery_clause_error(kind, form) {
-                return Err(e);
-            }
-            self.check_match_prefix(false)?;
-            let path_variable = self.peek().is_variable_name() && self.nth(1).kind == TokenKind::Eq;
-            if !self.at(&TokenKind::LParen) && !path_variable {
-                return Err(self.unexpected(&["MATCH", "`(`"]));
-            }
-            let start = self.peek().span;
-            let mut patterns = vec![self.path_pattern()?];
-            while self.eat(&TokenKind::Comma).is_some() {
-                patterns.push(self.path_pattern()?);
-            }
-            if let Some(pattern) = patterns.iter().find(|p| path_search_of_pattern(p)) {
-                return Err(self.not_yet(
-                    pattern.span,
-                    &format!(
-                        "a shortest path search in the short body of {}",
-                        kind_name(kind)
-                    ),
-                    "write the body with MATCH, as in EXISTS { MATCH p = ANY SHORTEST \
-                     (a)-[:knows]->+(b) }",
-                ));
-            }
+            let (start, patterns) = self.short_body_patterns(kind, form)?;
             let where_clause = if self.eat_kw(Keyword::Where).is_some() {
                 Some(self.expr()?)
             } else {
@@ -5929,8 +5948,67 @@ impl<'a> Parser<'a> {
         if self.eat(close).is_some() {
             return Ok((matches, None));
         }
+        Err(self.subquery_body_end(kind, form, &matches, block, close_text))
+    }
+
+    /// The refusal of `OPTIONAL MATCH` in a subquery body, at `OPTIONAL`.
+    #[inline(never)]
+    fn optional_in_subquery(&self, kind: SubqueryKind) -> Box<GqlErrorBuilder> {
+        self.not_yet(
+            self.peek().span.to(self.nth(1).span),
+            &format!("OPTIONAL MATCH inside {}", kind_name(kind)),
+            "leave the OPTIONAL MATCH out: an optional part never changes whether \
+             EXISTS finds a match",
+        )
+    }
+
+    /// The pattern list of a short subquery body (no `MATCH`) and the span of its start.
+    #[inline(never)]
+    fn short_body_patterns(
+        &mut self,
+        kind: SubqueryKind,
+        form: SubqueryForm,
+    ) -> PResult<(Span, Vec<PathPattern>)> {
         if let Some(e) = self.subquery_clause_error(kind, form) {
             return Err(e);
+        }
+        self.check_match_prefix(false)?;
+        let path_variable = self.peek().is_variable_name() && self.nth(1).kind == TokenKind::Eq;
+        if !self.at(&TokenKind::LParen) && !path_variable {
+            return Err(self.unexpected(&["MATCH", "`(`"]));
+        }
+        let start = self.peek().span;
+        let mut patterns = vec![self.path_pattern()?];
+        while self.eat(&TokenKind::Comma).is_some() {
+            patterns.push(self.path_pattern()?);
+        }
+        if let Some(pattern) = patterns.iter().find(|p| path_search_of_pattern(p)) {
+            return Err(self.not_yet(
+                pattern.span,
+                &format!(
+                    "a shortest path search in the short body of {}",
+                    kind_name(kind)
+                ),
+                "write the body with MATCH, as in EXISTS { MATCH p = ANY SHORTEST \
+                 (a)-[:knows]->+(b) }",
+            ));
+        }
+        Ok((start, patterns))
+    }
+
+    /// The error at a token that does not continue a subquery body of `MATCH` clauses or a
+    /// pattern list and is not its closing bracket.
+    #[inline(never)]
+    fn subquery_body_end(
+        &self,
+        kind: SubqueryKind,
+        form: SubqueryForm,
+        matches: &[MatchClause],
+        block: bool,
+        close_text: &'static str,
+    ) -> Box<GqlErrorBuilder> {
+        if let Some(e) = self.subquery_clause_error(kind, form) {
+            return e;
         }
         let mut expected = Vec::new();
         if matches.last().is_some_and(|m| m.where_clause.is_none()) {
@@ -5940,7 +6018,7 @@ impl<'a> Parser<'a> {
             expected.push("MATCH");
         }
         expected.push(close_text);
-        Err(self.unexpected(&expected))
+        self.unexpected(&expected)
     }
 
     /// After the `{` of a subquery: whether its body is a whole query (stage 2d) rather than
@@ -6161,7 +6239,7 @@ impl<'a> Parser<'a> {
         let height = self.height(height, span)?;
         Ok((
             Expr {
-                kind: ExprKind::ListComprehension(Box::new(comprehension)),
+                kind: ExprKind::ListComprehension(comprehension),
                 span,
             },
             height,
@@ -6170,7 +6248,9 @@ impl<'a> Parser<'a> {
 
     /// The parts of a list comprehension after its `[` through its `]`, with the greatest
     /// height among them.
-    fn comprehension_parts(&mut self) -> PResult<(ListComprehension, usize)> {
+    /// Boxed and filled in place, so each nesting level's frame holds one pointer, not the
+    /// comprehension.
+    fn comprehension_parts(&mut self) -> PResult<(Box<ListComprehension>, usize)> {
         let token = self.advance();
         let variable = Identifier {
             name: token.name().unwrap_or("").to_string(),
@@ -6179,37 +6259,31 @@ impl<'a> Parser<'a> {
         self.advance();
         self.bar_ends = Some(self.open);
         let (list, mut height) = self.expr_bp(0)?;
-        let filter = if self.eat_kw(Keyword::Where).is_some() {
+        let mut comprehension = Box::new(ListComprehension {
+            form: ComprehensionForm::List,
+            variable,
+            list,
+            filter: None,
+            map: None,
+        });
+        if self.eat_kw(Keyword::Where).is_some() {
             let (filter, filter_height) = self.expr_bp(0)?;
             height = height.max(filter_height);
-            Some(filter)
-        } else {
-            None
-        };
-        let map = if self.eat(&TokenKind::Pipe).is_some() {
+            comprehension.filter = Some(filter);
+        }
+        if self.eat(&TokenKind::Pipe).is_some() {
             self.bar_ends = None;
             let (map, map_height) = self.expr_bp(0)?;
             height = height.max(map_height);
-            Some(map)
-        } else {
-            None
-        };
-        let expected: &[&str] = match (&filter, &map) {
+            comprehension.map = Some(map);
+        }
+        let expected: &[&str] = match (&comprehension.filter, &comprehension.map) {
             (_, Some(_)) => &["`]`"],
             (Some(_), None) => &["`|`", "`]`"],
             (None, None) => &["WHERE", "`|`", "`]`"],
         };
         self.comprehension_close(expected)?;
-        Ok((
-            ListComprehension {
-                form: ComprehensionForm::List,
-                variable,
-                list,
-                filter,
-                map,
-            },
-            height,
-        ))
+        Ok((comprehension, height))
     }
 
     /// At `[`: whether a pattern comprehension starts: a path pattern (after an optional
