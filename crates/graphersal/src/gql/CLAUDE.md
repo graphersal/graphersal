@@ -32,7 +32,10 @@ Files appear as their stage lands; this table is the target layout.
 - **Bounded recursion.** Deeply nested input yields an error, never a stack overflow: the parser
   bounds its recursion (`MAX_DEPTH`) and every expression tree's height (`MAX_HEIGHT`), so later
   recursive stages recurse at most `MAX_HEIGHT` levels over the AST. Keep the recursive parser functions thin
-  (rare arms in functions of their own): unoptimized builds give every temporary a stack slot.
+  (rare arms in functions of their own, results boxed or built in place): unoptimized builds give
+  every temporary a stack slot. `parser/tests.rs` `nested_bodies_fit_a_fixed_stack` runs the deepest
+  shapes on a 1.5 MiB thread (debug; 768 KiB release); at 0.10.2 the deepest one needed 2020 KiB in a
+  debug build (Windows CI overflowed its 2 MiB test thread), since the split about 850 KiB.
 - **Bounded pattern size.** The binder refuses a `MATCH` clause with more than
   `bind::MAX_MATCH_EDGES` (64) edge patterns (kind `Limit`, `54001`): the trail checks grow with
   the square of a clause's edges, and every later stage with them. Keep every stage linear in
