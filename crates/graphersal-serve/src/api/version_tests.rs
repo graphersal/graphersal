@@ -187,7 +187,21 @@ fn every_alias_matches_its_successor() {
             class == ApiClass::Ui,
             "{name}"
         );
-        assert_eq!(spec["info"]["x-experimental"], true, "{name}");
+        // Only the UI file is EXPERIMENTAL; the public files carry no such marker.
+        let experimental = class == ApiClass::Ui;
+        assert_eq!(
+            spec["info"].get("x-experimental").and_then(Value::as_bool),
+            experimental.then_some(true),
+            "{name}"
+        );
+        assert_eq!(
+            spec["info"]["title"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("EXPERIMENTAL"),
+            experimental,
+            "{name}"
+        );
     }
     assert!(aliases > 90, "{aliases}");
 }
@@ -257,7 +271,10 @@ fn versioned_paths_answer_and_aliases_say_they_are_deprecated() {
     assert_eq!(header(&old, "Deprecation"), Some(DEPRECATION_HEADER));
     assert_eq!(
         header(&old, "Link"),
-        Some("</api/v1/gql>; rel=\"successor-version\"")
+        Some(
+            "</api/v1/gql>; rel=\"successor-version\", </openapi.json>; rel=\"deprecation\"; \
+             type=\"application/json\""
+        )
     );
 
     // A UI endpoint under /api/ui/, its alias pointing there.
@@ -267,7 +284,10 @@ fn versioned_paths_answer_and_aliases_say_they_are_deprecated() {
     assert_eq!(old_view.status(), 200);
     assert_eq!(
         header(&old_view, "Link"),
-        Some("</api/ui/graph-view>; rel=\"successor-version\"")
+        Some(
+            "</api/ui/graph-view>; rel=\"successor-version\", </openapi-ui.json>; \
+             rel=\"deprecation\"; type=\"application/json\""
+        )
     );
     // An error of an alias carries the headers too (a wrong method).
     let wrong = call(&context, Method::Get, "/api/gql", "");
@@ -350,7 +370,10 @@ fn a_mounted_context_links_the_successor_under_its_mount() {
     assert_eq!(old.status(), 200);
     assert_eq!(
         header(&old, "Link"),
-        Some("</db/acme/api/v1/statistics>; rel=\"successor-version\"")
+        Some(
+            "</db/acme/api/v1/statistics>; rel=\"successor-version\", \
+             </db/acme/openapi.json>; rel=\"deprecation\"; type=\"application/json\""
+        )
     );
     let info = body_json(&call(&context, Method::Get, "/api/v1/info", ""));
     assert_eq!(info["apiPaths"]["v1"], "/db/acme/api/v1");

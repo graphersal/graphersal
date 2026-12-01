@@ -17,8 +17,12 @@ use crate::http::Response;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const DEPRECATED_SINCE: &str = "0.11.0";
 
-/// The `Deprecation` header of a deprecated alias (RFC 9745: a structured-field date, `@` and
-/// Unix seconds): 2026-12-01T00:00:00Z, the day the versioned paths were decided.
+/// The `Deprecation` header of a deprecated alias: the RELEASE DATE of [`DEPRECATED_SINCE`]
+/// (RFC 9745 allows only a date there: a structured-field date, `@` and Unix seconds; the
+/// version stays in the OpenAPI files' `x-deprecated-since`). A release step
+/// (`book/src/for_developers/release_plan.md`) sets it to the release date of the release that
+/// first ships the deprecation; until 0.11.0 is released it holds 2026-12-01T00:00:00Z, the day
+/// the versioned paths were decided.
 pub(crate) const DEPRECATION_HEADER: &str = "@1796083200";
 
 /// Which OpenAPI file (and so which path prefix) an endpoint belongs to.
@@ -171,21 +175,61 @@ pub(crate) fn openapi_file_of(path: &str) -> Option<ApiClass> {
     }
 }
 
-/// The successor of a request path that is a deprecated alias (without the mount), or `None`:
-/// `/api/<endpoint>` of a classified endpoint but `info`, and `/api/openapi.json`.
-pub(crate) fn deprecated_successor(path: &str) -> Option<String> {
-    if path == "/api/openapi.json" {
-        return Some("/api/v1/openapi.json".to_string());
+/// The root path of the OpenAPI file that describes the endpoints of `class` (and their
+/// deprecated aliases).
+pub(crate) fn openapi_file_path(class: ApiClass) -> &'static str {
+    match class {
+        ApiClass::Data => "/openapi.json",
+        ApiClass::Admin => "/openapi-admin.json",
+        ApiClass::Ui => "/openapi-ui.json",
     }
-    ApiPath::parse(path)?.successor()
 }
 
-/// `response` with the deprecation headers of an alias whose successor is `successor` (the
-/// full path the client should call, mount included).
-pub(crate) fn with_deprecation(response: Response, successor: &str) -> Response {
+/// A deprecated alias: the path to call instead and the OpenAPI file that documents the
+/// deprecation (both without the mount).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Deprecated {
+    /// The successor path (`/api/v1/<endpoint>` or `/api/ui/<endpoint>`).
+    pub(crate) successor: String,
+    /// The root path of the OpenAPI file that lists the alias as deprecated.
+    pub(crate) documented_in: &'static str,
+}
+
+/// The deprecation of a request path that is a deprecated alias (without the mount), or `None`:
+/// `/api/<endpoint>` of a classified endpoint but `info`, and `/api/openapi.json`.
+pub(crate) fn deprecated_successor(path: &str) -> Option<Deprecated> {
+    if path == "/api/openapi.json" {
+        return Some(Deprecated {
+            successor: "/api/v1/openapi.json".to_string(),
+            documented_in: openapi_file_path(ApiClass::Data),
+        });
+    }
+    let api_path = ApiPath::parse(path)?;
+    let successor = api_path.successor()?;
+    let class = class_of(api_path.endpoint)?;
+    Some(Deprecated {
+        successor,
+        documented_in: openapi_file_path(class),
+    })
+}
+
+/// `response` with the deprecation headers of an alias, every path under `mount`: `Deprecation`
+/// and ONE `Link` header with two links, the successor (`rel="successor-version"`) and the
+/// OpenAPI file of this server that documents the deprecation (`rel="deprecation"`, RFC 9745:
+/// a server-relative path, no external URL).
+pub(crate) fn with_deprecation(
+    response: Response,
+    deprecated: &Deprecated,
+    mount: &str,
+) -> Response {
+    let link = format!(
+        "<{mount}{}>; rel=\"successor-version\", <{mount}{}>; rel=\"deprecation\"; \
+         type=\"application/json\"",
+        deprecated.successor, deprecated.documented_in
+    );
     response
         .with_header("Deprecation", DEPRECATION_HEADER)
-        .with_header("Link", &format!("<{successor}>; rel=\"successor-version\""))
+        .with_header("Link", &link)
 }
 
 #[cfg(test)]
@@ -217,7 +261,7 @@ mod tests {
         assert_eq!(class_of("element"), Some(ApiClass::Data));
         assert_eq!(class_of("element/edit"), Some(ApiClass::Ui));
         assert_eq!(class_of("no-such"), None);
-        let successor = |p| deprecated_successor(p);
+        let successor = |p| deprecated_successor(p).map(|d| d.successor);
         assert_eq!(successor("/api/gql").as_deref(), Some("/api/v1/gql"));
         assert_eq!(
             successor("/api/graph-view").as_deref(),
@@ -228,6 +272,14 @@ mod tests {
             Some("/api/v1/openapi.json")
         );
         assert_eq!(successor("/api/info"), None, "the discovery endpoint");
+        assert_eq!(
+            deprecated_successor("/api/store/backup").map(|d| d.documented_in),
+            Some("/openapi-admin.json")
+        );
+        assert_eq!(
+            deprecated_successor("/api/sample").map(|d| d.documented_in),
+            Some("/openapi-ui.json")
+        );
         assert_eq!(successor("/api/v1/gql"), None);
         assert_eq!(successor("/api/no-such"), None);
         assert_eq!(

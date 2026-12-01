@@ -73,7 +73,7 @@ It is not a drop-in update for every caller: read "Upgrading from 0.2" first.
   throttled while the graph changes fast, shape bytes on the Statistics tab, four `subgraph()`
   examples; the Share link is hidden with the dev server (it cannot carry a server's graph).
 - **OpenAPI description of the dev server's HTTP API** (EXPERIMENTAL,
-  [The HTTP API](../persistence/dev_server.md#the-http-api-experimental)):
+  [The HTTP API](../persistence/dev_server.md#the-http-api)):
   `crates/graphersal-cli/openapi.json` in the repository, served by `graphersal --server` at
   `GET /openapi.json`, its version the release's; a test keeps it in step with the router.
 - **CLI and dev server**: `--args-file FILE` / `@FILE` (a JSON file of arguments),

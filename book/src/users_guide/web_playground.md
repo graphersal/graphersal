@@ -465,7 +465,7 @@ is drawn as a grid.
 A host built on the dev server's core can serve such a profile in **allow-list mode** (`GET
 /api/info` `apiMode: "allow-list"`): the server answers only the saved queries the host selected,
 so only a profile whose tabs are all modules can be shown there (a profile with the workspace is
-an error naming the reason). See [the HTTP API](../persistence/dev_server.md#the-http-api-experimental).
+an error naming the reason). See [the HTTP API](../persistence/dev_server.md#the-http-api).
 
 ### Request headers of a host
 

@@ -7270,8 +7270,8 @@ fn several_recommendations_are_applied_at_once_over_http_and_mcp() {
     );
 }
 
-/// The OpenAPI descriptions (`openapi.json`, `openapi-admin.json`, `openapi-ui.json`,
-/// EXPERIMENTAL) are answered with the binary's version (`openapi.json` at `/openapi.json` and
+/// The OpenAPI descriptions (`openapi.json`, `openapi-admin.json`: public; `openapi-ui.json`:
+/// UI-internal, EXPERIMENTAL) are answered with the binary's version (`openapi.json` at `/openapi.json` and
 /// `/api/openapi.json`), carry the same version in the files, describe together every route of
 /// the router (read from its source), and every operation they describe is routed.
 #[test]
@@ -7285,15 +7285,21 @@ fn the_openapi_description_matches_the_router() {
         )
         .unwrap();
         assert_eq!(spec["info"]["version"], env!("CARGO_PKG_VERSION"), "{name}");
-        assert_eq!(spec["info"]["x-experimental"], true, "{name}");
-        if name == "openapi.json" {
-            assert!(
-                spec["info"]["title"]
-                    .as_str()
-                    .unwrap()
-                    .contains("EXPERIMENTAL")
-            );
-        }
+        // Only the UI-internal file is EXPERIMENTAL; the two public files are not.
+        let experimental = name == "openapi-ui.json";
+        assert_eq!(
+            spec["info"].get("x-experimental").and_then(Value::as_bool),
+            experimental.then_some(true),
+            "{name}"
+        );
+        assert_eq!(
+            spec["info"]["title"]
+                .as_str()
+                .unwrap()
+                .contains("EXPERIMENTAL"),
+            experimental,
+            "{name}"
+        );
         for (path, item) in spec["paths"].as_object().unwrap() {
             file["paths"][path] = item.clone();
         }

@@ -24,7 +24,8 @@ page says; where a surface has no deprecation mechanism yet, the page says what 
 - **No guarantee** for items marked EXPERIMENTAL or internal: they may change in any release, a
   patch release included. This covers the `GraphStorage` trait and its associated types,
   `PersistentStorage`, `AnyGraph`, `StoreDir`, `graphersal-storage-tests`, the crates
-  `graphersal-session`, `graphersal-mcp` and `graphersal-serve`, the WebAssembly engine's JS API,
+  `graphersal-session`, `graphersal-mcp` and `graphersal-serve` (their Rust API; the public HTTP
+  API `graphersal-serve` serves has its own rules below), the WebAssembly engine's JS API,
   the AI Chat, and the HTTP endpoints only Graphersal's own UI uses (`/api/ui/...`). A crate that
   depends on an EXPERIMENTAL crate pins its exact version during 0.x.
 
@@ -89,16 +90,19 @@ The HTTP API of `graphersal --server` and of every host built on `graphersal-ser
 in its path (from 0.11.0 on):
 
 - **Public**, under `/api/v1/...`, described by `openapi.json` (data access: queries, profiling,
-  reads, the change feed) and `openapi-admin.json` (database management). Additions come in any
+  reads, the change feed) and `openapi-admin.json` (database management). These two files are
+  not EXPERIMENTAL (they carry no `x-experimental` marker). Additions come in any
   release; a removal or other breaking change goes deprecate-then-remove with the window above.
   An incompatible redesign would come as a new path version (`/api/v2`), and `GET /api/info`
   `protocol` (`graphersal/1`) names the major version a server speaks.
-- **Internal**, under `/api/ui/...`, described by `openapi-ui.json` with `x-internal: true` on
-  every operation: the endpoints only Graphersal's own UI uses. No guarantee: they may change in
+- **Internal**, under `/api/ui/...`, described by `openapi-ui.json` (EXPERIMENTAL, with
+  `x-experimental` and `x-internal: true` on every operation): the endpoints only Graphersal's own UI uses. No guarantee: they may change in
   any release.
 - **Deprecation**: a deprecated operation is marked in the OpenAPI file (`deprecated: true`,
   `x-deprecated-since`, `x-replacement`), and every answer of it carries the headers
-  `Deprecation` (RFC 9745) and `Link: <successor>; rel="successor-version"`. The former
+  `Deprecation` (RFC 9745; its date is the release date of the version in
+  `x-deprecated-since`) and `Link` with the successor (`rel="successor-version"`) and the
+  server's OpenAPI file that documents the deprecation (`rel="deprecation"`). The former
   unversioned paths `/api/...` are deprecated since 0.11.0 and still answered.
 - Clients must ignore unknown fields of an answer.
 

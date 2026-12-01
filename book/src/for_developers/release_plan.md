@@ -87,6 +87,10 @@ Before a version is tagged:
   old; then the snapshot is refreshed for the release:
   `GRAPHERSAL_UPDATE_OPENAPI_SNAPSHOT=1 cargo test -p graphersal-serve --all-features openapi_compat`
   (review its diff like code);
+- the `Deprecation` date constant (`crates/graphersal-serve/src/api/version.rs`
+  `DEPRECATION_HEADER`, `@<Unix seconds>`) is set to the release date of the release that first
+  ships the deprecation (the version in `x-deprecated-since`; RFC 9745 allows only a date in the
+  header); a later release leaves it alone unless it deprecates paths of its own;
 - the version's release notes (`book/src/release_notes/`, for 0.2.0
   [Release Notes 0.2.0](../release_notes/release_notes_0.2.0.md)) describe what changed; they are the project's
   record of changes (there is no separate `CHANGELOG.md`) and the text of the GitHub Release.

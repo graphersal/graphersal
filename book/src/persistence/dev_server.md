@@ -1148,11 +1148,13 @@ change or delete data, the schema or a catalog definition is refused. The tab sh
 - The server keeps the conversations in memory only, each finished turn compressed (LZ4); a
   restart forgets them.
 
-## The HTTP API (EXPERIMENTAL)
+## The HTTP API
 
-The API follows the playground's engine boundary (`playground/js/engine/engine.js`). It is
-**EXPERIMENTAL** in the sense of 0.x: a minor release may break a public endpoint, but only after
-its deprecation window, and never a patch release ([Compatibility Policy](../compatibility.md)).
+The API follows the playground's engine boundary (`playground/js/engine/engine.js`). Its public
+part (`/api/v1/...`) follows the [Compatibility Policy](../compatibility.md#http-api): additions in
+any release; a removal or other breaking change only in a minor release, after its deprecation
+window, never in a patch release. The UI-internal part (`/api/ui/...`) is EXPERIMENTAL and
+promises nothing.
 Answers are JSON; errors are `{"error": "..."}` with a 4xx status (422 for a failing schema
 operation).
 
@@ -1191,9 +1193,13 @@ and `POST /mcp` (MCP versions itself in `initialize`) stay where they are.
 - the OpenAPI files list it as an operation of its own with `deprecated: true`,
   `x-deprecated-since: "0.11.0"` and `x-replacement: "<successor path>"` (in the file of its
   successor), so tools and the compatibility check see the deprecation;
-- every answer of it, errors included, carries the headers `Deprecation: @1796083200` (RFC 9745:
-  the date of the deprecation, 2026-12-01) and `Link: </api/v1/<endpoint>>; rel="successor-version"`
-  (or `/api/ui/...`; with the host's mount in front);
+- every answer of it, errors included, carries the header `Deprecation: @<Unix seconds>` (RFC 9745
+  allows only a date there: it is the RELEASE DATE of the version in `x-deprecated-since`, here
+  0.11.0's; the version itself is in the OpenAPI files) and one `Link` header with two links:
+  `</api/v1/<endpoint>>; rel="successor-version"` (or `/api/ui/...`) and
+  `</openapi.json>; rel="deprecation"; type="application/json"` (the file of this server that
+  documents the deprecation: `/openapi-admin.json` or `/openapi-ui.json` for those endpoints),
+  both with the host's mount in front;
 - a public endpoint under `/api/ui/` or a UI endpoint under `/api/v1/` answers `404` "unknown
   endpoint `<path>`: it is served at `<right path>`".
 

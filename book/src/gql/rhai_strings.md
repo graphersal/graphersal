@@ -158,4 +158,4 @@ with `g.gql(..)` in the script.
 
 A program that talks to the dev server over HTTP has the same way out: `POST /api/gql` takes
 `{"query": "...", "params": {...}}` with the query as plain text and answers every row as JSON
-([HTTP API](../persistence/dev_server.md#the-http-api-experimental)).
+([HTTP API](../persistence/dev_server.md#the-http-api)).

@@ -4,7 +4,8 @@
 > server allows (all of them without `--read-only`), and with `--ai` spend the AI provider key.
 > Keep the port on a private network, publish it on the host's loopback only
 > (`-p 127.0.0.1:8080:8080`), or put it behind a reverse proxy that authenticates. It is a
-> [dev server](dev_server.md): its HTTP API is EXPERIMENTAL.
+> [dev server](dev_server.md): a local development tool (its public HTTP API is versioned, see
+> [the Compatibility Policy](../compatibility.md#http-api)).
 
 The repository has a `Dockerfile` that builds the `graphersal` command line into a small image:
 the static Linux binary (the same build as the release binaries: default features, so the dev

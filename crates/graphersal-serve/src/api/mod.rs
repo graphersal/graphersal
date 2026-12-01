@@ -94,7 +94,8 @@ fn client_id(request: &Request) -> String {
 /// extra routes, else a static file of the UI). A failure is answered as `{"error": message}`; a
 /// `503` (the host's job queue is busy) carries `Retry-After: 1`. Every answer of a deprecated
 /// alias (`/api/<endpoint>` but `/api/info`, and `/api/openapi.json`) carries `Deprecation` and
-/// `Link: <successor>; rel="successor-version"` (the successor under the context's mount). A host with a lifecycle (probes, loading, stopping) or several graphs calls
+/// `Link: <successor>; rel="successor-version", <OpenAPI file>; rel="deprecation"` (under the
+/// context's mount). A host with a lifecycle (probes, loading, stopping) or several graphs calls
 /// [`crate::Server::handle`], which ends here.
 ///
 /// The client of the request (`X-Graphersal-Client`, `mcp` for `/mcp`) is this thread's client
@@ -126,9 +127,9 @@ pub fn handle(context: &Arc<Context>, mut request: Request) -> Response {
     let response = answer.unwrap_or_else(error_response);
     let path = request.url().split('?').next().unwrap_or_default();
     match version::deprecated_successor(path) {
-        Some(successor) => {
+        Some(deprecated) => {
             let mount = context.mount_path.as_deref().unwrap_or("");
-            version::with_deprecation(response, &format!("{mount}{successor}"))
+            version::with_deprecation(response, &deprecated, mount)
         }
         None => response,
     }
@@ -957,7 +958,7 @@ fn info_fields(context: &Context) -> Value {
         // A development server (`ContextBuilder::dev`): the UI shows its DEV badge.
         "dev": context.dev,
         "unstable": true,
-        // The OpenAPI description of the public data-access API (EXPERIMENTAL); all three
+        // The OpenAPI description of the public data-access API; all three
         // files and the API's path prefixes are in `openapiFiles` and `apiPaths`.
         "openapi": "/openapi.json",
         "openapiFiles": openapi_files(context.mount_path.as_deref()),
