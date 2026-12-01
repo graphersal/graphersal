@@ -231,6 +231,7 @@
                             "type": "string",
                             "enum": [
                               "query",
+                              "gql",
                               "layout",
                               "tool",
                               "other"
@@ -452,7 +453,7 @@
                   },
                   "options": {
                     "type": "object",
-                    "description": "RunOptions: display limits (`maxRows`, `maxItems`, `noLimit`, `offset`), `profile`, `profileTypes`, subgraph limits, ..."
+                    "description": "RunOptions (snake_case keys): display limits (`max_rows`, `max_items`, `no_limit`, `offset`), `profile`, `profile_types`, `spelling`, subgraph limits (`subgraph_max_elements`, `subgraph_degrees`); an unknown key is a 400."
                   },
                   "runId": {
                     "type": "string",
@@ -537,6 +538,102 @@
           },
           "403": {
             "description": "Allow-list mode: a saved query the server does not offer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/gql": {
+      "post": {
+        "tags": [
+          "Queries"
+        ],
+        "summary": "Run a GQL query",
+        "description": "One run of the GQL query `query` with the parameters `params` (an object: `$name` in the query reads the entry `name`; absent or null: none), for GQL users who send the query text and its parameters directly instead of a script (`POST /api/execute` with `g.gql(\"..\")`) or a saved query (`POST /api/query`). Parameters are typed from JSON as in the playground's GQL tabs and the MCP `gql` tool: an integer stays an integer, a number with a fraction a float, a string a string, an array a list, an object a map; a value is never spliced into the query text. It runs as ONE unit like `POST /api/execute`: a write (`INSERT`, `SET`, `REMOVE`, `DELETE`, `MERGE`) commits when the run succeeds and is rolled back completely when it fails. The answer is that of `POST /api/query`: `{ok: true, results, mutated, changes}` (`results`: one JSON object per row, column name -> value, every row, never cut; `changes`: `{data, schema, definitions}`) or `{ok: false, error: {message, help?, ...}, mutated, changes}` with status 200 (a syntax error, a parameter the query reads but `params` lacks, a write the authorizer denies, a write refused because the server is read-only). With `options.profile` both answers also carry `profile`: the traversal metrics of the run, as `execution.profile` of `POST /api/execute` (on a failure the partial metrics or null). It runs under the playground's authorizer; on a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) under the reading authorizer: a query that would write fails with a permission error and changes nothing. A server in allow-list mode (`GET /api/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) does not offer it (403). Stop it with `POST /api/cancel` and its `runId`; the run administration lists it with kind `gql`.",
+        "operationId": "postApiGql",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "query": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The GQL query (a read such as `MATCH (p:person) WHERE p.age > $min RETURN p.name`, or a write such as `INSERT (:city {name: $name})`)."
+                  },
+                  "params": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "The parameter values (parameter name without `$` -> value)."
+                  },
+                  "options": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "The RunOptions of `POST /api/execute` (snake_case keys); here only `profile` (boolean), `profile_types` (e.g. `[\"memory\"]`) and `spelling` (`\"snake\"` or `\"camel\"`, of the step names in the profile and errors) matter. An unknown key is a 400."
+                  },
+                  "runId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "The page's own id of this run: `POST /api/cancel` with it cancels exactly this run."
+                  }
+                },
+                "required": [
+                  "query"
+                ]
+              },
+              "example": {
+                "query": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name",
+                "params": {
+                  "min": 30
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer: `{ok, results | error, mutated, changes, profile?}`.",
+            "content": {
+              "application/json": {
+                "schema": {},
+                "example": {
+                  "ok": true,
+                  "results": [
+                    {
+                      "name": "josh"
+                    },
+                    {
+                      "name": "peter"
+                    }
+                  ],
+                  "mutated": false,
+                  "changes": {
+                    "data": false,
+                    "schema": false,
+                    "definitions": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "description": "Allow-list mode: the endpoint is not offered.",
             "content": {
               "application/json": {
                 "schema": {

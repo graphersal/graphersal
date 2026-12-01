@@ -811,38 +811,85 @@ impl Session {
         authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
         cancel: &graphersal::exec::CancelToken,
     ) -> Value {
-        let unchanged = json!({"data": false, "schema": false, "definitions": false});
         let script = match query_call_text(name, params) {
             Ok(script) => script,
-            Err(err) => {
-                let message = err.to_string();
-                return json!({"ok": false, "error": {"message": message, "diagnostic": message},
-                              "mutated": false, "changes": unchanged});
-            }
+            Err(err) => return api_failure(err.to_string()),
         };
+        let options = crate::RunOptions::default();
+        self.run_for_api(&script, &options, authorizer, cancel, || {
+            format!("the saved query \"{name}\" failed")
+        })
+    }
+
+    /// Runs the GQL query `query` with the parameters `params` (a JSON object, `$name` in the
+    /// query reads the entry `name`; `null` or `{}`: none) under `authorizer`, stopped by
+    /// `cancel`: the call behind `POST /api/gql` of the dev server. The query runs as
+    /// [`gql_call_text`] writes it (`g.gql("..", #{..})`, the parameters typed from JSON exactly
+    /// as the playground's GQL tabs and the MCP `gql` tool type them: an integer stays an
+    /// integer, a float a float, an object a map), as ONE run like
+    /// [`Self::execute_with_cancel`]: a write (`INSERT`, `SET`, `DELETE`, ...) commits when the
+    /// run succeeds and is rolled back completely when it fails; journaled, in the change feed,
+    /// without the display and the drawn subgraph.
+    ///
+    /// Of `options` only `profile`, `profile_types` and `spelling` matter (the display limits
+    /// do not: every result is answered). Answers `{ok: true, results, mutated, changes}` or
+    /// `{ok: false, error: {message, help?, ...}, mutated, changes}` like
+    /// [`Self::run_saved_query`] (a syntax error, a parameter the query reads but `params`
+    /// lacks, a write the authorizer denies); with `options.profile` both also carry `profile`
+    /// (the traversal metrics, `execution.profile` of [`Self::execute`]; on a failure the
+    /// partial metrics or `null`).
+    pub fn run_gql(
+        &mut self,
+        query: &str,
+        params: &Value,
+        options: &crate::RunOptions,
+        authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
+        cancel: &graphersal::exec::CancelToken,
+    ) -> Value {
+        let script = match gql_call_text(query, params) {
+            Ok(script) => script,
+            Err(err) => return api_failure(err.to_string()),
+        };
+        self.run_for_api(&script, options, authorizer, cancel, || {
+            "the GQL query failed".to_string()
+        })
+    }
+
+    /// One run of `script` for an API caller ([`Self::run_saved_query`], [`Self::run_gql`]):
+    /// [`Self::execute_with_cancel`] without the display (`options`' display limits replaced)
+    /// and the drawn subgraph, its answer reshaped to `{ok, results | error, mutated, changes}`
+    /// plus `profile` when `options.profile` is set. `failed` names the failure when the engine
+    /// answers no error object.
+    fn run_for_api(
+        &mut self,
+        script: &str,
+        options: &crate::RunOptions,
+        authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
+        cancel: &graphersal::exec::CancelToken,
+        failed: impl FnOnce() -> String,
+    ) -> Value {
         let options = crate::RunOptions {
             max_rows: Some(1),
             max_items: Some(1),
+            no_limit: false,
+            offset: None,
             subgraph_max_elements: Some(0),
-            ..crate::RunOptions::default()
+            subgraph_degrees: false,
+            ..options.clone()
         };
-        let text = self.execute_with_cancel(&script, &options, authorizer, cancel);
+        let text = self.execute_with_cancel(script, &options, authorizer, cancel);
         let answer: Value = match serde_json::from_str(&text) {
             Ok(answer) => answer,
-            Err(err) => {
-                let message = format!("malformed engine answer: {err}");
-                return json!({"ok": false, "error": {"message": message, "diagnostic": message},
-                              "mutated": false, "changes": unchanged});
-            }
+            Err(err) => return api_failure(format!("malformed engine answer: {err}")),
         };
         let ok = answer["ok"].as_bool().unwrap_or(false);
         let mutated = answer["mutated"].as_bool().unwrap_or(false);
         let changes = match answer.get("changes") {
             Some(changes) if changes.is_object() => changes.clone(),
-            _ => unchanged,
+            _ => json!({"data": false, "schema": false, "definitions": false}),
         };
         let execution = answer.get("execution").cloned().unwrap_or(Value::Null);
-        if ok {
+        let mut shaped = if ok {
             let results = match execution.get("results") {
                 Some(results) if results.is_array() => results.clone(),
                 _ => Value::Array(Vec::new()),
@@ -851,10 +898,14 @@ impl Session {
         } else {
             let error = match execution.get("error") {
                 Some(error) if error.is_object() => error.clone(),
-                _ => json!({"message": format!("the saved query \"{name}\" failed")}),
+                _ => json!({ "message": failed() }),
             };
             json!({"ok": false, "error": error, "mutated": mutated, "changes": changes})
+        };
+        if options.profile {
+            shaped["profile"] = execution.get("profile").cloned().unwrap_or(Value::Null);
         }
+        shaped
     }
 
     /// Drops the saved query `name`: `true`, or `false` when there was none. One commit.
@@ -891,6 +942,14 @@ impl Session {
         self.graph.load_catalog(definitions, replace)?;
         Ok(json!({"loaded": loaded, "graph": self.info()?}))
     }
+}
+
+/// The answer of an API run ([`Session::run_saved_query`], [`Session::run_gql`]) refused before
+/// it ran: `{ok: false, error: {message, diagnostic}, mutated: false, changes}` with nothing
+/// changed.
+fn api_failure(message: String) -> Value {
+    json!({"ok": false, "error": {"message": message, "diagnostic": message},
+           "mutated": false, "changes": {"data": false, "schema": false, "definitions": false}})
 }
 
 /// The saved queries of `g` in `folder` and below it (segment-wise like `g.queries(folder)`;
@@ -1234,6 +1293,116 @@ mod tests {
             &cancelled,
         );
         assert_eq!(stopped["ok"], false, "{stopped}");
+    }
+
+    #[test]
+    fn run_gql_answers_results_commits_writes_and_rolls_failures_back() {
+        use graphersal::exec::CancelToken;
+        let mut s = modern();
+        let cancel = CancelToken::new();
+        let options = crate::RunOptions::default();
+        let unchanged = json!({"data": false, "schema": false, "definitions": false});
+
+        // A read with a parameter: every row as a JSON map, never cut by a display limit.
+        let read = s.run_gql(
+            "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name ORDER BY name",
+            &json!({"min": 28}),
+            &crate::RunOptions {
+                max_rows: Some(1),
+                ..crate::RunOptions::default()
+            },
+            crate::playground_authorizer(),
+            &cancel,
+        );
+        assert_eq!(
+            read,
+            json!({"ok": true, "results": [{"name": "josh"}, {"name": "marko"}, {"name": "peter"}],
+                   "mutated": false, "changes": unchanged})
+        );
+
+        // A write commits.
+        let added = s.run_gql(
+            "INSERT (:person {name: $name})",
+            &json!({"name": "ann"}),
+            &options,
+            crate::playground_authorizer(),
+            &cancel,
+        );
+        assert_eq!(added["ok"], true, "{added}");
+        assert_eq!(added["mutated"], true, "{added}");
+        assert_eq!(added["changes"]["data"], true, "{added}");
+        assert_eq!(
+            run(&mut s, "g.v().count().next()")["execution"]["results"][0],
+            7
+        );
+
+        // A write the reading authorizer denies, and a run that fails after its write: nothing
+        // is kept.
+        let denied = s.run_gql(
+            "INSERT (:person {name: 'bob'})",
+            &Value::Null,
+            &options,
+            crate::read_only_authorizer(),
+            &cancel,
+        );
+        assert_eq!(denied["ok"], false, "{denied}");
+        assert_eq!(denied["mutated"], false, "{denied}");
+        let failed = s.run_gql(
+            "INSERT (p:person {name: 'cy'}) WITH p RETURN 1 / 0 AS x",
+            &Value::Null,
+            &options,
+            crate::playground_authorizer(),
+            &cancel,
+        );
+        assert_eq!(failed["ok"], false, "{failed}");
+        assert_eq!(failed["changes"], unchanged, "{failed}");
+        assert_eq!(
+            run(&mut s, "g.v().count().next()")["execution"]["results"][0],
+            7
+        );
+
+        // A syntax error and a missing parameter carry the run's error JSON; parameters that
+        // are no object are refused before anything runs.
+        let syntax = s.run_gql(
+            "MATCH (p RETURN p",
+            &Value::Null,
+            &options,
+            crate::playground_authorizer(),
+            &cancel,
+        );
+        assert!(syntax["error"]["help"].is_string(), "{syntax}");
+        let missing = s.run_gql(
+            "RETURN $x AS x",
+            &json!({}),
+            &options,
+            crate::playground_authorizer(),
+            &cancel,
+        );
+        assert_eq!(missing["ok"], false, "{missing}");
+        let not_an_object = s.run_gql(
+            "RETURN 1",
+            &json!([1]),
+            &options,
+            crate::playground_authorizer(),
+            &cancel,
+        );
+        assert_eq!(not_an_object["ok"], false, "{not_an_object}");
+        assert_eq!(not_an_object["mutated"], false);
+
+        // `profile` adds the metrics.
+        let profile = crate::RunOptions {
+            profile: true,
+            ..crate::RunOptions::default()
+        };
+        let profiled = s.run_gql(
+            "MATCH (p:person) RETURN p.name",
+            &Value::Null,
+            &profile,
+            crate::playground_authorizer(),
+            &cancel,
+        );
+        assert!(profiled["profile"]["metrics"].is_array(), "{profiled}");
+        assert!(read.get("profile").is_none());
     }
 
     #[test]

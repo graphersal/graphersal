@@ -155,3 +155,7 @@ answer says that it changed the graph, with a one-line summary such as `+3 verti
 server started with `--mcp-read-only` still offers it but refuses its writes. Prefer it whenever an agent writes GQL: there is no Rhai string to escape and no
 interpolation to get wrong. To continue a GQL result with Gremlin steps, use the `query` tool
 with `g.gql(..)` in the script.
+
+A program that talks to the dev server over HTTP has the same way out: `POST /api/gql` takes
+`{"query": "...", "params": {...}}` with the query as plain text and answers every row as JSON
+([HTTP API](../persistence/dev_server.md#the-http-api-experimental)).

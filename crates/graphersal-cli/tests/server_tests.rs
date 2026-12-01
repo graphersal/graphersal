@@ -646,6 +646,40 @@ fn info_execute_graph_and_static_files() {
     }
 }
 
+/// `POST /api/gql` over real HTTP: a parameterized read, a write that commits, and the refusal
+/// of a write on a server started with `--read-only`.
+#[test]
+fn a_gql_query_with_parameters_runs_over_http() {
+    let server = start(&["--graph", "modern"]);
+    let port = server.port;
+    let read = serde_json::json!({
+        "query": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name ORDER BY name",
+        "params": { "min": 30 },
+    });
+    let answer = post(port, "/api/gql", &read.to_string());
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let answer = answer.json();
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(
+        answer["results"],
+        serde_json::json!([{"name": "josh"}, {"name": "peter"}])
+    );
+    let write =
+        serde_json::json!({ "query": "INSERT (:city {name: $name})", "params": {"name": "Rome"} });
+    let answer = post(port, "/api/gql", &write.to_string()).json();
+    assert_eq!(answer["mutated"], true, "{answer}");
+    assert_eq!(get(port, "/api/graph").json()["vertexCount"], 7);
+    assert_eq!(post(port, "/api/gql", r#"{"params": {}}"#).status, 400);
+
+    let read_only = start(&["--graph", "modern", "--read-only"]);
+    let answer = post(read_only.port, "/api/gql", &write.to_string());
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    let answer = answer.json();
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(answer["mutated"], false, "{answer}");
+    assert_eq!(get(read_only.port, "/api/graph").json()["vertexCount"], 6);
+}
+
 #[test]
 fn the_ui_profile_flag_reaches_the_info() {
     // Without the flag the field is absent: the page shows the built-in `full` profile.

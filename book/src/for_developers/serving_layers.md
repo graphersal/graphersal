@@ -197,8 +197,9 @@ A host that gives some callers read access only marks their requests:
 request. The mark holds for that one request, and nothing clears it. `graphersal-serve` then
 serves the request like this (the context itself stays writable for every other request):
 
-- `POST /api/execute` and `POST /api/query` run under the reading authorizer. A script or saved
-  query that would write fails with a permission error and changes nothing.
+- `POST /api/execute`, `POST /api/query` and `POST /api/gql` run under the reading authorizer. A
+  script, saved query or GQL query that would write fails with a permission error and changes
+  nothing.
 - Every other route that writes answers `409` with `the graph is served read-only: writes are
   refused. This request has read access only: ask for write access to change the data.`
   (`READ_ONLY_HEADLINE`, `READ_ONLY_REQUEST_HELP`). That covers the schema, element, catalog,
