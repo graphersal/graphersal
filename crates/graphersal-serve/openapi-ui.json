@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Graphersal UI-internal HTTP endpoints (NOT A PUBLIC API, EXPERIMENTAL)",
-    "version": "0.10.2",
+    "version": "0.11.0",
     "summary": "Endpoints only Graphersal's own UI (the playground) uses: not a public API, may change in any release without backward compatibility.",
     "description": "**NOT A PUBLIC API.** These endpoints serve only Graphersal's own UI (the playground served by `graphersal --server` and by hosts built on graphersal-serve): the Graph panel (views, filters, neighbourhoods, samples, the meta graph, the force layout), the editor's completions and token values, the property editor and edit mode, saved query previews and call texts, the AI Chat. They live under `/api/ui/` (unversioned) and may change or disappear in ANY release, minor or patch, without a deprecation window and without backward compatibility; every operation carries `x-internal: true`. Do not build a client on them: the public API is `openapi.json` and `openapi-admin.json` (`/api/v1/`). The former `/api/...` paths of these endpoints are still answered as deprecated aliases (listed here with `deprecated: true`) until the UI no longer needs them; nothing about them is promised.\n\nConventions: as in `openapi.json`.",
     "license": {
