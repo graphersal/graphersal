@@ -6,9 +6,10 @@
 //! by the parser or the binder; the supplied parameter names only feed the binder's
 //! missing-parameter check, which a hit repeats against [`BoundQuery::parameters`], falling back
 //! to the uncached path when one is missing so that its error stays the same), and the last
-//! [`LogicalPlan`] with the facts it was planned from. The planner reads the graph only through
-//! [`PlannerFacts`] and never reads parameter values; [`Recording`] keeps every question it
-//! asked with its answer, and a hit asks them again of the current graph: the plan is reused
+//! [`LogicalPlan`]s (two, [`PLANS_KEPT`]) with the facts each was planned from. The planner
+//! reads the graph only through [`PlannerFacts`] and never reads parameter values;
+//! [`Recording`] keeps every question it asked with its answer, and a hit asks them again of
+//! the current graph: a plan is reused
 //! only when every answer is the same, so it is always the plan a fresh call would make (the
 //! planner asks for label counts only when they decide, `Planner::cmp_rank`, so a plan whose
 //! start the levels decide survives writes). Any graph and storage type may ask: the check is
@@ -44,13 +45,20 @@ pub(crate) const CACHE_CAPACITY: usize = 256;
 /// The longest query text (in bytes) the cache keeps; a longer one is prepared on every call.
 pub(crate) const MAX_CACHED_TEXT: usize = 16 * 1024;
 
-/// One prepared query: everything about it that depends only on its text, and its last plan.
+/// How many plans one prepared query keeps (each with the facts it was planned from), the most
+/// recently used first. Two, so that a text planned alternately for two graphs keeps both plans:
+/// a writing query's call classifies its plan on an empty scratch graph
+/// (`ScriptGraphTraversalSource::plan_writes`) before it runs on the real one, and with one
+/// slot each would replan the other's plan away on every call.
+const PLANS_KEPT: usize = 2;
+
+/// One prepared query: everything about it that depends only on its text, and its last plans.
 #[derive(Debug)]
 pub(crate) struct Prepared {
     /// The bound query.
     pub(crate) bound: BoundQuery,
-    /// The last plan and the facts it was planned from.
-    planned: RefCell<Option<Rc<Planned>>>,
+    /// The last plans with the facts they were planned from, the most recently used first.
+    planned: RefCell<Vec<Rc<Planned>>>,
 }
 
 /// A plan and the facts it was planned from.
@@ -140,17 +148,25 @@ impl Prepared {
     pub(crate) fn new(bound: BoundQuery) -> Self {
         Prepared {
             bound,
-            planned: RefCell::new(None),
+            planned: RefCell::new(Vec::with_capacity(PLANS_KEPT)),
         }
     }
 
-    /// The plan for a graph with `facts`: the last one when every fact it was planned from
-    /// still holds, else planned again (and kept).
+    /// The plan for a graph with `facts`: a kept one when every fact it was planned from still
+    /// holds, else planned again (and kept, in place of the least recently used one).
     pub(crate) fn plan(&self, facts: &dyn PlannerFacts) -> Rc<Planned> {
-        let last = self.planned.borrow().clone();
-        if let Some(planned) = last
-            && planned.facts.iter().all(|fact| fact.holds(facts))
-        {
+        let reused = {
+            let mut kept = self.planned.borrow_mut();
+            let at = kept
+                .iter()
+                .position(|planned| planned.facts.iter().all(|fact| fact.holds(facts)));
+            at.map(|at| {
+                let planned = kept.remove(at);
+                kept.insert(0, Rc::clone(&planned));
+                planned
+            })
+        };
+        if let Some(planned) = reused {
             debug_assert!(
                 super::planner::plan(&self.bound, facts, None) == planned.plan,
                 "a reused GQL plan differs from a fresh one"
@@ -165,16 +181,18 @@ impl Prepared {
             plan,
             facts: recording.asked.into_inner(),
         });
-        *self.planned.borrow_mut() = Some(Rc::clone(&planned));
+        let mut kept = self.planned.borrow_mut();
+        kept.truncate(PLANS_KEPT - 1);
+        kept.insert(0, Rc::clone(&planned));
         planned
     }
 
-    /// The facts the last plan was planned from, as text (tests).
+    /// The facts the most recently used plan was planned from, as text (tests).
     #[cfg(test)]
     pub(crate) fn planned_facts(&self) -> Vec<String> {
         self.planned
             .borrow()
-            .as_ref()
+            .first()
             .map(|p| p.facts.iter().map(|f| format!("{f:?}")).collect())
             .unwrap_or_default()
     }

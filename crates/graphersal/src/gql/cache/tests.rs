@@ -230,3 +230,55 @@ fn graphs_with_different_facts_on_one_thread_get_their_own_plans() {
     }
     assert_eq!(len(), 1);
 }
+
+#[test]
+fn graphs_planned_alternately_keep_both_plans() {
+    clear();
+    let plain = TraversalGraph::tinkerpop_modern();
+    let mut indexed = TraversalGraph::tinkerpop_modern();
+    person_name_index(&mut indexed);
+    let query = "MATCH (p:person {name: $n}) RETURN p.age AS age";
+    let both = || {
+        rows(&plain, query, &[("n", "vadas".into())]);
+        rows(&indexed, query, &[("n", "vadas".into())]);
+    };
+    both();
+    let planned = plans();
+    for _ in 0..3 {
+        both();
+    }
+    assert_eq!(plans(), planned, "each graph keeps its plan");
+    assert_eq!(cached_plan(&plain, query), fresh_plan(&plain, query));
+    assert_eq!(cached_plan(&indexed, query), fresh_plan(&indexed, query));
+}
+
+/// A saved GQL query is planned once per thread: a read-only one is not lowered again to
+/// classify it, and a writing one, classified on an empty scratch graph before it runs on the
+/// real graph, keeps the plan of each.
+#[cfg(feature = "script")]
+#[test]
+fn a_saved_gql_query_is_planned_once_per_thread() {
+    clear();
+    let graph = std::sync::Arc::new(GraphSource::tinkerpop_modern());
+    let eval = |script: &str| crate::script::eval_value(graph.clone(), script).unwrap();
+    let _ = eval(r#"g.create_index(#{label: "person", key: "name"})"#);
+    let _ = eval(
+        r#"g.define_query(#{name: "age_of", language: "gql", params: #{n: "string"},
+           body: "MATCH (p:person {name: $n}) RETURN p.age AS age"})"#,
+    );
+    let _ = eval(
+        r#"g.define_query(#{name: "set_age", language: "gql", params: #{n: "string", a: "integer"},
+           body: "MATCH (p:person {name: $n}) SET p.age = $a"})"#,
+    );
+    let calls = || {
+        let age = eval(r#"g.query("age_of", #{n: "vadas"}).to_list()"#);
+        assert_eq!(format!("{age:?}"), "[#{\"age\": 27}]");
+        let _ = eval(r#"g.query("set_age", #{n: "josh", a: 33}).to_list()"#);
+    };
+    calls();
+    let planned = plans();
+    for _ in 0..3 {
+        calls();
+    }
+    assert_eq!(plans(), planned, "no plan after the first calls");
+}
