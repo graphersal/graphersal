@@ -162,6 +162,19 @@ struct Compiled {
     effects: Result<BodyEffects, String>,
 }
 
+impl Compiled {
+    /// Whether this is a GQL body whose checked plan writes nothing and calls no saved query
+    /// ([`saved_query_gql::check`] on this very text): its traversal `g.gql(body, params)` has
+    /// no step that writes, whatever the parameter values (labels never come from
+    /// parameters), so a call need not lower it again to find that out.
+    #[cfg(feature = "gql")]
+    fn gql_reads_only(&self) -> bool {
+        matches!(self.body, Body::Gql)
+            && matches!(&self.effects,
+                Ok(effects) if effects.writes.is_empty() && effects.calls.is_empty())
+    }
+}
+
 /// What a call runs.
 enum Body {
     /// The AST holding the one Rhai function.
@@ -1662,9 +1675,13 @@ impl ScriptGraphTraversalSource {
             let result =
                 self.run_body(ctx, compiled, query, name, graph, read_only, values, &bound)?;
             // A GQL query whose plan writes runs now, so its writes meet the read-only
-            // authorizer like those of a Rhai body (denied before anything is written).
+            // authorizer like those of a Rhai body (denied before anything is written). One
+            // whose checked plan writes nothing and calls no saved query returns
+            // `g.gql(body)`, which cannot write either: it is returned as it is, without
+            // lowering it twice more only to find no write (`plan_writes`).
             #[cfg(feature = "gql")]
             let result = match compiled.body {
+                Body::Gql if compiled.gql_reads_only() => return Ok(result),
                 Body::Gql => run_returned_writes(ctx, result, depth)
                     .map_err(|err| in_saved_query(*err, name))?,
                 Body::Rhai(_) => result,
