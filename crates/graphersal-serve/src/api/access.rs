@@ -28,7 +28,7 @@ pub(crate) enum RouteAccess {
 pub(crate) fn route_access(method: &Method, endpoint: &str) -> Option<RouteAccess> {
     use RouteAccess::{Query, Read, Write};
     let access = match (method, endpoint) {
-        (Method::Post, "execute" | "query") => Query,
+        (Method::Post, "execute" | "query" | "gql") => Query,
         (
             Method::Get,
             "info"

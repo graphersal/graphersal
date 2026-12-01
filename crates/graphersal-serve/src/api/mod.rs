@@ -53,6 +53,8 @@ mod admin_tests;
 mod allow_list_tests;
 #[cfg(test)]
 mod boundary_tests;
+#[cfg(test)]
+mod gql_tests;
 
 /// The protocol id of this playground HTTP API, `GET /api/info` `protocol` in every answer of
 /// every host built on this crate: the playground takes a server as its engine when its info
@@ -211,6 +213,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         ) if context.runtime_read_only_on() => Err(context.read_only_refusal()),
         (Method::Get, "graph") => value(context.call_fallible(|s| s.info())?),
         (Method::Post, "query") => run_saved_query(context, request),
+        (Method::Post, "gql") => run_gql(context, request),
         (Method::Post, "execute") => {
             let body = request.json_body()?;
             let script = body
@@ -652,6 +655,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             | "cancel"
             | "graph"
             | "query"
+            | "gql"
             | "execute"
             | "schema"
             | "schema/stored"
@@ -811,6 +815,61 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
         }
         Ok(s.run_saved_query(&name, &params, authorizer, &cancel))
     })??;
+    Ok(Response::json(200, &answer))
+}
+
+/// `POST /api/gql` `{query, params?, options?, runId?}`: one run of the GQL query `query` with
+/// the parameters `params` (an object, `$name` reads the entry `name`; absent or `null`: none),
+/// answered like `POST /api/query`: `{ok, results | error, mutated, changes}` with status 200
+/// for a failing query, plus `profile` when `options.profile` is set (`Session::run_gql`).
+/// `options` are those of `POST /api/execute` (only `profile`, `profile_types` and `spelling`
+/// matter here). ONE unit like `POST /api/execute`, under the playground's authorizer (a request
+/// the host marked read-only: the reading one); a run of its own kind (`gql`) in the run
+/// registry. It runs the call text `g.gql("..", #{..})` (`gql_call_text`, as the playground's
+/// GQL tabs and the MCP `gql` tool do), so its behaviour is theirs; a direct path without the
+/// Rhai interpreter may replace that later without changing this contract.
+fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, HttpError> {
+    let body = request.json_body()?;
+    let query = body
+        .get("query")
+        .and_then(Value::as_str)
+        .filter(|query| !query.trim().is_empty())
+        .ok_or_else(|| {
+            HttpError::bad_request(
+                "expected {\"query\": \"<GQL query>\", \"params\": {...}, \"options\": {...}}",
+            )
+        })?
+        .to_string();
+    let params = match body.get("params") {
+        None => Value::Null,
+        Some(params @ (Value::Null | Value::Object(_))) => params.clone(),
+        Some(_) => {
+            return Err(HttpError::bad_request(
+                "\"params\" is a JSON object (parameter name -> value)",
+            ));
+        }
+    };
+    let options: RunOptions = match body.get("options") {
+        None | Some(Value::Null) => RunOptions::default(),
+        Some(options) => serde_json::from_value(options.clone())
+            .map_err(|err| HttpError::bad_request(format!("invalid options: {err}")))?,
+    };
+    let run_id = run_id_of(&body)?;
+    // The call text names the run for the run observer (and refuses a parameter no Rhai
+    // literal holds before anything is queued).
+    let script = graphersal_session::queries::gql_call_text(&query, &params)
+        .map_err(|err| HttpError::bad_request(err.to_string()))?;
+    let cancel = CancelToken::new();
+    let _run = context.register_run(
+        run_id.as_deref(),
+        cancel.clone(),
+        RunKind::Gql,
+        Some(&script),
+    )?;
+    // A request marked read-only reads only (`Request::mark_read_only`).
+    let authorizer = authorizer_for(request.is_read_only(), None);
+    let answer =
+        context.call(move |s| s.run_gql(&query, &params, &options, authorizer, &cancel))?;
     Ok(Response::json(200, &answer))
 }
 

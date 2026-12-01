@@ -59,8 +59,10 @@ pub const RUN_TEXT_HEAD_CHARS: usize = 200;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RunKind {
-    /// A query of the HTTP API (`POST /api/execute`).
+    /// A query of the HTTP API (`POST /api/execute`, `POST /api/query`).
     Query,
+    /// A GQL query of the HTTP API (`POST /api/gql`).
+    Gql,
     /// A slice of a force layout (`POST /api/layout`, `/api/layout/step`).
     Layout,
     /// A query of a tool call of the MCP endpoint or of a host's agent (the AI Chat): the
@@ -71,10 +73,11 @@ pub enum RunKind {
 }
 
 impl RunKind {
-    /// The kind's name in the HTTP API: `query`, `layout`, `tool`, `other`.
+    /// The kind's name in the HTTP API: `query`, `gql`, `layout`, `tool`, `other`.
     pub fn name(self) -> &'static str {
         match self {
             Self::Query => "query",
+            Self::Gql => "gql",
             Self::Layout => "layout",
             Self::Tool => "tool",
             Self::Other => "other",
