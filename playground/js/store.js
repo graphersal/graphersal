@@ -16,6 +16,7 @@ import { createPoller, readChanges } from './change-feed.js';
 import { infoAfterChanges } from './server-mode.js';
 import { resetDoneText } from './layer-diff.js';
 import { createBurst, burstAnnouncement } from './change-burst.js';
+import { createCatalogSync, listKind } from './catalog-sync.js';
 import { LayoutJobs } from './graph/layout-jobs.js';
 import { ChatController } from './ai-chat.js';
 import { runText, mapErrorPosition } from './editor/run-selection.js';
@@ -474,8 +475,11 @@ export async function loadGraph(request) {
   try {
     await engineReady();
     if (!state.engine) throw new Error('The engine is not available');
+    const t = catalogSync.ticket();
     const info = await state.engine.loadGraph(request);
-    state.graph = info;
+    catalogSync.offer(info, t);
+    // Another graph: its catalog lists replace the old ones.
+    catalogSync.reloadLists(null);
     state.graphEpoch++;
     state.graphVersion++;
     state.dataVersion++;
@@ -549,6 +553,7 @@ export async function run(script, tabId = state.activeId, { selection = null } =
   try {
     const { maxRows, maxItems, noLimit, spelling, graphResultMax } = state.settings;
     const { profile, memory } = tab.runOptions;
+    const infoTicket = catalogSync.ticket();
     const res = await state.engine.execute(engineScript, {
       profile,
       profile_types: memory ? ['memory'] : [],
@@ -580,7 +585,9 @@ export async function run(script, tabId = state.activeId, { selection = null } =
       if (res.terminal === 'profile') reveal('profile');
       else reveal('results', res.ok ? res.preferred_view : null);
     }
-    if (res.graph) state.graph = res.graph;
+    // The answer's graph info (its counts) goes in; a run that defined or dropped catalog entries
+    // (`changes.definitions`: g.define_query, g.create_index, ...) reloads the loaded lists.
+    catalogSync.answered(res, infoTicket);
     // A run that changed the graph (data or schema: `res.changes`) redraws the Graph and
     // Schema panels.
     if (res.mutated) state.graphVersion++;
@@ -709,7 +716,9 @@ export async function stopRun() {
       return;
     }
     const { restored } = stopped;
-    state.graph = await state.engine.graphInfo();
+    const t = catalogSync.ticket();
+    catalogSync.offer(await state.engine.graphInfo(), t);
+    catalogSync.reloadLists(null);
     state.graphEpoch++;
     state.graphVersion++;
     state.dataVersion++;
@@ -894,7 +903,9 @@ export async function attachServerGraph() {
   try {
     // The change feed's position BEFORE the graph is read: a change between the two is seen.
     await baselineChangeFeed();
-    state.graph = await state.engine.graphInfo();
+    const t = catalogSync.ticket();
+    catalogSync.offer(await state.engine.graphInfo(), t);
+    catalogSync.reloadLists(null);
     state.graphEpoch++;
     state.graphVersion++;
     state.dataVersion++;
@@ -992,7 +1003,10 @@ function reloadFromFeed(view, replaced) {
       if (state.engine.serverInfo) state.engine.serverInfo = { ...state.engine.serverInfo, view };
       state.storeView = view;
     }
-    state.graph = await state.engine.graphInfo();
+    const t = catalogSync.ticket();
+    catalogSync.offer(await state.engine.graphInfo(), t);
+    // Made elsewhere: which kinds changed is unknown, the loaded lists reload.
+    catalogSync.reloadLists(null);
     if (replaced) state.graphEpoch++;
     state.graphVersion++;
     state.dataVersion++;
@@ -1133,7 +1147,8 @@ export function setChatDraft(tabId, text) {
  * result may be stale, and the Store menu reloads.
  */
 function storeGraphSwapped(graph, view) {
-  if (graph) state.graph = graph;
+  catalogSync.offer(graph);
+  catalogSync.reloadLists(null);
   state.storeView = view || null;
   state.graphEpoch++;
   state.graphVersion++;
@@ -1262,7 +1277,8 @@ export async function loadSchema(file) {
   if (!state.engine || !file || state.loadingGraph || state.running) return false;
   state.loadingGraph = true;
   try {
-    state.graph = await state.engine.loadSchema(file);
+    const t = catalogSync.ticket();
+    catalogSync.offer(await state.engine.loadSchema(file), t);
     state.graphVersion++;
     toast(`Schema applied to the current graph (mode ${state.graph.schemaMode}).`, 'info', 6000);
     return true;
@@ -1281,7 +1297,8 @@ export async function loadSchema(file) {
  */
 export async function schemaChanged() {
   if (!state.engine) return;
-  state.graph = await state.engine.graphInfo();
+  const t = catalogSync.ticket();
+  catalogSync.offer(await state.engine.graphInfo(), t);
   state.graphVersion++;
   tabs.markOthersStale(state, null);
 }
@@ -1293,15 +1310,45 @@ export async function schemaChanged() {
  */
 export async function elementEdited() {
   if (!state.engine) return;
-  try {
-    state.graph = await state.engine.graphInfo();
-  } catch (err) {
-    /* the counts in the info are cosmetic */
-  }
+  await catalogSync.refreshInfo();
   state.graphVersion++;
   state.dataVersion++;
   state.storeVersion++;
   tabs.markOthersStale(state, null);
+}
+
+// ------------------------------------------------------------------ catalog sync
+
+/**
+ * THE one keeper of the graph info (the header's and the Catalog dropdown's counts) and the
+ * loaded catalog lists (js/catalog-sync.js): every action that may change the catalog reports it
+ * here (`catalogChanged`, or an answer through `catalogSync.answered`/`offer`) instead of
+ * re-reading the info itself. The saved queries (the editors' completion) and the jobs (the
+ * dropdown's active/all count) count as loaded once the graph is there; the compression rules
+ * and indexes once their manager read them.
+ */
+const catalogSync = createCatalogSync({
+  fetchInfo: () => state.engine.graphInfo(),
+  applyInfo: (info) => { state.graph = info; },
+  reload: {
+    query: () => refreshSavedQueries(),
+    compression: () => refreshCompressions(),
+    property_index: () => refreshIndexes(),
+    job: () => refreshJobs(),
+  },
+  isLoaded: (kind) => (kind === 'compression' ? state.compressions !== null
+    : kind === 'property_index' ? state.indexes !== null
+      : true),
+});
+
+/**
+ * The catalog changed through the page (`kinds`: the catalog kinds touched, e.g. `['query']`;
+ * null when unknown): the graph info re-reads once (coalesced) and the loaded lists of those
+ * kinds reload. Resolves when both are done.
+ */
+export function catalogChanged(kinds = null) {
+  if (!state.engine) return Promise.resolve();
+  return catalogSync.changed(kinds);
 }
 
 // ------------------------------------------------------------------ saved queries
@@ -1324,13 +1371,8 @@ export async function refreshSavedQueries() {
 }
 
 /** The catalog changed through the page: the list and the graph info (its count) reload. */
-async function savedQueriesChanged() {
-  await refreshSavedQueries();
-  try {
-    state.graph = await state.engine.graphInfo();
-  } catch (err) {
-    /* the count in the info is cosmetic */
-  }
+function savedQueriesChanged() {
+  return catalogChanged(['query']);
 }
 
 /**
@@ -1391,6 +1433,7 @@ export async function profileQuery(name, params) {
   await engineReady();
   if (!state.engine) return { ok: false, error: { message: 'The engine is not available.' } };
   let res;
+  const infoTicket = catalogSync.ticket();
   try {
     // The dev server's `POST /api/query` (the only query endpoint in allow-list mode), the
     // WebAssembly engine's `runSavedQuery`: one answer for both.
@@ -1399,17 +1442,9 @@ export async function profileQuery(name, params) {
     return { ok: false, error: { message: err && err.message ? err.message : String(err), help: '' } };
   }
   if (!res) return { ok: false, error: { message: `The saved query "${name}" failed.`, help: '' } };
-  if (res.mutated) {
-    // The workspace shows the served graph only when it attached it (never in allow-list mode).
-    if (state.graph) {
-      try {
-        state.graph = await state.engine.graphInfo();
-      } catch (err) {
-        // The counts stay as they were; the change feed or the next run refreshes them.
-      }
-    }
-    state.graphVersion++;
-  }
+  // The workspace shows the served graph only when it attached it (never in allow-list mode).
+  if (state.graph) await catalogSync.answered(res, infoTicket);
+  if (res.mutated) state.graphVersion++;
   if (changedData(res)) state.dataVersion++;
   if (!res.ok) {
     const error = res.error || {};
@@ -1451,11 +1486,12 @@ export async function loadCatalogFile(file) {
   if (!state.engine || !file || state.loadingGraph || state.running) return false;
   state.loadingGraph = true;
   try {
+    const t = catalogSync.ticket();
     const res = await state.engine.loadCatalog(file);
-    if (res && res.graph) state.graph = res.graph;
-    await refreshSavedQueries();
-    await refreshCompressions();
-    await refreshIndexes();
+    const carried = !!(res && res.graph);
+    if (carried) catalogSync.offer(res.graph, t);
+    // Any kind may have come with the file.
+    await catalogSync.changed(null, { info: !carried });
     toast(`Loaded ${res.loaded} catalog definition${res.loaded === 1 ? '' : 's'}.`, 'info', 6000);
     return true;
   } catch (err) {
@@ -1477,16 +1513,13 @@ export function openOptimize(tab = null) {
 }
 
 /**
- * A recommendation of the Optimize panel was applied (an index or a compression rule created
- * or dropped): the catalog lists and the graph info (its counts) reload.
+ * Recommendations of the Optimize panel were applied (an index or a compression rule created
+ * or dropped; `kinds`: the applied recommendations' kinds, e.g. `add_compression`): the graph
+ * info (its counts) and the loaded lists of those kinds reload.
  */
-export async function optimizeApplied() {
-  await Promise.all([refreshIndexes(), refreshCompressions()]);
-  try {
-    state.graph = await state.engine.graphInfo();
-  } catch (err) {
-    /* the counts in the info are cosmetic */
-  }
+export function optimizeApplied(kinds = null) {
+  const lists = Array.isArray(kinds) ? kinds.map(listKind).filter(Boolean) : [];
+  return catalogChanged(lists.length ? lists : ['compression', 'property_index']);
 }
 
 /** Opens a manager of the Catalog dropdown: 'queries', 'compression' or 'indexes'. */
@@ -1529,13 +1562,8 @@ export async function refreshCompressions() {
 }
 
 /** A rule changed through the page: the list and the graph info (its counts) reload. */
-async function compressionsChanged() {
-  await refreshCompressions();
-  try {
-    state.graph = await state.engine.graphInfo();
-  } catch (err) {
-    /* the counts in the info are cosmetic */
-  }
+function compressionsChanged() {
+  return catalogChanged(['compression']);
 }
 
 /**
@@ -1603,13 +1631,8 @@ export async function refreshIndexes() {
 }
 
 /** An index changed through the page: the list and the graph info (its counts) reload. */
-async function indexesChanged() {
-  await refreshIndexes();
-  try {
-    state.graph = await state.engine.graphInfo();
-  } catch (err) {
-    /* the counts in the info are cosmetic */
-  }
+function indexesChanged() {
+  return catalogChanged(['property_index']);
 }
 
 /**
@@ -1691,13 +1714,8 @@ export async function refreshJobs() {
 }
 
 /** A job changed through the page: the list and the graph info (its counts) reload. */
-async function jobsChanged() {
-  await refreshJobs();
-  try {
-    state.graph = await state.engine.graphInfo();
-  } catch (err) {
-    /* the counts in the info are cosmetic */
-  }
+function jobsChanged() {
+  return catalogChanged(['job']);
 }
 
 /** Defines or replaces a job of a user: `{ok, job}` or `{ok: false, errors}`. */
@@ -1877,7 +1895,9 @@ export async function resetLayer() {
       toast(`Discard layer changes failed: ${(res && res.error) || 'no answer'}`, 'error', 9000);
       return res || { ok: false, error: 'no answer' };
     }
-    if (res.info) state.graph = res.info;
+    catalogSync.offer(res.info);
+    // The layer's own definitions are gone with its changes.
+    catalogSync.reloadLists(null);
     state.graphVersion++;
     state.dataVersion++;
     state.storeVersion++;

@@ -73,8 +73,9 @@ export const CatalogMenu = {
   setup() {
     const fileInput = ref(null);
     const items = computed(() => [...catalogMenuItems(state.graph), jobsMenuItem(state.graph, state.jobs)]);
-    // The jobs' count (active/all) follows the graph: a commit may define, drop or switch one.
-    watch(() => state.graph, () => refreshJobs(), { immediate: true });
+    // The jobs' count (active/all): read once here; every later change of the catalog reloads
+    // it through store.js's catalog sync (js/catalog-sync.js), not every new graph info.
+    refreshJobs();
     function pickFile(close) {
       close();
       if (fileInput.value) fileInput.value.click();

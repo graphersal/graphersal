@@ -196,7 +196,7 @@ export const OptimizePanel = {
         const res = await engine().applyRecommendation(row.id, spec());
         if (res && res.ok) {
           toast(`Applied: ${row.title}.`, 'info', 5000);
-          await optimizeApplied();
+          await optimizeApplied([res.kind]);
           await loadAdvice();
           await rulesApplied([res.kind]);
           memory.report = null;
@@ -245,7 +245,7 @@ export const OptimizePanel = {
           const n = (res.applied || []).length;
           toast(`Applied ${n} recommendation${n === 1 ? '' : 's'} in one commit.`, 'info', 6000);
           advice.selected = [];
-          await optimizeApplied();
+          await optimizeApplied((res.applied || []).map((a) => a.kind));
           await loadAdvice();
           await rulesApplied((res.applied || []).map((a) => a.kind));
           memory.report = null;

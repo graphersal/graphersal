@@ -352,7 +352,14 @@ export class WasmEngine extends Engine {
     return this.graph;
   }
 
+  /**
+   * The graph info, read from the worker: not every method that changes the graph answers it
+   * (an element edit, a job run, a recompress), so a copy kept here would go stale. Null before
+   * a graph is loaded.
+   */
   async graphInfo() {
+    if (!this.graph) return this.graph;
+    this.graph = await this.call('info');
     return this.graph;
   }
 

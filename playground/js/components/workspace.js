@@ -16,7 +16,7 @@
 // menu while it is shown).
 
 import { reactive, ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue';
-import { state, reveal, cycleTheme, saveGraph, saveCurrentSnapshot, registerSnapshotChoice, saveSchema, saveToSource, isServerMode, can, onWorkspaceTab, backToLiveGraph, runStoreTask, toast, refreshSavedQueries, refreshCompressions, refreshIndexes, registerShareDialog, openShareDialog, openOptimize } from '../store.js';
+import { state, reveal, cycleTheme, saveGraph, saveCurrentSnapshot, registerSnapshotChoice, saveSchema, saveToSource, isServerMode, can, onWorkspaceTab, backToLiveGraph, runStoreTask, toast, refreshSavedQueries, registerShareDialog, openShareDialog, openOptimize } from '../store.js';
 import { viewBanner, backupBanner } from '../store-model.js';
 import { mcpBadgeTitle } from '../change-feed.js';
 import { databaseName, homeHref, serverReadOnlyReason } from '../server-mode.js';
@@ -258,13 +258,11 @@ export const Workspace = {
     watch(() => [JSON.stringify(layout.visible), JSON.stringify(layout.collapsed), maximized.value], scheduleRebuild);
     // Back on the workspace tab: the splits are measured again (they were hidden).
     watch(onWorkspaceTab, (shown) => { if (shown) scheduleRebuild(); });
-    // The catalog follows the graph: a load, a run that changed it (a define_query or
-    // define_compression or create_index in a script too), a change made elsewhere (change feed), a store swap.
-    watch(() => state.graphVersion, () => {
-      refreshSavedQueries();
-      refreshCompressions();
-      refreshIndexes();
-    }, { immediate: true });
+    // The saved queries feed the editors' completion: read once here. Later changes of the
+    // catalog (a manager, Optimize, a run whose answer says `changes.definitions`, the change
+    // feed, a load or store swap) reload the loaded lists through store.js's catalog sync
+    // (js/catalog-sync.js), never on every run.
+    if (state.savedQueries === null) refreshSavedQueries();
     watch(() => state.focusPanel, (req) => {
       if (!req || !allowed(req.panel)) return;
       if (maximized.value && maximized.value !== req.panel) maximized.value = null;
