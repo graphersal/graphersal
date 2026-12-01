@@ -78,8 +78,8 @@ pub enum ServeError {
     /// job panicked), or the session refused the work ([`start_job_ticker`]'s time zone). An
     /// HTTP answer is a `500`.
     Session(String),
-    /// The context has no MCP endpoint ([`Context::mcp_connection`] without
-    /// [`ContextBuilder::mcp`] or [`ContextBuilder::shared_mcp`]).
+    /// The context has no MCP endpoint (`Context::mcp_connection` without
+    /// `ContextBuilder::mcp` or `ContextBuilder::shared_mcp`, feature `mcp`).
     NoMcp(String),
     /// The host's [`JobQueue`] refused the job ([`Context::call`]). An HTTP answer is a `503`
     /// with `Retry-After: 1`.
@@ -258,8 +258,10 @@ pub trait Hooks: Send + Sync {
         let _ = (context, statistics);
     }
 
-    /// Answers an `/api/` endpoint the core does not know (`endpoint` without the `/api/`
-    /// prefix, `client` the request's client name), or `None`: `404 unknown endpoint`.
+    /// Answers an `/api/` endpoint the core does not know (`endpoint` without the `/api/`,
+    /// `/api/v1/` or `/api/ui/` prefix: an endpoint the core does not classify reaches the host
+    /// under each of them; `ai/...` only under `/api/ui/` and the deprecated `/api/`; `client`
+    /// the request's client name), or `None`: `404 unknown endpoint`.
     fn route(
         &self,
         context: &Arc<Context>,

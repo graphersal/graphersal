@@ -1,0 +1,2458 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Graphersal UI-internal HTTP endpoints (NOT A PUBLIC API, EXPERIMENTAL)",
+    "version": "0.10.2",
+    "summary": "Endpoints only Graphersal's own UI (the playground) uses: not a public API, may change in any release without backward compatibility.",
+    "description": "**NOT A PUBLIC API.** These endpoints serve only Graphersal's own UI (the playground served by `graphersal --server` and by hosts built on graphersal-serve): the Graph panel (views, filters, neighbourhoods, samples, the meta graph, the force layout), the editor's completions and token values, the property editor and edit mode, saved query previews and call texts, the AI Chat. They live under `/api/ui/` (unversioned) and may change or disappear in ANY release, minor or patch, without a deprecation window and without backward compatibility; every operation carries `x-internal: true`. Do not build a client on them: the public API is `openapi.json` and `openapi-admin.json` (`/api/v1/`). The former `/api/...` paths of these endpoints are still answered as deprecated aliases (listed here with `deprecated: true`) until the UI no longer needs them; nothing about them is promised.\n\nConventions: as in `openapi.json`.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "x-experimental": true,
+    "x-internal": true
+  },
+  "externalDocs": {
+    "description": "The dev server in the Graphersal book",
+    "url": "https://graphersal.dev/persistence/dev_server.html"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080",
+      "description": "graphersal --server --port 8080 (the default port)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Server"
+    },
+    {
+      "name": "Queries"
+    },
+    {
+      "name": "Graph panel"
+    },
+    {
+      "name": "Elements"
+    },
+    {
+      "name": "Catalog"
+    },
+    {
+      "name": "AI Chat"
+    }
+  ],
+  "paths": {
+    "/openapi-ui.json": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "This description (UI-internal)",
+        "description": "The OpenAPI description of the UI-internal endpoints (this file; not a public API), with this server's version in `info.version`.",
+        "operationId": "getOpenapiUiJson",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "x-internal": true
+      }
+    },
+    "/api/ui/openapi.json": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "This description (under /api/ui)",
+        "description": "The same as `/openapi-ui.json`.",
+        "operationId": "getApiUiOpenapiJson",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "x-internal": true
+      }
+    },
+    "/api/ui/graph-view": {
+      "get": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Draw the graph",
+        "description": "The drawing as columns (ids, label indices, captions, edge endpoints as indices), no properties.",
+        "operationId": "getApiUiGraphView",
+        "x-internal": true,
+        "parameters": [
+          {
+            "name": "maxNodes",
+            "in": "query",
+            "required": false,
+            "description": "Vertex limit.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "maxEdges",
+            "in": "query",
+            "required": false,
+            "description": "Edge limit.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Draw the graph with a filter",
+        "description": "The same columns with the Graph panel's filter applied before the limits, plus `matchedNodes`/`matchedEdges`; `degrees: true` adds in/out degrees. An invalid filter is a 422.",
+        "operationId": "postApiUiGraphView",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "maxNodes": {
+                    "type": "integer"
+                  },
+                  "maxEdges": {
+                    "type": "integer"
+                  },
+                  "degrees": {
+                    "type": "boolean"
+                  },
+                  "filter": {
+                    "$ref": "#/components/schemas/GraphFilter"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/graph-view": {
+      "get": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Draw the graph (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/ui/graph-view` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/graph-view`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/graph-view>; rel=\"successor-version\"`. Call `/api/ui/graph-view` instead.\n\nThe drawing as columns (ids, label indices, captions, edge endpoints as indices), no properties.",
+        "operationId": "getApiGraphView",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/graph-view",
+        "x-internal": true,
+        "parameters": [
+          {
+            "name": "maxNodes",
+            "in": "query",
+            "required": false,
+            "description": "Vertex limit.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "maxEdges",
+            "in": "query",
+            "required": false,
+            "description": "Edge limit.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Draw the graph with a filter (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/graph-view` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/graph-view`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/graph-view>; rel=\"successor-version\"`. Call `/api/ui/graph-view` instead.\n\nThe same columns with the Graph panel's filter applied before the limits, plus `matchedNodes`/`matchedEdges`; `degrees: true` adds in/out degrees. An invalid filter is a 422.",
+        "operationId": "postApiGraphView",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/graph-view",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "maxNodes": {
+                    "type": "integer"
+                  },
+                  "maxEdges": {
+                    "type": "integer"
+                  },
+                  "degrees": {
+                    "type": "boolean"
+                  },
+                  "filter": {
+                    "$ref": "#/components/schemas/GraphFilter"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/ui/graph-filter-query": {
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Filter as a query",
+        "description": "`{query}`: the Rhai query selecting the vertices and edges the filter shows.",
+        "operationId": "postApiUiGraphFilterQuery",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphFilter"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/graph-filter-query": {
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Filter as a query (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/graph-filter-query` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/graph-filter-query`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/graph-filter-query>; rel=\"successor-version\"`. Call `/api/ui/graph-filter-query` instead.\n\n`{query}`: the Rhai query selecting the vertices and edges the filter shows.",
+        "operationId": "postApiGraphFilterQuery",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/graph-filter-query",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GraphFilter"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/ui/neighbourhood": {
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Neighbourhood",
+        "description": "The vertices within `hops` (1-5) along `direction` of the centre `ids`, plus `keep`, and the edges between them, bounded by `maxNodes`/`maxEdges`; `seeds`, `missing`, `hiddenEdges`, `leftOut`. 422 for an unknown id or a depth above 5.",
+        "operationId": "postApiUiNeighbourhood",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "hops": {
+                    "type": "integer"
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "both",
+                      "out",
+                      "in"
+                    ]
+                  },
+                  "keep": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "maxNodes": {
+                    "type": "integer"
+                  },
+                  "maxEdges": {
+                    "type": "integer"
+                  },
+                  "degrees": {
+                    "type": "boolean"
+                  },
+                  "filter": {
+                    "$ref": "#/components/schemas/GraphFilter"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/neighbourhood": {
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Neighbourhood (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/neighbourhood` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/neighbourhood`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/neighbourhood>; rel=\"successor-version\"`. Call `/api/ui/neighbourhood` instead.\n\nThe vertices within `hops` (1-5) along `direction` of the centre `ids`, plus `keep`, and the edges between them, bounded by `maxNodes`/`maxEdges`; `seeds`, `missing`, `hiddenEdges`, `leftOut`. 422 for an unknown id or a depth above 5.",
+        "operationId": "postApiNeighbourhood",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/neighbourhood",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "hops": {
+                    "type": "integer"
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": [
+                      "both",
+                      "out",
+                      "in"
+                    ]
+                  },
+                  "keep": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "maxNodes": {
+                    "type": "integer"
+                  },
+                  "maxEdges": {
+                    "type": "integer"
+                  },
+                  "degrees": {
+                    "type": "boolean"
+                  },
+                  "filter": {
+                    "$ref": "#/components/schemas/GraphFilter"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/ui/sample": {
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Label sample",
+        "description": "The first vertices of some primary labels or the first edges of one label pair, with `sample: {kind, shown, total, complete}`.",
+        "operationId": "postApiUiSample",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "vertices": {
+                    "type": "object",
+                    "properties": {
+                      "labels": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "exclude": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "edge": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "degrees": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/sample": {
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Label sample (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/sample` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/sample`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/sample>; rel=\"successor-version\"`. Call `/api/ui/sample` instead.\n\nThe first vertices of some primary labels or the first edges of one label pair, with `sample: {kind, shown, total, complete}`.",
+        "operationId": "postApiSample",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/sample",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "vertices": {
+                    "type": "object",
+                    "properties": {
+                      "labels": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "exclude": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "edge": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "to": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "degrees": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/ui/meta-graph": {
+      "get": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Meta graph",
+        "description": "Vertex labels with counts (the 40 largest) and label pairs with edge counts (the 200 largest).",
+        "operationId": "getApiUiMetaGraph",
+        "x-internal": true,
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/meta-graph": {
+      "get": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Meta graph (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/ui/meta-graph` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/meta-graph`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/meta-graph>; rel=\"successor-version\"`. Call `/api/ui/meta-graph` instead.\n\nVertex labels with counts (the 40 largest) and label pairs with edge counts (the 200 largest).",
+        "operationId": "getApiMetaGraph",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/meta-graph",
+        "x-internal": true,
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/ui/layout": {
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Start a force layout",
+        "description": "Starts the engine's force layout of a drawing and runs its first slice: `{job, state, iterations, totalIterations, progress, elapsedMs, vertexCount, cached}`, with `positions` once done or cancelled.",
+        "operationId": "postApiUiLayout",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "vertexCount": {
+                    "type": "integer"
+                  },
+                  "edgeSource": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "edgeTarget": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "seed": {
+                    "type": "integer"
+                  },
+                  "iterations": {
+                    "type": "integer"
+                  },
+                  "budgetMs": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "vertexCount",
+                  "edgeSource",
+                  "edgeTarget"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/layout": {
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Start a force layout (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/layout` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/layout`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/layout>; rel=\"successor-version\"`. Call `/api/ui/layout` instead.\n\nStarts the engine's force layout of a drawing and runs its first slice: `{job, state, iterations, totalIterations, progress, elapsedMs, vertexCount, cached}`, with `positions` once done or cancelled.",
+        "operationId": "postApiLayout",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/layout",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "vertexCount": {
+                    "type": "integer"
+                  },
+                  "edgeSource": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "edgeTarget": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer"
+                    }
+                  },
+                  "seed": {
+                    "type": "integer"
+                  },
+                  "iterations": {
+                    "type": "integer"
+                  },
+                  "budgetMs": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "vertexCount",
+                  "edgeSource",
+                  "edgeTarget"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/ui/layout/step": {
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Next layout slice",
+        "description": "Runs the next slice (`budgetMs` default 100, at most 500).",
+        "operationId": "postApiUiLayoutStep",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "job": {
+                    "type": "integer"
+                  },
+                  "budgetMs": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "job"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/layout/step": {
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Next layout slice (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/layout/step` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/layout/step`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/layout/step>; rel=\"successor-version\"`. Call `/api/ui/layout/step` instead.\n\nRuns the next slice (`budgetMs` default 100, at most 500).",
+        "operationId": "postApiLayoutStep",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/layout/step",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "job": {
+                    "type": "integer"
+                  },
+                  "budgetMs": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "job"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/ui/layout/cancel": {
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Cancel a layout",
+        "description": "Ends the job, keeping the positions reached so far.",
+        "operationId": "postApiUiLayoutCancel",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "job": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "job"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/layout/cancel": {
+      "post": {
+        "tags": [
+          "Graph panel"
+        ],
+        "summary": "Cancel a layout (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/layout/cancel` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/layout/cancel`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/layout/cancel>; rel=\"successor-version\"`. Call `/api/ui/layout/cancel` instead.\n\nEnds the job, keeping the positions reached so far.",
+        "operationId": "postApiLayoutCancel",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/layout/cancel",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "job": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "job"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/ui/element/edit": {
+      "get": {
+        "tags": [
+          "Elements"
+        ],
+        "summary": "An element for editing",
+        "description": "The element in the typed form (`{type, value}` per property): `{kind, id, label, labels, source?, target?, properties, readOnly}`.",
+        "operationId": "getApiUiElementEdit",
+        "x-internal": true,
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "description": "vertex or edge",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "vertex",
+                "edge"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "The element id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/element/edit": {
+      "get": {
+        "tags": [
+          "Elements"
+        ],
+        "summary": "An element for editing (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/ui/element/edit` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/element/edit`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/element/edit>; rel=\"successor-version\"`. Call `/api/ui/element/edit` instead.\n\nThe element in the typed form (`{type, value}` per property): `{kind, id, label, labels, source?, target?, properties, readOnly}`.",
+        "operationId": "getApiElementEdit",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/element/edit",
+        "x-internal": true,
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "description": "vertex or edge",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "vertex",
+                "edge"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "The element id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/ui/element/update": {
+      "post": {
+        "tags": [
+          "Elements"
+        ],
+        "summary": "Update an element",
+        "description": "Writes the changed and removed top-level properties as ONE commit: `{ok: true, changed, element}` or `{ok: false, errors}` (always 200).",
+        "operationId": "postApiUiElementUpdate",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "set": {
+                    "type": "array"
+                  },
+                  "remove": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "validateOnly": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/element/update": {
+      "post": {
+        "tags": [
+          "Elements"
+        ],
+        "summary": "Update an element (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/element/update` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/element/update`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/element/update>; rel=\"successor-version\"`. Call `/api/ui/element/update` instead.\n\nWrites the changed and removed top-level properties as ONE commit: `{ok: true, changed, element}` or `{ok: false, errors}` (always 200).",
+        "operationId": "postApiElementUpdate",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/element/update",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "set": {
+                    "type": "array"
+                  },
+                  "remove": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "validateOnly": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/ui/element/labels": {
+      "post": {
+        "tags": [
+          "Elements"
+        ],
+        "summary": "Label choices",
+        "description": "The labels the edit mode offers for a new vertex, or an edge between `from` and `to`.",
+        "operationId": "postApiUiElementLabels",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/element/labels": {
+      "post": {
+        "tags": [
+          "Elements"
+        ],
+        "summary": "Label choices (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/element/labels` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/element/labels`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/element/labels>; rel=\"successor-version\"`. Call `/api/ui/element/labels` instead.\n\nThe labels the edit mode offers for a new vertex, or an edge between `from` and `to`.",
+        "operationId": "postApiElementLabels",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/element/labels",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/ui/element/create": {
+      "post": {
+        "tags": [
+          "Elements"
+        ],
+        "summary": "Create an element",
+        "description": "Creates a vertex or an edge as ONE commit: `{ok: true, created, element, drawn}` or `{ok: false, errors}` (always 200).",
+        "operationId": "postApiUiElementCreate",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "labels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "properties": {
+                    "type": "array"
+                  },
+                  "validateOnly": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/element/create": {
+      "post": {
+        "tags": [
+          "Elements"
+        ],
+        "summary": "Create an element (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/element/create` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/element/create`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/element/create>; rel=\"successor-version\"`. Call `/api/ui/element/create` instead.\n\nCreates a vertex or an edge as ONE commit: `{ok: true, created, element, drawn}` or `{ok: false, errors}` (always 200).",
+        "operationId": "postApiElementCreate",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/element/create",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "labels": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "from": {
+                    "type": "string"
+                  },
+                  "to": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "properties": {
+                    "type": "array"
+                  },
+                  "validateOnly": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/ui/element/delete": {
+      "post": {
+        "tags": [
+          "Elements"
+        ],
+        "summary": "Delete an element",
+        "description": "Deletes a vertex with its edges, or an edge, as ONE commit: `{ok: true, deleted, edges}` or `{ok: false, errors}`.",
+        "operationId": "postApiUiElementDelete",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "validateOnly": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/element/delete": {
+      "post": {
+        "tags": [
+          "Elements"
+        ],
+        "summary": "Delete an element (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/element/delete` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/element/delete`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/element/delete>; rel=\"successor-version\"`. Call `/api/ui/element/delete` instead.\n\nDeletes a vertex with its edges, or an edge, as ONE commit: `{ok: true, deleted, edges}` or `{ok: false, errors}`.",
+        "operationId": "postApiElementDelete",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/element/delete",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "validateOnly": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/ui/completions": {
+      "get": {
+        "tags": [
+          "Queries"
+        ],
+        "summary": "Function catalogue",
+        "description": "Every DSL function with its signatures, aliases and doc (completion).",
+        "operationId": "getApiUiCompletions",
+        "x-internal": true,
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/completions": {
+      "get": {
+        "tags": [
+          "Queries"
+        ],
+        "summary": "Function catalogue (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/ui/completions` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/completions`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/completions>; rel=\"successor-version\"`. Call `/api/ui/completions` instead.\n\nEvery DSL function with its signatures, aliases and doc (completion).",
+        "operationId": "getApiCompletions",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/completions",
+        "x-internal": true,
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ui/token-values": {
+      "get": {
+        "tags": [
+          "Queries"
+        ],
+        "summary": "Token values",
+        "description": "The values of the DSL's token classes (`Order` -> asc, desc, shuffle).",
+        "operationId": "getApiUiTokenValues",
+        "x-internal": true,
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/token-values": {
+      "get": {
+        "tags": [
+          "Queries"
+        ],
+        "summary": "Token values (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/ui/token-values` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/token-values`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/token-values>; rel=\"successor-version\"`. Call `/api/ui/token-values` instead.\n\nThe values of the DSL's token classes (`Order` -> asc, desc, shuffle).",
+        "operationId": "getApiTokenValues",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/token-values",
+        "x-internal": true,
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ui/queries/preview": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Preview a call",
+        "description": "The call run as a dry run and rolled back: `{ok: true, changes}` or `{ok: false, error}`.",
+        "operationId": "postApiUiQueriesPreview",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/queries/preview": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Preview a call (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/queries/preview` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/queries/preview`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/queries/preview>; rel=\"successor-version\"`. Call `/api/ui/queries/preview` instead.\n\nThe call run as a dry run and rolled back: `{ok: true, changes}` or `{ok: false, error}`.",
+        "operationId": "postApiQueriesPreview",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/queries/preview",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/ui/queries/call-text": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Call text",
+        "description": "`{text}`: the call `g.query(\"name\", #{..})` with the arguments as Rhai literals.",
+        "operationId": "postApiUiQueriesCallText",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/queries/call-text": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Call text (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/queries/call-text` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/queries/call-text`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/queries/call-text>; rel=\"successor-version\"`. Call `/api/ui/queries/call-text` instead.\n\n`{text}`: the call `g.query(\"name\", #{..})` with the arguments as Rhai literals.",
+        "operationId": "postApiQueriesCallText",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/queries/call-text",
+        "x-internal": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/ui/ai/conversations": {
+      "post": {
+        "tags": [
+          "AI Chat"
+        ],
+        "summary": "New conversation",
+        "description": "With `--ai` (EXPERIMENTAL): a new conversation `{id}` owned by the page's `X-Graphersal-Client` (required). Without `--ai` every `/api/ui/ai/*` is 404.",
+        "operationId": "postApiUiAiConversations",
+        "x-internal": true,
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/ai/conversations": {
+      "post": {
+        "tags": [
+          "AI Chat"
+        ],
+        "summary": "New conversation (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/ai/conversations` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/ai/conversations`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/ai/conversations>; rel=\"successor-version\"`. Call `/api/ui/ai/conversations` instead.\n\nWith `--ai` (EXPERIMENTAL): a new conversation `{id}` owned by the page's `X-Graphersal-Client` (required). Without `--ai` every `/api/ui/ai/*` is 404.",
+        "operationId": "postApiAiConversations",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/ai/conversations",
+        "x-internal": true,
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/ui/ai/conversations/{id}/messages": {
+      "post": {
+        "tags": [
+          "AI Chat"
+        ],
+        "summary": "Send a message",
+        "description": "Starts a turn on the server: `{turn}` (409 while one runs; 403 for another client's conversation).",
+        "operationId": "postApiUiAiConversationsByIdMessages",
+        "x-internal": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The conversation id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/ai/conversations/{id}/messages": {
+      "post": {
+        "tags": [
+          "AI Chat"
+        ],
+        "summary": "Send a message (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/ai/conversations/{id}/messages` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/ai/conversations/{id}/messages`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/ai/conversations/{id}/messages>; rel=\"successor-version\"`. Call `/api/ui/ai/conversations/{id}/messages` instead.\n\nStarts a turn on the server: `{turn}` (409 while one runs; 403 for another client's conversation).",
+        "operationId": "postApiAiConversationsByIdMessages",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/ai/conversations/{id}/messages",
+        "x-internal": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The conversation id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/ui/ai/conversations/{id}/events": {
+      "get": {
+        "tags": [
+          "AI Chat"
+        ],
+        "summary": "Conversation events",
+        "description": "`{events, running, last}`: the events after `after` (user, assistant, tool_call, tool_result, error, done).",
+        "operationId": "getApiUiAiConversationsByIdEvents",
+        "x-internal": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The conversation id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The last event seen.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/ai/conversations/{id}/events": {
+      "get": {
+        "tags": [
+          "AI Chat"
+        ],
+        "summary": "Conversation events (deprecated alias)",
+        "description": "**Deprecated alias** of `GET /api/ui/ai/conversations/{id}/events` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/ai/conversations/{id}/events`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/ai/conversations/{id}/events>; rel=\"successor-version\"`. Call `/api/ui/ai/conversations/{id}/events` instead.\n\n`{events, running, last}`: the events after `after` (user, assistant, tool_call, tool_result, error, done).",
+        "operationId": "getApiAiConversationsByIdEvents",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/ai/conversations/{id}/events",
+        "x-internal": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The conversation id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "The last event seen.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/ui/ai/conversations/{id}/stop": {
+      "post": {
+        "tags": [
+          "AI Chat"
+        ],
+        "summary": "Stop the turn",
+        "description": "`{stopped}`: ends this conversation's turn only.",
+        "operationId": "postApiUiAiConversationsByIdStop",
+        "x-internal": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The conversation id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/ai/conversations/{id}/stop": {
+      "post": {
+        "tags": [
+          "AI Chat"
+        ],
+        "summary": "Stop the turn (deprecated alias)",
+        "description": "**Deprecated alias** of `POST /api/ui/ai/conversations/{id}/stop` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/ai/conversations/{id}/stop`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/ai/conversations/{id}/stop>; rel=\"successor-version\"`. Call `/api/ui/ai/conversations/{id}/stop` instead.\n\n`{stopped}`: ends this conversation's turn only.",
+        "operationId": "postApiAiConversationsByIdStop",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/ai/conversations/{id}/stop",
+        "x-internal": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The conversation id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/ui/ai/conversations/{id}": {
+      "delete": {
+        "tags": [
+          "AI Chat"
+        ],
+        "summary": "Drop a conversation",
+        "description": "Drops the conversation (history, pending call, running query).",
+        "operationId": "deleteApiUiAiConversationsById",
+        "x-internal": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The conversation id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/ai/conversations/{id}": {
+      "delete": {
+        "tags": [
+          "AI Chat"
+        ],
+        "summary": "Drop a conversation (deprecated alias)",
+        "description": "**Deprecated alias** of `DELETE /api/ui/ai/conversations/{id}` since 0.11.0; removable from 0.13.0 at the earliest (two minor releases later). It answers exactly like `/api/ui/ai/conversations/{id}`, plus the headers `Deprecation` (RFC 9745) and `Link: </api/ui/ai/conversations/{id}>; rel=\"successor-version\"`. Call `/api/ui/ai/conversations/{id}` instead.\n\nDrops the conversation (history, pending call, running query).",
+        "operationId": "deleteApiAiConversationsById",
+        "deprecated": true,
+        "x-deprecated-since": "0.11.0",
+        "x-replacement": "/api/ui/ai/conversations/{id}",
+        "x-internal": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The conversation id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "GraphFilter": {
+        "type": "object",
+        "properties": {
+          "vertices": {
+            "type": "object",
+            "description": "label -> [{key, op, value?}]"
+          },
+          "edges": {
+            "type": "object",
+            "description": "label -> [{key, op, value?}]"
+          },
+          "hiddenVertices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "hiddenEdges": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "otherVertices": {
+            "type": "string",
+            "enum": [
+              "visible",
+              "hidden"
+            ]
+          },
+          "otherEdges": {
+            "type": "string",
+            "enum": [
+              "visible",
+              "hidden"
+            ]
+          },
+          "hideIsolated": {
+            "type": "boolean"
+          }
+        },
+        "description": "The Graph panel's filter."
+      }
+    },
+    "responses": {
+      "E400": {
+        "description": "A malformed request (missing body field, not JSON).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E403": {
+        "description": "Another client's resource.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E404": {
+        "description": "Unknown endpoint, id or a disabled feature.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E409": {
+        "description": "Not possible in the server's state (no store, a read-only view, a conflict).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E422": {
+        "description": "Refused by the engine (the diagnostic in `error`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E409ReadOnlyRequest": {
+        "description": "A request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL): every route that writes is refused before anything runs, with `the graph is served read-only: writes are refused. This request has read access only: ask for write access to change the data.` (`READ_ONLY_HEADLINE`, `READ_ONLY_REQUEST_HELP`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  }
+}

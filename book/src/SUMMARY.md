@@ -1,6 +1,7 @@
 # Summary
 
 [Introduction](introduction.md)
+[Compatibility Policy](compatibility.md)
 
 # Getting Started
 

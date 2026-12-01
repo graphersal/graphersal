@@ -8,7 +8,11 @@
 //!   context is gone), the run registry with the client-scoped cancel ([`Runs`]);
 //! - the playground HTTP API as an HTTP-library-free boundary: the host converts each request
 //!   of its own server into a [`Request`], calls [`Server::handle`] (or [`handle`] with one
-//!   context), and writes the [`Response`] back;
+//!   context), and writes the [`Response`] back; versioned in its path: the public endpoints
+//!   under `/api/v1/` (described by `openapi.json` and `openapi-admin.json`), the endpoints only
+//!   Graphersal's own UI uses under `/api/ui/` (`openapi-ui.json`, no compatibility promise), the
+//!   former `/api/...` paths as deprecated aliases (headers `Deprecation` and `Link`);
+//!   `GET /api/info` is the version-neutral discovery endpoint;
 //! - the lifecycle of the hosted graph: the health probes (`/healthz`, `/readyz`) and the `503`
 //!   answers while it loads or stops ([`Server`]);
 //! - the `Host`/`Origin` checks of a listening server ([`HostCheck`]; where it listens is the
@@ -75,12 +79,12 @@
 //! | Allow-list mode of the HTTP API: only `GET /api/info`, `GET /api/changes` and `POST /api/query` for the selected saved queries, under the host's access policy; everything else under `/api/` and `/mcp` is `403` | every endpoint | [`ContextBuilder::api_allow_list`], [`Context::is_allow_list`] |
 //!
 //! With the feature `mcp`, one `graphersal_mcp::Mcp` endpoint can serve several graphs: each
-//! context gets the same endpoint ([`ContextBuilder::shared_mcp`]; its statistics, MCP sessions
+//! context gets the same endpoint (`ContextBuilder::shared_mcp`; its statistics, MCP sessions
 //! and token stay the process's) and, if the host wants, a profile of its own
-//! ([`ContextBuilder::mcp_profile`]: configuration, read-only flag, answer limit, access
+//! (`ContextBuilder::mcp_profile`: configuration, read-only flag, answer limit, access
 //! policy). The graph resolver picks the context of an `/mcp` request, and so the session its
 //! jobs run on and its profile; a host that serves MCP over a stream picks the context from its
-//! own handshake and calls [`Context::mcp_connection`]. The identity a request filter attached
+//! own handshake and calls `Context::mcp_connection`. The identity a request filter attached
 //! travels with the MCP request to its session jobs and to the run observer's [`RunInfo`].
 //!
 //! Today's host is the dev server of `graphersal-cli` (`graphersal --server`), which keeps the
@@ -123,6 +127,8 @@ mod file_root_tests;
 mod launch_tests;
 #[cfg(test)]
 mod mount_tests;
+#[cfg(test)]
+mod openapi_compat;
 #[cfg(test)]
 mod presets_tests;
 #[cfg(test)]

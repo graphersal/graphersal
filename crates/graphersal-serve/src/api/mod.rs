@@ -38,11 +38,13 @@ use crate::http::{HttpError, Method, Request, Response};
 use crate::runs::RunKind;
 use crate::ui::Ui;
 use crate::{job_workers, mcp, runs};
+use version::{ApiClass, ApiPath, PathForm};
 
 mod access;
 mod admin;
 mod layout;
 mod store;
+mod version;
 
 #[cfg(feature = "mcp")]
 pub(crate) use store::current_view;
@@ -55,13 +57,17 @@ mod allow_list_tests;
 mod boundary_tests;
 #[cfg(test)]
 mod gql_tests;
+#[cfg(test)]
+mod version_tests;
 
-/// The protocol id of this playground HTTP API, `GET /api/info` `protocol` in every answer of
-/// every host built on this crate: the playground takes a server as its engine when its info
-/// names this protocol (never by the host's name, `server`). A host that serves the API
-/// itself (without this crate) answers the same marker. The number is the API's major version:
-/// a breaking change of the API (a removed or renamed endpoint or field, a changed meaning)
-/// bumps it, and the playground then accepts only the versions it speaks; additions do not.
+/// The protocol id of this HTTP API, `GET /api/info` `protocol` in every answer of every host
+/// built on this crate: the playground takes a server as its engine when its info names this
+/// protocol (never by the host's name, `server`). A host that serves the API itself (without
+/// this crate) answers the same marker. The number is the MAJOR VERSION of the HTTP API: `1` is
+/// the path version `/api/v1`. It changes only with a new path version (`/api/v2`) for an
+/// incompatible redesign; within v1 additions come freely and an element is removed only after
+/// its deprecation window (`x-deprecated-since`, book page "Compatibility"), neither bumps it.
+/// The playground accepts only the versions it speaks.
 pub const PROTOCOL: &str = "graphersal/1";
 
 /// The host name `GET /api/info` `server` answers when the host sets none
@@ -84,9 +90,12 @@ fn client_id(request: &Request) -> String {
 
 /// Answers one request of the API with the context that serves it: the `Host`/`Origin` checks
 /// (always), the host's request filter ([`crate::RequestFilter`], if any), then the endpoint (`/mcp`,
-/// `/openapi.json`, `/api/...`, the host's extra routes, else a static file of the UI). A
-/// failure is answered as `{"error": message}`; a `503` (the host's job queue is busy) carries
-/// `Retry-After: 1`. A host with a lifecycle (probes, loading, stopping) or several graphs calls
+/// the OpenAPI files, `/api/v1/...`, `/api/ui/...`, the deprecated `/api/...` aliases, the host's
+/// extra routes, else a static file of the UI). A failure is answered as `{"error": message}`; a
+/// `503` (the host's job queue is busy) carries `Retry-After: 1`. Every answer of a deprecated
+/// alias (`/api/<endpoint>` but `/api/info`, and `/api/openapi.json`) carries `Deprecation` and
+/// `Link: <successor>; rel="successor-version", <OpenAPI file>; rel="deprecation"` (under the
+/// context's mount). A host with a lifecycle (probes, loading, stopping) or several graphs calls
 /// [`crate::Server::handle`], which ends here.
 ///
 /// The client of the request (`X-Graphersal-Client`, `mcp` for `/mcp`) is this thread's client
@@ -115,7 +124,15 @@ pub fn handle(context: &Arc<Context>, mut request: Request) -> Response {
             });
             route(context, &mut request)
         });
-    answer.unwrap_or_else(error_response)
+    let response = answer.unwrap_or_else(error_response);
+    let path = request.url().split('?').next().unwrap_or_default();
+    match version::deprecated_successor(path) {
+        Some(deprecated) => {
+            let mount = context.mount_path.as_deref().unwrap_or("");
+            version::with_deprecation(response, &deprecated, mount)
+        }
+        None => response,
+    }
 }
 
 /// The answer of a failed request: `{"error": message}`; a `503` (the host's job queue is busy)
@@ -141,22 +158,29 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
     if path == "/mcp" {
         return mcp::route(context, request);
     }
-    if path == "/openapi.json" || path == "/api/openapi.json" {
+    if let Some(file) = version::openapi_file_of(path) {
         return match method {
-            Method::Get | Method::Head => Ok(Response::json(200, &openapi())),
+            Method::Get | Method::Head => Ok(Response::json(200, &openapi(file))),
             _ => Err(HttpError(
                 405,
                 format!("method {method} is not allowed on {path}"),
             )),
         };
     }
-    if !path.starts_with("/api/") {
+    let Some(api_path) = ApiPath::parse(path) else {
         return match method {
             Method::Get | Method::Head => serve_static(&context.ui, path),
             _ => Err(HttpError(405, "static files are read with GET".into())),
         };
+    };
+    // A public endpoint under `/api/ui/` or a UI endpoint under `/api/v1/`: not served there.
+    if let Some(home) = api_path.misplaced() {
+        return Err(HttpError(
+            404,
+            format!("unknown endpoint {path}: it is served at {home}"),
+        ));
     }
-    let endpoint = &path[5..];
+    let endpoint = api_path.endpoint;
     // A request the host marked read-only (`Request::mark_read_only`): every route that writes
     // is refused here, before anything runs; scripts and saved queries run under the reading
     // authorizer below.
@@ -727,8 +751,8 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
     }
 }
 
-/// What a context in allow-list mode answers besides the static files and `/openapi.json`
-/// ([`crate::ContextBuilder::api_allow_list`]).
+/// What a context in allow-list mode answers besides the static files and the root OpenAPI files
+/// ([`crate::ContextBuilder::api_allow_list`]), under `/api/v1/` and the unversioned `/api/`.
 const ALLOW_LISTED: [(Method, &str); 3] = [
     (Method::Get, "info"),
     (Method::Get, "changes"),
@@ -736,13 +760,16 @@ const ALLOW_LISTED: [(Method, &str); 3] = [
 ];
 
 /// Whether a context in allow-list mode answers `method` on `path`: the three endpoints of
-/// [`ALLOW_LISTED`], the static files and `/openapi.json`; never another `/api/` endpoint or
-/// `/mcp`.
+/// [`ALLOW_LISTED`] (under `/api/v1/` or `/api/`), the static files and the root OpenAPI files;
+/// never another `/api/` endpoint (nothing under `/api/ui/`) or `/mcp`.
 fn allow_listed(method: &Method, path: &str) -> bool {
-    match path.strip_prefix("/api/") {
-        Some(endpoint) => ALLOW_LISTED
-            .iter()
-            .any(|(m, e)| m == method && *e == endpoint),
+    match ApiPath::parse(path) {
+        Some(api_path) => {
+            api_path.form != PathForm::Ui
+                && ALLOW_LISTED
+                    .iter()
+                    .any(|(m, e)| m == method && *e == api_path.endpoint)
+        }
         None => path != "/mcp",
     }
 }
@@ -873,17 +900,40 @@ fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, Ht
     Ok(Response::json(200, &answer))
 }
 
-/// The OpenAPI description of this HTTP API (`openapi.json` beside the crate's manifest,
-/// EXPERIMENTAL), answered at `GET /openapi.json` and `GET /api/openapi.json` with this crate's
-/// version in `info.version` (the file carries the same; the CLI's `server_tests.rs` checks it
-/// and that every route is described).
-fn openapi() -> Value {
-    let mut spec: Value =
-        serde_json::from_str(include_str!("../../openapi.json")).unwrap_or(Value::Null);
+/// One of the three OpenAPI descriptions of this HTTP API (beside the crate's manifest):
+/// `openapi.json` (public data access, `/openapi.json`, `/api/v1/openapi.json` and the deprecated
+/// `/api/openapi.json`), `openapi-admin.json` (public database management, `/openapi-admin.json`,
+/// `/api/v1/openapi-admin.json`), `openapi-ui.json` (UI-internal, not public; `/openapi-ui.json`,
+/// `/api/ui/openapi.json`), with this crate's version in `info.version` (the files carry the
+/// same; the CLI's `server_tests.rs` checks it and that every route is described).
+fn openapi(file: ApiClass) -> Value {
+    let text = match file {
+        ApiClass::Data => include_str!("../../openapi.json"),
+        ApiClass::Admin => include_str!("../../openapi-admin.json"),
+        ApiClass::Ui => include_str!("../../openapi-ui.json"),
+    };
+    let mut spec: Value = serde_json::from_str(text).unwrap_or(Value::Null);
     if let Some(info) = spec.get_mut("info").and_then(Value::as_object_mut) {
         info.insert("version".into(), json!(env!("CARGO_PKG_VERSION")));
     }
     spec
+}
+
+/// `GET /api/info` `openapiFiles`: the paths of the three OpenAPI descriptions under `mount`.
+fn openapi_files(mount: Option<&str>) -> Value {
+    let mount = mount.unwrap_or("");
+    json!({
+        "data": format!("{mount}/openapi.json"),
+        "admin": format!("{mount}/openapi-admin.json"),
+        "ui": format!("{mount}/openapi-ui.json"),
+    })
+}
+
+/// `GET /api/info` `apiPaths`: where the public (`v1`) and the UI-internal (`ui`) endpoints
+/// live under `mount`. `protocol`'s number (`graphersal/1`) is the major version of `v1`.
+fn api_paths(mount: Option<&str>) -> Value {
+    let mount = mount.unwrap_or("");
+    json!({ "v1": format!("{mount}/api/v1"), "ui": format!("{mount}/api/ui") })
 }
 
 /// `GET /api/info`: what the UI needs to switch to this server; answered without the session.
@@ -908,8 +958,11 @@ fn info_fields(context: &Context) -> Value {
         // A development server (`ContextBuilder::dev`): the UI shows its DEV badge.
         "dev": context.dev,
         "unstable": true,
-        // The OpenAPI description of this API (EXPERIMENTAL).
+        // The OpenAPI description of the public data-access API; all three
+        // files and the API's path prefixes are in `openapiFiles` and `apiPaths`.
         "openapi": "/openapi.json",
+        "openapiFiles": openapi_files(context.mount_path.as_deref()),
+        "apiPaths": api_paths(context.mount_path.as_deref()),
         "version": env!("CARGO_PKG_VERSION"),
         // The host installs the counting allocator (`ContextBuilder::memory_tracked`).
         "memoryTracked": context.memory_tracked,
