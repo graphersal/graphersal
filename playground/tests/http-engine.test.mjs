@@ -537,3 +537,37 @@ test('host headers: unused, requests and snapshot links are exactly as before', 
   assert.equal(warnings.length, 1);
   assert.ok(!warnings[0].includes('secret-value'), warnings[0]);
 });
+
+test('a host naming apiPaths is spoken to on api/v1/ (public) and api/ui/ (UI-internal) paths', async () => {
+  const versioned = { ...INFO, apiPaths: { v1: '/api/v1', ui: '/api/ui' } };
+  const { fetch, calls } = fakeFetch({
+    'GET /api/info': [200, versioned],
+    'POST /api/v1/execute': [200, { ok: true, terminal: 'execute', execution: { results: [1], error: null, profile: null } }],
+    'GET /api/ui/graph-view': [200, { vertexIds: [], vertexLabel: [], vertexName: [], edgeIds: [], edgeSource: [], edgeTarget: [], edgeLabel: [], labels: [], truncated: false }],
+    'GET /api/v1/store/summary': [200, { store: null }],
+    'POST /api/ui/ai/conversations': [200, { id: 'c1' }],
+  });
+  const engine = await HttpEngine.detect({ base: BASE, fetch });
+  assert.equal(engine.versioned, true);
+  await engine.execute('g.v().count()', {});
+  await engine.graphView({ maxNodes: 3, maxEdges: 4 }).catch(() => {});
+  await engine.aiCreateConversation();
+  assert.equal(calls[0].path, '/api/info', 'the probe stays on the discovery endpoint');
+  assert.ok(calls.some((c) => c.path === '/api/v1/execute'));
+  assert.ok(calls.some((c) => c.path === '/api/ui/graph-view?maxNodes=3&maxEdges=4'));
+  assert.ok(calls.some((c) => c.path === '/api/ui/ai/conversations'));
+  assert.equal(new URL(engine.snapshotUrl(5, false)).pathname, '/api/v1/store/snapshot');
+});
+
+test('apiPath maps an endpoint to its prefix; without versioned paths it stays unversioned', async () => {
+  const { apiPath, servesVersionedPaths } = await import('../js/engine/http-engine.js');
+  assert.equal(apiPath('gql', true), 'v1/gql');
+  assert.equal(apiPath('store/attic/changes?id=1', true), 'v1/store/attic/changes?id=1');
+  assert.equal(apiPath('element?kind=vertex&id=1', true), 'v1/element?kind=vertex&id=1');
+  assert.equal(apiPath('element/edit?kind=vertex&id=1', true), 'ui/element/edit?kind=vertex&id=1');
+  assert.equal(apiPath('ai/conversations/7/events?after=0', true), 'ui/ai/conversations/7/events?after=0');
+  assert.equal(apiPath('gql', false), 'gql');
+  assert.equal(servesVersionedPaths({ apiPaths: { v1: '/api/v1' } }), true);
+  assert.equal(servesVersionedPaths({ protocol: 'graphersal/1' }), false);
+  assert.equal(servesVersionedPaths(null), false);
+});

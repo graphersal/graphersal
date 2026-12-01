@@ -1,0 +1,3057 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Graphersal dev server HTTP API (EXPERIMENTAL)",
+    "version": "0.10.2",
+    "summary": "The HTTP API of `graphersal --server`: EXPERIMENTAL, may change in any release.",
+    "description": "**EXPERIMENTAL.** The HTTP API of the Graphersal development server (`graphersal --server`), the playground's engine boundary over HTTP. It may change in any release, minor or patch; pin the exact Graphersal version and read this file from the same version (the server answers it at `GET /openapi.json`, with its own version in `info.version`). The server binds the loopback interface only and has no authentication besides the optional MCP token: it is a local development tool, not a production server.\n\nConventions: answers are JSON; an error is `{\"error\": \"...\"}` with a 4xx status (422 when the engine refuses). Form-like operations (`*/define`, `*/create`, `element/*`) answer 200 with `{ok: false, errors: [{field, message, help?}]}` for refused input. A page sends `X-Graphersal-Client: <id>` with every request so the change feed can name who committed. Request bodies are JSON (`Content-Type: application/json`). The schemas below are deliberately loose (objects with the documented keys); the authoritative descriptions of every answer are the Graphersal book's pages linked from `externalDocs`.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "x-experimental": true,
+    "x-snapshot": "Baseline of the compatibility check: the operations of Graphersal 0.10.2's single openapi.json that are public from 0.11.0 on and belong to this file (database management), unchanged (their paths as 0.10.2 served them). The endpoints that moved to the UI-internal file are left out: they were never meant as a public API."
+  },
+  "externalDocs": {
+    "description": "The dev server in the Graphersal book",
+    "url": "https://graphersal.dev/persistence/dev_server.html"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080",
+      "description": "graphersal --server --port 8080 (the default port)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Server"
+    },
+    {
+      "name": "Graph"
+    },
+    {
+      "name": "Optimize"
+    },
+    {
+      "name": "Schema"
+    },
+    {
+      "name": "Catalog"
+    },
+    {
+      "name": "Jobs"
+    },
+    {
+      "name": "Files"
+    },
+    {
+      "name": "Store"
+    },
+    {
+      "name": "MCP"
+    }
+  ],
+  "paths": {
+    "/api/mcp/stats": {
+      "get": {
+        "tags": [
+          "MCP"
+        ],
+        "summary": "MCP usage statistics",
+        "description": "How the MCP endpoint (`--mcp`) was used since the process started, kept in memory only (nothing is written; a restart starts from zero): `{startedAtMs, uptimeS, note, requests: {total, withoutSession, busy503}, methods: {<JSON-RPC method>: n, (notification), (other)}, sessions: {initialized, activeLast5Min, activeIsEstimate}, refusals: {queueFull, queueTimeout, clientLimit, tooManyConnections, stopping, unknownSession, unauthorized, invalidRequest}, latencyBucketsMs, tools: [..], savedQueries: [..], clients: [{name, version, initialized, requests, toolCalls}], clientsKept, clientsMax, readOnly, statelessSessions}`; a tool or saved-query row is `{name, calls, errors, totalMs, meanMs, maxMs, histogram, answerChars}` (most calls first; `histogram[i]` counts calls below `latencyBucketsMs[i]`, the last entry the slower ones). 404 without `--mcp`.",
+        "operationId": "getApiMcpStats",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/api/admin/runs": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Run administration: every client's runs (off by default)",
+        "description": "EXPERIMENTAL, off by default (`graphersal --server --admin-runs`, `ContextBuilder::admin_runs`): every run of this graph that is queued or running, whatever its client (pages, MCP sessions, AI Chat turns), oldest first; `textHeadChars` is how much of a query text is shown. The query texts are other clients' data: a host turns it on only for its administrator. A mounted graph lists only its own runs.",
+        "operationId": "getApiAdminRuns",
+        "parameters": [
+          {
+            "name": "X-Graphersal-Admin-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The run administration's token, when the host set one (`--admin-runs-token`, `ContextBuilder::admin_runs(Some(token))`; `GET /api/info` `adminRuns.tokenRequired`). Missing or wrong: 403."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "runs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "integer",
+                            "description": "The registry's id of the run (for `POST /api/admin/runs/cancel`)."
+                          },
+                          "client": {
+                            "type": "string",
+                            "description": "The client's key: `page:<X-Graphersal-Client>`, `mcp:<MCP session id>` (or `mcp`), `ai:<conversation>`."
+                          },
+                          "alias": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The client's own id of the run (a page's `runId`, an MCP request id)."
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "query",
+                              "layout",
+                              "tool",
+                              "other"
+                            ]
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "queued",
+                              "running"
+                            ],
+                            "description": "`queued`: its job waits for the session; `running`: its job has started."
+                          },
+                          "cancelled": {
+                            "type": "boolean",
+                            "description": "Cancelled; it ends when it starts or at its next check."
+                          },
+                          "startedAtMs": {
+                            "type": "integer",
+                            "description": "When the run was registered, milliseconds since the Unix epoch."
+                          },
+                          "durationMs": {
+                            "type": "integer",
+                            "description": "Milliseconds since it was registered (waiting included)."
+                          },
+                          "text": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The first `textHeadChars` characters of the query text, when the run has one."
+                          },
+                          "identity": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The identity the host's request filter attached, if any."
+                          },
+                          "mount": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "description": "The mount path of the graph the run belongs to (`/db/<name>`), null at the root."
+                          }
+                        }
+                      }
+                    },
+                    "textHeadChars": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is missing or wrong, or the server is in allow-list mode.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The run administration is off (the default): `the run administration is off: start the server with --admin-runs`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/runs/cancel": {
+      "post": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Run administration: kill a run by id (off by default)",
+        "description": "EXPERIMENTAL, off by default (see `GET /api/admin/runs`): cancels the run `id` whatever its client, an administrative act separate from a page's own `POST /api/cancel`. A run still waiting for the session runs nothing, a running one stops at its next check; both are rolled back. `{cancelled}`: whether such a run was registered (an ended run answers false).",
+        "operationId": "postApiAdminRunsCancel",
+        "parameters": [
+          {
+            "name": "X-Graphersal-Admin-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The run administration's token, when the host set one (`--admin-runs-token`, `ContextBuilder::admin_runs(Some(token))`; `GET /api/info` `adminRuns.tokenRequired`). Missing or wrong: 403."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The run's `id` from `GET /api/admin/runs`."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cancelled": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token is missing or wrong, or the server is in allow-list mode.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The run administration is off (the default): `the run administration is off: start the server with --admin-runs`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/memory": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Memory footprint",
+        "description": "The graph's memory usage (`memoryUsage()`): structure, index and property bytes.",
+        "operationId": "getApiMemory",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/memory/report": {
+      "post": {
+        "tags": [
+          "Optimize"
+        ],
+        "summary": "Memory report",
+        "description": "The memory report: one row per (element, label, property) with bytes, value types, size histogram, distinct strings, compression and index use; labels; the structure's totals. Read-only. `{ok: true, report}` or `{ok: false, error}`.",
+        "operationId": "postApiMemoryReport",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sample_every": {
+                    "type": "integer"
+                  },
+                  "max_elements": {
+                    "type": "integer"
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "description": "The property rows and label rows kept, the largest (default 500 each)."
+                  },
+                  "max_rows": {
+                    "type": "integer"
+                  },
+                  "max_labels": {
+                    "type": "integer"
+                  },
+                  "path_depth": {
+                    "type": "integer"
+                  },
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "delta"
+                    ],
+                    "description": "`delta`: a layered graph's own elements only, the base as `shared_bytes`; the whole graph for any other storage (default `all`)."
+                  }
+                }
+              }
+            }
+          },
+          "description": "A spec; `{}` for a full walk with at most 500 rows per list (the rest counted in `rows_omitted`/`labels_omitted` with their bytes)."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/layer/diff": {
+      "post": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Layer diff",
+        "description": "What a layered graph (`--layer`, `--layer-store`) changed against its base: added, removed (with the base's values) and modified (base value -> layer value per property) vertices and edges, the form of the DSL's `g.layer_diff()` (snake_case keys). An empty diff on a graph without layers. Read-only. `{ok: true, diff: {added, removed, modified, truncated}}` or `{ok: false, error}`.",
+        "operationId": "postApiLayerDiff",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "kinds": {
+                    "description": "`vertex`, `edge` or a non-empty list of them (default both).",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "vertex",
+                          "edge"
+                        ]
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "vertex",
+                            "edge"
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "labels": {
+                    "description": "A label or a list of labels: an element matches with any label of its base or layer label set (`[]` matches nothing).",
+                    "oneOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    ]
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The entries of the three lists together; `truncated` says when more exist."
+                  }
+                }
+              }
+            }
+          },
+          "description": "A spec; `{}` for the whole diff."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/layer/reset": {
+      "post": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Discard a layer's changes",
+        "description": "Discards every change the served layer (`--layer`, `--layer-store`) made over its base (data, schema, catalog) in ONE commit (journaled on a layer store); the base is never written, the layer is served on, now equal to its base. No body. `{ok: true, reset: {added, modified, removed: {vertices, edges}, schema, definitions}, info}` (what was discarded, the new graph info) or `{ok: false, error}` (not a layer, a read-only graph). A writing route: refused on a read-only request.",
+        "operationId": "postApiLayerReset",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workload": {
+      "get": {
+        "tags": [
+          "Optimize"
+        ],
+        "summary": "Workload statistics",
+        "description": "The workload statistics of the served graph: `{level, queries, properties, locks, jobs}` (level `off` outside a store), each row per channel with the windows `last_hour`, `last_two_days`, `last_ninety_days`. With `history` every row carries `history: [{start, count, failed, items, total_micros, max_micros}]` of that tier (an unknown tier is a 422).",
+        "operationId": "getApiWorkload",
+        "parameters": [
+          {
+            "name": "history",
+            "in": "query",
+            "required": false,
+            "description": "A tier of buckets to add: minutes, hours or days.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "minutes",
+                "hours",
+                "days"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/journal": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "System journal",
+        "description": "One page of the served graph's system journal (book page \"System Journal\"): `{records, next_after, next_before?, truncated, more, notes}`, each record `{seq, origin: {id, name}, origin_seq, time, level, source, kind, message, op?, parent?, commit?, principal?, fields}`, oldest first. Page with `after` = the previous `next_after`. With `newest_first=true` the page holds the NEWEST matching records, newest first, and `next_before`: page backwards with `before` = the previous `next_before`, follow new records with `after` = `next_after`. A bad parameter is a 422.",
+        "operationId": "getApiJournal",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Only records after this seq (the previous page's `next_after`).",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "description": "Only records before this seq (with `newest_first`: the previous page's `next_before`).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "newest_first",
+            "in": "query",
+            "required": false,
+            "description": "`true`: the newest matching records, newest first (the page then has `next_before`).",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "description": "Only this level and the more severe ones.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "error",
+                "warn",
+                "notice",
+                "info"
+              ]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "description": "Only records at or after this time: RFC 3339 with a zone, or microseconds since the Unix epoch.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "until",
+            "in": "query",
+            "required": false,
+            "description": "Only records before this time.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "description": "Only this source and the ones below it (`store` matches `store.backup`).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "description": "Only records of this kind.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "op",
+            "in": "query",
+            "required": false,
+            "description": "Only records of this operation.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "required": false,
+            "description": "Only records of this instance id (a UUID).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "At most this many records (default 1000, at most 10000).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/schema/infer": {
+      "get": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Infer a schema",
+        "description": "A schema inferred from the data (nothing stored).",
+        "operationId": "getApiSchemaInfer",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/schema/view": {
+      "post": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Views of a draft schema",
+        "description": "The schema views of the given schema with the graph's label counts, `source: \"given\"`; nothing stored.",
+        "operationId": "postApiSchemaView",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "description": "A schema (the schema format)."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/schema/set": {
+      "post": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Store a schema",
+        "description": "Stores the schema, validated against the data (422 with the violations).",
+        "operationId": "postApiSchemaSet",
+        "parameters": [
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "description": "Replaces the schema's mode.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "none"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "description": "A schema."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/schema/patch": {
+      "post": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Patch the schema",
+        "description": "Applies a JSON Merge Patch (RFC 7396) to the stored schema.",
+        "operationId": "postApiSchemaPatch",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "description": "A JSON Merge Patch."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/schema/validate": {
+      "post": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Validate a schema",
+        "description": "Validates a schema against the data; changes nothing.",
+        "operationId": "postApiSchemaValidate",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/schema/validate-patch": {
+      "post": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Validate a schema patch",
+        "description": "Validates the stored schema with a patch applied; changes nothing.",
+        "operationId": "postApiSchemaValidatePatch",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/schema/diff": {
+      "post": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Diff a schema",
+        "description": "The differences between the stored schema and the given one.",
+        "operationId": "postApiSchemaDiff",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/queries/define": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Define a saved query",
+        "description": "`{ok: true, query}` or `{ok: false, errors}` (always 200); `replaces` renames in the same commit.",
+        "operationId": "postApiQueriesDefine",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "folder": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "language": {
+                    "type": "string",
+                    "enum": [
+                      "rhai",
+                      "gql"
+                    ]
+                  },
+                  "params": {
+                    "type": "array"
+                  },
+                  "body": {
+                    "type": "string"
+                  },
+                  "replaces": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "body"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/queries/drop": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Drop a saved query",
+        "description": "`{dropped}`.",
+        "operationId": "postApiQueriesDrop",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/queries/move": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Move a saved query",
+        "description": "The moved entry.",
+        "operationId": "postApiQueriesMove",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "folder": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/catalog/export": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Export the catalog",
+        "description": "The catalog file `{\"definitions\": [..]}` (every kind).",
+        "operationId": "getApiCatalogExport",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/catalog/load": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Load a catalog file",
+        "description": "Stores a catalog file in one commit: `{loaded, graph}`. With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) a catalog with a job that writes outside the root is refused with 403 and nothing is loaded.",
+        "operationId": "postApiCatalogLoad",
+        "parameters": [
+          {
+            "name": "replace",
+            "in": "query",
+            "required": false,
+            "description": "true: drop the definitions the file does not have.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
+            }
+          },
+          "description": "A catalog file."
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "description": "With a file root (`ContextBuilder::file_root`, EXPERIMENTAL): the catalog holds a job that writes outside the root (a stored job path must be absolute and inside the root); nothing is loaded: `nothing was loaded: job '<name>' writes '<path>' (<reason>); stored job paths must be absolute, and paths must lie inside the server's file root`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/compression": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Compression rules",
+        "description": "The compression rules with their stats.",
+        "operationId": "getApiCompression",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/compression/define": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Define a compression rule",
+        "description": "`{ok: true, rule}` or `{ok: false, errors}` (always 200).",
+        "operationId": "postApiCompressionDefine",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "element": {
+                    "type": "string"
+                  },
+                  "codec": {
+                    "type": "string"
+                  },
+                  "minBytes": {
+                    "type": "integer"
+                  },
+                  "dictionary": {
+                    "type": "boolean"
+                  },
+                  "replaces": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "label",
+                  "path"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/compression/estimate": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Estimate compression",
+        "description": "What candidate rules would save on the current data; changes nothing. `{ok: true, estimate}` or `{ok: false, errors}`.",
+        "operationId": "postApiCompressionEstimate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "element": {
+                    "type": "string"
+                  },
+                  "codec": {},
+                  "minBytes": {
+                    "type": "integer"
+                  },
+                  "dictionary": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "label",
+                  "path"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/compression/drop-many": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Drop several compression rules in one commit",
+        "description": "`{dropped}`: how many; a name not stored is skipped.",
+        "operationId": "postApiCompressionDropMany",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "names"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/compression/drop": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Drop a compression rule",
+        "description": "`{dropped}`.",
+        "operationId": "postApiCompressionDrop",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/compression/recompress": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Recompress",
+        "description": "The rule's entry after a new dictionary and re-encode (422 when there is none).",
+        "operationId": "postApiCompressionRecompress",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/indexes": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Property indexes",
+        "description": "The property indexes with their stats.",
+        "operationId": "getApiIndexes",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/indexes/create": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Create a property index",
+        "description": "`{ok: true, index}` or `{ok: false, errors}` (always 200).",
+        "operationId": "postApiIndexesCreate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "element": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string"
+                  },
+                  "transform": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "label",
+                  "key"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/indexes/drop": {
+      "post": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Drop a property index",
+        "description": "`{dropped}`.",
+        "operationId": "postApiIndexesDrop",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/jobs": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Scheduled jobs",
+        "description": "`{timeZone, store, jobs}`: the system jobs, then the jobs of users, each with schedule, enabled, nextAt, last run, run counts, `scheduled`/`reason`; a user job with action, args, path and effects.",
+        "operationId": "getApiJobs",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/define": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Define a job",
+        "description": "Defines or replaces a job of a user: `{ok: true, job}` or `{ok: false, errors}` (always 200). With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) a backup job's `path` is resolved under the root (a relative path is relative to the root; `..` and symbolic links are resolved) and the job stores the resolved path; a path that leaves the root is refused in `{ok: false, errors}` (still 200).",
+        "operationId": "postApiJobsDefine",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "schedule": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "query",
+                      "checkpoint",
+                      "backup"
+                    ]
+                  },
+                  "query": {
+                    "type": "string"
+                  },
+                  "args": {
+                    "type": "object"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "timeout_ms": {
+                    "type": "integer"
+                  },
+                  "memory_limit": {
+                    "type": "integer"
+                  },
+                  "run_on": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "schedule",
+                  "action"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/jobs/drop": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Drop a job",
+        "description": "`{dropped}`.",
+        "operationId": "postApiJobsDrop",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/jobs/enable": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Switch a job",
+        "description": "Switches a job on or off: its entry.",
+        "operationId": "postApiJobsEnable",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "enabled"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/jobs/schedule": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Schedule a system job",
+        "description": "A system job's schedule (`null`: its built-in one): its entry.",
+        "operationId": "postApiJobsSchedule",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "schedule": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/jobs/run": {
+      "post": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Run a job now",
+        "description": "Runs a job now and answers when it has finished: its entry (`last` = this run). Other requests are served meanwhile; 422 while the job or another job of its type runs.",
+        "operationId": "postApiJobsRun",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/jobs/history": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Job run history",
+        "description": "`{tier, buckets}`: the job's runs per minute, hour or day.",
+        "operationId": "getApiJobsHistory",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The job's name.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tier",
+            "in": "query",
+            "required": false,
+            "description": "minutes (default), hours or days.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "minutes",
+                "hours",
+                "days"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/advise": {
+      "post": {
+        "tags": [
+          "Optimize"
+        ],
+        "summary": "Storage advice",
+        "description": "The storage advisor's recommendations (create or drop an index, add or drop a compression rule), each with evidence, cost, memory effect, impact (ordered by it), confidence and its command; `dismissed` and `applied` outcomes. Read-only. `{ok: true, advice}` or `{ok: false, error}`.",
+        "operationId": "postApiAdvise",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "everything": {
+                    "type": "boolean"
+                  },
+                  "min_filter_runs": {
+                    "type": "integer"
+                  },
+                  "min_index_elements": {
+                    "type": "integer"
+                  },
+                  "min_observed_days": {
+                    "type": "integer"
+                  },
+                  "min_compression_bytes": {
+                    "type": "integer"
+                  },
+                  "min_saving_bytes": {
+                    "type": "integer"
+                  },
+                  "min_saving_percent": {
+                    "type": "integer"
+                  },
+                  "hot_reads": {
+                    "type": "integer"
+                  },
+                  "max_estimates": {
+                    "type": "integer"
+                  },
+                  "min_dedup_saving_bytes": {
+                    "type": "integer"
+                  },
+                  "dedup_distinct_ratio": {
+                    "type": "integer"
+                  },
+                  "max_dedup_estimates": {
+                    "type": "integer"
+                  }
+                },
+                "description": "The advisor's thresholds; `{}`: the defaults, `everything: true`: every candidate."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/advise/apply": {
+      "post": {
+        "tags": [
+          "Optimize"
+        ],
+        "summary": "Apply one or several recommendations",
+        "description": "Recomputes the advice for `spec`, finds `id` and runs its catalog command (one commit): `{ok: true, id, kind, result}` or `{ok: false, error}`. With `ids` instead of `id`: applies every recommendation named in ONE commit (all new compression rules in one pass over the data), all or nothing: `{ok: true, applied: [{id, kind, title, memory_bytes}], memory_bytes}` or `{ok: false, error}`.",
+        "operationId": "postApiAdviseApply",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "ids": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Several recommendation ids, applied in one commit (instead of `id`)."
+                  },
+                  "spec": {
+                    "type": "object",
+                    "properties": {
+                      "everything": {
+                        "type": "boolean"
+                      },
+                      "min_filter_runs": {
+                        "type": "integer"
+                      },
+                      "min_index_elements": {
+                        "type": "integer"
+                      },
+                      "min_observed_days": {
+                        "type": "integer"
+                      },
+                      "min_compression_bytes": {
+                        "type": "integer"
+                      },
+                      "min_saving_bytes": {
+                        "type": "integer"
+                      },
+                      "min_saving_percent": {
+                        "type": "integer"
+                      },
+                      "hot_reads": {
+                        "type": "integer"
+                      },
+                      "max_estimates": {
+                        "type": "integer"
+                      }
+                    },
+                    "description": "The advisor's thresholds; `{}`: the defaults, `everything: true`: every candidate."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/advise/dismiss": {
+      "post": {
+        "tags": [
+          "Optimize"
+        ],
+        "summary": "Dismiss a recommendation",
+        "description": "Hides it for `days` (without: for good); kept in the store's workload sidecar. `{ok}`.",
+        "operationId": "postApiAdviseDismiss",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "days": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/advise/restore": {
+      "post": {
+        "tags": [
+          "Optimize"
+        ],
+        "summary": "Restore a recommendation",
+        "description": "Lists a dismissed recommendation again. `{ok}`.",
+        "operationId": "postApiAdviseRestore",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          }
+        }
+      }
+    },
+    "/api/export": {
+      "get": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Download the graph",
+        "description": "The graph as GraphSON (`.json`), GraphML or a packed snapshot (`gsnap`, binary).",
+        "operationId": "getApiExport",
+        "parameters": [
+          {
+            "name": "format",
+            "in": "query",
+            "required": true,
+            "description": "graphson, graphml or gsnap.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "graphson",
+                "graphml",
+                "gsnap"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file (binary for gsnap).",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/save": {
+      "post": {
+        "tags": [
+          "Files"
+        ],
+        "summary": "Save to the source file",
+        "description": "Writes the graph back to its `--graph` file (and the schema to `--schema`): `{path, format, bytes, warnings, schemaPath?, warning?}`.",
+        "operationId": "postApiSave",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/store": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Store info",
+        "description": "`{store: null}` without a store, else position, snapshots, marks, WAL, creation parameters, damage, compaction.",
+        "operationId": "getApiStore",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/store/summary": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Store info without the sizes",
+        "description": "The Store menu's first call: `{store: null}` without a store, else the answer of `GET /api/store` with `compaction`, `compactionError`, `storeBytes`, `storeBytesText`, `graphBytes` and `graphBytesText` null and `detailsPending: true`. Reads no WAL, no attic WAL, no blob, walks no graph: its cost does not grow with the history.",
+        "operationId": "getApiStoreSummary",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/store/details": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Store sizes and compaction advice",
+        "description": "The Store menu's second call: `{details: {commitSeq, compaction, compactionError, storeBytes, storeBytesText, graphBytes, graphBytesText}}`, the keys `GET /api/store/summary` leaves null.",
+        "operationId": "getApiStoreDetails",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/store/checkpoint": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Checkpoint",
+        "description": "Writes a checkpoint (422 with the diagnostic on failure; 409 without a store).",
+        "operationId": "postApiStoreCheckpoint",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/store/mark": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Mark",
+        "description": "Names the current position.",
+        "operationId": "postApiStoreMark",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/store/snapshot": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Download a snapshot",
+        "description": "A stored snapshot as `.gsnap` (no `commit`: the latest), with the store's embedding models (and their licences) unless `models=without`.",
+        "operationId": "getApiStoreSnapshot",
+        "parameters": [
+          {
+            "name": "commit",
+            "in": "query",
+            "required": false,
+            "description": "The snapshot's commit.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "models",
+            "in": "query",
+            "required": false,
+            "description": "`with` (the default) carries the store's embedding models; `without` leaves them out.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "with",
+                "without"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The file (binary for gsnap).",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/store/view": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Open a read-only view",
+        "description": "Serves the state at `target` read-only: `{view, graph}`.",
+        "operationId": "postApiStoreView",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {}
+                },
+                "required": [
+                  "target"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/store/live": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Back to the live graph",
+        "description": "Closes the view.",
+        "operationId": "postApiStoreLive",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          }
+        }
+      }
+    },
+    "/api/store/fork": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Fork",
+        "description": "Copies the state at `target` into a new store `dir`: `{fork}` (409: the directory exists). With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
+        "operationId": "postApiStoreFork",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {},
+                  "dir": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "dir"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403FileRoot"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500FileRoot"
+          }
+        }
+      }
+    },
+    "/api/store/rollback": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Roll back",
+        "description": "Rolls the store back to `target` (the undone commits go to the attic unless `delete`).",
+        "operationId": "postApiStoreRollback",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "target": {},
+                  "delete": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "target"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/store/attic/changes": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Attic changes",
+        "description": "One page of the commits of an attic entry with totals.",
+        "operationId": "getApiStoreAtticChanges",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "The attic entry.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "First commit.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "At most 500 (default 100).",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/store/attic/restore": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Restore from the attic",
+        "description": "Replays an attic entry onto the live graph.",
+        "operationId": "postApiStoreAtticRestore",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/store/attic/fork": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Fork an attic entry",
+        "description": "Copies an attic entry into a new store `dir`. With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
+        "operationId": "postApiStoreAtticFork",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "dir": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "dir"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403FileRoot"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500FileRoot"
+          }
+        }
+      }
+    },
+    "/api/store/attic/remove": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Remove an attic entry",
+        "description": "Deletes an attic entry.",
+        "operationId": "postApiStoreAtticRemove",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    },
+    "/api/store/verify": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Verify",
+        "description": "Reads and checks every file: `{verify: {ok, problems, notes, ...}}`.",
+        "operationId": "postApiStoreVerify",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/store/backup": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Back up",
+        "description": "A verified backup into `dir` (default `<store>-backup`; an existing backup takes an increment). With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
+        "operationId": "postApiStoreBackup",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dir": {
+                    "type": "string"
+                  },
+                  "full": {
+                    "type": "boolean"
+                  },
+                  "from_memory": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403FileRoot"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500FileRoot"
+          }
+        }
+      }
+    },
+    "/api/store/compaction": {
+      "get": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Compaction advice",
+        "description": "`{compaction: {recommended, reason, reclaimableBytes, ...}}`.",
+        "operationId": "getApiStoreCompaction",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          }
+        }
+      }
+    },
+    "/api/store/compact": {
+      "post": {
+        "tags": [
+          "Store"
+        ],
+        "summary": "Compact",
+        "description": "Prunes and compacts the store; 409 with `marksUnreachable` when a prune would lose marks and `dropMarks` is not true.",
+        "operationId": "postApiStoreCompact",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dropMarks": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "409": {
+            "$ref": "#/components/responses/E409Write"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "responses": {
+      "E400": {
+        "description": "A malformed request (missing body field, not JSON).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E404": {
+        "description": "Unknown endpoint, id or a disabled feature.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E409": {
+        "description": "Not possible in the server's state (no store, a read-only view, a conflict).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E422": {
+        "description": "Refused by the engine (the diagnostic in `error`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E409ReadOnlyRequest": {
+        "description": "A request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL): every route that writes is refused before anything runs, with `the graph is served read-only: writes are refused. This request has read access only: ask for write access to change the data.` (`READ_ONLY_HEADLINE`, `READ_ONLY_REQUEST_HELP`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E409Write": {
+        "description": "Not possible in the server's state (no store, a read-only view, a conflict), or a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL), refused before anything runs with `the graph is served read-only: writes are refused. This request has read access only: ask for write access to change the data.` (`READ_ONLY_HEADLINE`, `READ_ONLY_REQUEST_HELP`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E403FileRoot": {
+        "description": "With a file root (`ContextBuilder::file_root`, EXPERIMENTAL): a `dir` that resolves outside it (a relative `dir` is resolved under the root; `..` and symbolic links are resolved): `'<dir>' is outside the server's file root: paths must lie inside the server's file root (a relative path is resolved under it)`. Without a `dir` the default directory next to the store is used, unchecked.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E500FileRoot": {
+        "description": "With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) that is not an existing directory (the host's configuration): `the server's file root is not an existing directory: ask the host's operator`.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  }
+}

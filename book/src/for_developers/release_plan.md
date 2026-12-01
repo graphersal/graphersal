@@ -31,9 +31,13 @@ minor release (0.9 to 0.10) may break them, and its release notes list every bre
   EXPERIMENTAL, the DSL and the schema format.
 - EXPERIMENTAL (may change in any 0.10.x release): the `GraphStorage` trait and its associated types,
   `PersistentStorage`, `AnyGraph`, `StoreDir`, and `graphersal-storage-tests`; pin the exact version.
-- Internal: `graphersal-session`, the wasm crate's JS API, the dev server's HTTP API and its MCP tools
-  (`--server` is a development tool, bound to the loopback interface unless `--host` or a container
-  says otherwise), the experimental AI Chat.
+- Internal: `graphersal-session`, the wasm crate's JS API, the dev server's MCP tools and its
+  UI-internal HTTP endpoints (`/api/ui/...`, `openapi-ui.json`; `--server` is a development tool,
+  bound to the loopback interface unless `--host` or a container says otherwise), the experimental
+  AI Chat.
+- The public HTTP API (`/api/v1/...`, `openapi.json` and `openapi-admin.json`, from 0.11.0 on):
+  additions in any release, removals only after a deprecation window of at least two minor
+  releases ([Compatibility Policy](../compatibility.md#http-api)).
 - Internal and EXPERIMENTAL, no stability guarantees, changed in any release (a patch release
   included): `graphersal-mcp` and `graphersal-serve`, the building blocks of Graphersal's own servers;
   a crate that depends on them pins their exact versions during 0.x.
@@ -74,6 +78,15 @@ Before a version is tagged:
   green on all four platforms;
 - `cargo publish --dry-run` succeeds for every published crate, `graphersal` first, then the crates that depend on it
   (`graphersal-serve` after `crates/graphersal-serve/prepare-package.sh`, see Publishing);
+- the public HTTP API's compatibility report is reviewed: `cargo test -p graphersal-serve
+  --all-features openapi_compat` writes `target/openapi-compat-report.md` (it compares
+  `openapi.json` and `openapi-admin.json` with the snapshot of the last release in
+  `crates/graphersal-serve/openapi-released/`; it never fails, it warns); every remaining break
+  goes into the release notes with a minor version bump, every deprecation's `x-deprecated-since`
+  and `x-replacement` are set, and a removed deprecated element is at least two minor releases
+  old; then the snapshot is refreshed for the release:
+  `GRAPHERSAL_UPDATE_OPENAPI_SNAPSHOT=1 cargo test -p graphersal-serve --all-features openapi_compat`
+  (review its diff like code);
 - the version's release notes (`book/src/release_notes/`, for 0.2.0
   [Release Notes 0.2.0](../release_notes/release_notes_0.2.0.md)) describe what changed; they are the project's
   record of changes (there is no separate `CHANGELOG.md`) and the text of the GitHub Release.

@@ -1,0 +1,654 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Graphersal dev server HTTP API (EXPERIMENTAL)",
+    "version": "0.10.2",
+    "summary": "The HTTP API of `graphersal --server`: EXPERIMENTAL, may change in any release.",
+    "description": "**EXPERIMENTAL.** The HTTP API of the Graphersal development server (`graphersal --server`), the playground's engine boundary over HTTP. It may change in any release, minor or patch; pin the exact Graphersal version and read this file from the same version (the server answers it at `GET /openapi.json`, with its own version in `info.version`). The server binds the loopback interface only and has no authentication besides the optional MCP token: it is a local development tool, not a production server.\n\nConventions: answers are JSON; an error is `{\"error\": \"...\"}` with a 4xx status (422 when the engine refuses). Form-like operations (`*/define`, `*/create`, `element/*`) answer 200 with `{ok: false, errors: [{field, message, help?}]}` for refused input. A page sends `X-Graphersal-Client: <id>` with every request so the change feed can name who committed. Request bodies are JSON (`Content-Type: application/json`). The schemas below are deliberately loose (objects with the documented keys); the authoritative descriptions of every answer are the Graphersal book's pages linked from `externalDocs`.",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "x-experimental": true,
+    "x-snapshot": "Baseline of the compatibility check: the operations of Graphersal 0.10.2's single openapi.json that are public from 0.11.0 on and belong to this file (data access), unchanged (their paths as 0.10.2 served them). The endpoints that moved to the UI-internal file are left out: they were never meant as a public API."
+  },
+  "externalDocs": {
+    "description": "The dev server in the Graphersal book",
+    "url": "https://graphersal.dev/persistence/dev_server.html"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080",
+      "description": "graphersal --server --port 8080 (the default port)"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Server"
+    },
+    {
+      "name": "Graph"
+    },
+    {
+      "name": "Queries"
+    },
+    {
+      "name": "Schema"
+    },
+    {
+      "name": "Elements"
+    },
+    {
+      "name": "Catalog"
+    },
+    {
+      "name": "MCP"
+    }
+  ],
+  "paths": {
+    "/api/info": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Server info",
+        "description": "What the page needs to switch to this server: `protocol` (`graphersal/1` in every answer of every Graphersal host: the playground recognizes a host by it, never by `server`; a breaking change of this API bumps the number), `server` (the host's name: `graphersal-dev` for the CLI's dev server, `ContextBuilder::server_name`), `dev` (`true` for a development server such as the CLI's: the playground shows its DEV badge; `ContextBuilder::dev`), `version`, `saveable`, `source`, `presets` (the limits in force), `mcp` (`{endpoint, readOnly, client}` or null), `ai` (`{provider, model, readOnly, sendsDataTo, maxToolCallsPerTurn}` or null; never the key), `damageFound`, `embedders`, `readOnly` (`--read-only`, a Store the process may not write, or the host's runtime read-only toggle on (`ContextBuilder::runtime_read_only`, EXPERIMENTAL; then modifying requests answer the one refusal `the graph is served read-only: writes are refused`, the writes that are no commit with 409): every write is refused), `uiProfile` (only when the host set one: `--ui-profile`, `ContextBuilder::ui_profile`; a built-in profile name or a profile object, EXPERIMENTAL), `adminRuns` (only when the host turned the run administration on: `{tokenRequired}`, EXPERIMENTAL; `--admin-runs`, `ContextBuilder::admin_runs`: `GET /api/admin/runs`, `POST /api/admin/runs/cancel`), `apiMode` (only in allow-list mode: `\"allow-list\"`, EXPERIMENTAL; `ContextBuilder::api_allow_list`: the server then answers only `GET /api/info`, `GET /api/changes` and `POST /api/query` for its selected saved queries, every other `/api/` endpoint and `/mcp` answer 403), `mountPath` (only when the host serves this graph under a URL prefix, `ContextBuilder::mount_path`, EXPERIMENTAL: the prefix such as `/db/acme`, no trailing `/`; then `openapi` is `<mountPath>/openapi.json` and `mcp.endpoint` `<mountPath>/mcp`; the host strips the prefix before the server routes, so every path of this description is relative to it). Answered without the session. On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) `readOnly` (and the `mcp` status's `readOnly`) is `true` for that request, while the graph stays writable for other requests.",
+        "operationId": "getApiInfo",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "readOnly": {
+                      "type": "boolean",
+                      "description": "Writes are refused for this request: the server is read-only (`--read-only`, a Store the process may not write, the host's runtime read-only toggle on) or the host marked the request read-only (`Request::mark_read_only`)."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/changes": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Change feed",
+        "description": "`{version, commitSeq, recent: [{version, by, commitSeq, detail?}], view, mcp, damageFound, readOnly}` (`readOnly`: read-only now; it changes at run time with the host's runtime read-only toggle); `by` is the client of the commit (`X-Graphersal-Client` of a page, `mcp`, or `ai` with the conversation id in `detail`); when the host attaches identities to requests, a commit made under another identity than this request's (anonymous included) reads `by: \"another identity\"` without `detail`, so no other principal's page id is shown. Polled by the page to reload on changes it did not make. On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) `readOnly` (and the `mcp` status's `readOnly`) is `true` for that request, while the graph stays writable for other requests.",
+        "operationId": "getApiChanges",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "readOnly": {
+                      "type": "boolean",
+                      "description": "Writes are refused for this request: the server is read-only (`--read-only`, a Store the process may not write, the host's runtime read-only toggle on) or the host marked the request read-only (`Request::mark_read_only`)."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/cancel": {
+      "post": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Stop the page's runs",
+        "description": "Cancels the run `runId` of this page (`X-Graphersal-Client`), or without one every run of this page (queries and force-layout slices): a run still waiting for the session runs nothing, a running one stops at its next check; both are rolled back. Never cancels another page's, an MCP client's or an AI Chat turn's run; when the host attaches identities to requests, a run belongs to the identity and the page id together, so another identity (anonymous included) with the same `X-Graphersal-Client` cancels nothing. `{cancelled}`: whether such a run was found. The body is optional.",
+        "operationId": "postApiCancel",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "runId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "The page's own id of the run, as given to `POST /api/execute`."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/graph": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Graph info",
+        "description": "The served graph's info (name, counts, schema mode, catalog counts, store).",
+        "operationId": "getApiGraph",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/execute": {
+      "post": {
+        "tags": [
+          "Queries"
+        ],
+        "summary": "Run a script",
+        "description": "Runs a script (Gremlin in Rhai, `g.gql(..)` for GQL) as ONE unit (it commits when the answer is `ok`, and is rolled back otherwise). The answer is the playground's ExecuteResponse: `{ok, terminal, results | table | subgraph | text, execution: {error?, profile?}, mutated, changes, change_summary, ...}`; a failing script is reported in `execution.error` with status 200. On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) it runs under the reading authorizer: a script that would write fails with a permission error and changes nothing. The failure is reported in `execution.error` with status 200.",
+        "operationId": "postApiExecute",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "script": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "type": "object",
+                    "description": "RunOptions: display limits (`maxRows`, `maxItems`, `noLimit`, `offset`), `profile`, `profileTypes`, subgraph limits, ..."
+                  },
+                  "runId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "The page's own id of this run: `POST /api/cancel` with it cancels exactly this run."
+                  }
+                },
+                "required": [
+                  "script"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/query": {
+      "post": {
+        "tags": [
+          "Queries"
+        ],
+        "summary": "Run a saved query",
+        "description": "One run of the saved query `name` with the named arguments `params` (an object; absent or null: none), as ONE unit like `POST /api/execute` but without the display: `{ok: true, results, mutated, changes}` (`results`: every result as JSON, never cut; `changes`: `{data, schema, definitions}`) or `{ok: false, error: {message, help?, ...}, mutated, changes}` with status 200 (an unknown query, a parameter its schema refuses, a write the authorizer denies). The server binds no parameter: the caller passes every one. The playground profile API's `query(name, params)` calls it. A full server runs any saved query under the playground's authorizer; a server in allow-list mode (`GET /api/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) runs only the saved queries its host selected, under the host's access policy, and answers 403 `the saved query \"<name>\" is not offered by this server` for any other name (an unknown one included). On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) it runs under the reading authorizer: a saved query that would write fails with a permission error and changes nothing. The failure is `{ok: false, error}` with status 200.",
+        "operationId": "postApiQuery",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "params": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "The named arguments (parameter name -> value)."
+                  },
+                  "runId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "The page's own id of this run: `POST /api/cancel` with it cancels exactly this run."
+                  }
+                },
+                "required": [
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "description": "Allow-list mode: a saved query the server does not offer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/statistics": {
+      "get": {
+        "tags": [
+          "Graph"
+        ],
+        "summary": "Statistics",
+        "description": "`{statistics, memory, process, limits: {presets, defaults}}`: the graph's data counts, its memory footprint (incl. `workload_bytes`), the memory of the process beside it (`process.memory`: RSS, live heap; models; the AI Chat history with `--ai`) and the limits every query runs under.",
+        "operationId": "getApiStatistics",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/schema": {
+      "get": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Schema views",
+        "description": "The schema views of the graph (stored or inferred, per label).",
+        "operationId": "getApiSchema",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/schema/stored": {
+      "get": {
+        "tags": [
+          "Schema"
+        ],
+        "summary": "Stored schema",
+        "description": "The stored schema (`null` without one).",
+        "operationId": "getApiSchemaStored",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/element": {
+      "get": {
+        "tags": [
+          "Elements"
+        ],
+        "summary": "One element",
+        "description": "One element with its properties (the inspector); `null` when it no longer exists.",
+        "operationId": "getApiElement",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "description": "vertex or edge",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "vertex",
+                "edge"
+              ]
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "The element id.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/queries": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "Saved queries",
+        "description": "The saved queries with their params, status, writes and effects.",
+        "operationId": "getApiQueries",
+        "parameters": [
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "description": "Only this folder and below.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/api/queries/get": {
+      "get": {
+        "tags": [
+          "Catalog"
+        ],
+        "summary": "One saved query",
+        "description": "One saved query with its body, dialect and meta; `null` when there is none.",
+        "operationId": "getApiQueriesGet",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The query's name.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          }
+        }
+      }
+    },
+    "/mcp": {
+      "post": {
+        "tags": [
+          "MCP"
+        ],
+        "summary": "MCP endpoint",
+        "description": "With `--mcp`: the Model Context Protocol endpoint (Streamable HTTP, JSON answers, JSON-RPC 2.0 messages: initialize, tools/list, tools/call, resources/*). Its tools are described by `tools/list`, not here.",
+        "operationId": "postMcp",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "A JSON-RPC 2.0 request."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "401": {
+            "$ref": "#/components/responses/E401"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Liveness probe",
+        "description": "`{\"status\": \"ok\"}` while the process answers HTTP, also while the graph loads, a query runs or the server stops. Takes no lock and never waits for the session; exempt from the Host/Origin checks (it reveals nothing). `HEAD` answers the same without a body. For Kubernetes `livenessProbe` and Docker `HEALTHCHECK` (`graphersal health`).",
+        "operationId": "getHealthz",
+        "responses": {
+          "200": {
+            "description": "The process is alive.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "const": "ok"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "Readiness probe",
+        "description": "200 `{\"status\": \"ready\"}` when the graph is loaded and the server serves queries; 503 `{\"status\": \"loading\"}` while the graph or Store loads (every other endpoint answers 503 then), 503 `{\"status\": \"stopping\"}` after SIGINT/SIGTERM. Takes no lock and never waits for the session; exempt from the Host/Origin checks. `HEAD` answers the same without a body. For Kubernetes `readinessProbe` (`graphersal health --ready`).",
+        "operationId": "getReadyz",
+        "responses": {
+          "200": {
+            "description": "Ready.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "const": "ready"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Loading or stopping.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "loading",
+                        "stopping"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "This description",
+        "description": "The OpenAPI description of this API (also at `/api/openapi.json`), with this server's version.",
+        "operationId": "getOpenapiJson",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "tags": [
+          "Server"
+        ],
+        "summary": "This description (under /api)",
+        "description": "The same as `/openapi.json`.",
+        "operationId": "openapiUnderApi",
+        "responses": {
+          "200": {
+            "description": "JSON answer.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    },
+    "responses": {
+      "E400": {
+        "description": "A malformed request (missing body field, not JSON).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E401": {
+        "description": "A missing or wrong MCP token.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "E404": {
+        "description": "Unknown endpoint, id or a disabled feature.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  }
+}

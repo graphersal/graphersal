@@ -194,6 +194,41 @@ function asJson(value) {
   return typeof value === 'string' ? value : JSON.stringify(value);
 }
 
+/**
+ * The endpoints only Graphersal's own UI uses (graphersal-serve `api/version.rs` `class_of`,
+ * `openapi-ui.json`): served under `api/ui/`; every other endpoint is public, under `api/v1/`.
+ * The AI Chat's `ai/...` endpoints are UI endpoints too.
+ */
+export const UI_ENDPOINTS = Object.freeze(new Set([
+  'graph-view', 'graph-filter-query', 'neighbourhood', 'sample', 'meta-graph', 'layout',
+  'layout/step', 'layout/cancel', 'completions', 'token-values', 'element/edit',
+  'element/update', 'element/labels', 'element/create', 'element/delete', 'queries/preview',
+  'queries/call-text',
+]));
+
+/**
+ * Whether a host serves the versioned paths: its `GET /api/info` names them (`apiPaths.v1`, from
+ * graphersal-serve 0.11 on). A host without them is spoken to on the unversioned `api/...` paths.
+ * @param {*} info
+ */
+export function servesVersionedPaths(info) {
+  return !!info && typeof info === 'object' && !!info.apiPaths && typeof info.apiPaths.v1 === 'string';
+}
+
+/**
+ * The request path of an engine call relative to `api/`: `endpoint` (with its query, e.g.
+ * `graph-view?maxNodes=3`) under `v1/` (public) or `ui/` (UI-internal) when `versioned`, else
+ * unchanged (the unversioned paths of an older host).
+ * @param {string} endpoint
+ * @param {boolean} versioned
+ */
+export function apiPath(endpoint, versioned) {
+  if (!versioned) return endpoint;
+  const name = endpoint.split('?')[0];
+  const ui = UI_ENDPOINTS.has(name) || name === 'ai' || name.startsWith('ai/');
+  return (ui ? 'ui/' : 'v1/') + endpoint;
+}
+
 /** A layout status of the server with its `positions` array as a Float32Array. */
 export function withPositions(status) {
   if (status && Array.isArray(status.positions)) status.positions = Float32Array.from(status.positions);
@@ -217,12 +252,19 @@ export class HttpEngine extends Engine {
       ? hostHeaders({ headers: options.headers }).headers
       : readHostHeaders();
     this.serverInfo = info;
+    /** The host serves `api/v1/` and `api/ui/` (`servesVersionedPaths`); else the old paths. */
+    this.versioned = servesVersionedPaths(info);
     this.graph = null;
     this.stopRequested = false;
     /** This page's id in the server's change feed. */
     this.clientId = options.clientId || newClientId();
     /** The page's location for `loginRedirect` (tests pass a fake; default the page's). */
     this.location = options.location || globalThis.location;
+  }
+
+  /** The URL of the engine call `endpoint` (relative to `api/`, query included): `apiPath`. */
+  url(endpoint) {
+    return new URL(apiPath(endpoint, this.versioned), this.base);
   }
 
   /** On a 401 naming a login page: goes there (`loginRedirect`); the target or null. */
@@ -247,6 +289,8 @@ export class HttpEngine extends Engine {
       ? hostHeaders({ headers: options.headers }).headers
       : readHostHeaders();
     try {
+      // `GET /api/info` is the version-neutral discovery endpoint (never deprecated): it says
+      // whether the host serves the versioned paths (`apiPaths`, `servesVersionedPaths`).
       const url = new URL('api/info', options.base || DEFAULT_BASE);
       const r = await fetchImpl(url, { cache: 'no-store', headers: { ...headers, Accept: 'application/json' } });
       if (r.status === 401) {
@@ -300,7 +344,7 @@ export class HttpEngine extends Engine {
     }
     let r;
     try {
-      r = await this.fetch(new URL(path, this.base), init);
+      r = await this.fetch(this.url(path), init);
     } catch (err) {
       throw new Error(`The dev server is not reachable (${err && err.message ? err.message : err}); is graphersal --server still running?`);
     }
@@ -432,7 +476,7 @@ export class HttpEngine extends Engine {
   async requestBytes(path) {
     let r;
     try {
-      r = await this.fetch(new URL(path, this.base), { method: 'GET', cache: 'no-store', headers: { ...this.hostHeaders } });
+      r = await this.fetch(this.url(path), { method: 'GET', cache: 'no-store', headers: { ...this.hostHeaders } });
     } catch (err) {
       throw new Error(`The dev server is not reachable (${err && err.message ? err.message : err}); is graphersal --server still running?`);
     }
@@ -492,7 +536,7 @@ export class HttpEngine extends Engine {
   snapshotUrl(commit, withModels = true) {
     if (Object.keys(this.hostHeaders).length) return null;
     const without = withModels ? '' : '&models=without';
-    return new URL(`store/snapshot?commit=${encodeURIComponent(String(commit))}${without}`, this.base).href;
+    return this.url(`store/snapshot?commit=${encodeURIComponent(String(commit))}${without}`).href;
   }
 
   /**
@@ -640,7 +684,7 @@ export class HttpEngine extends Engine {
   async saveCatalog() {
     let r;
     try {
-      r = await this.fetch(new URL('catalog/export', this.base), { method: 'GET', cache: 'no-store', headers: this.headers() });
+      r = await this.fetch(this.url('catalog/export'), { method: 'GET', cache: 'no-store', headers: this.headers() });
     } catch (err) {
       throw new Error(`The dev server is not reachable (${err && err.message ? err.message : err}); is graphersal --server still running?`);
     }

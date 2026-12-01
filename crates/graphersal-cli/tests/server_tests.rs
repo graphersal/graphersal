@@ -7270,24 +7270,34 @@ fn several_recommendations_are_applied_at_once_over_http_and_mcp() {
     );
 }
 
-/// The OpenAPI description (`openapi.json`, EXPERIMENTAL) is answered at `/openapi.json` and
-/// `/api/openapi.json` with the binary's version, carries the same version in the file, describes
-/// every route of the router (read from its source), and every operation it describes is routed.
+/// The OpenAPI descriptions (`openapi.json`, `openapi-admin.json`, `openapi-ui.json`,
+/// EXPERIMENTAL) are answered with the binary's version (`openapi.json` at `/openapi.json` and
+/// `/api/openapi.json`), carry the same version in the files, describe together every route of
+/// the router (read from its source), and every operation they describe is routed.
 #[test]
 fn the_openapi_description_matches_the_router() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let file: Value = serde_json::from_str(
-        &std::fs::read_to_string(manifest.join("../graphersal-serve/openapi.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(file["info"]["version"], env!("CARGO_PKG_VERSION"));
-    assert!(
-        file["info"]["title"]
-            .as_str()
-            .unwrap()
-            .contains("EXPERIMENTAL")
-    );
-    assert_eq!(file["info"]["x-experimental"], true);
+    // The union of the three files (graphersal-serve's tests check that each path is in one).
+    let mut file = serde_json::json!({ "paths": {} });
+    for name in ["openapi.json", "openapi-admin.json", "openapi-ui.json"] {
+        let spec: Value = serde_json::from_str(
+            &std::fs::read_to_string(manifest.join("../graphersal-serve").join(name)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(spec["info"]["version"], env!("CARGO_PKG_VERSION"), "{name}");
+        assert_eq!(spec["info"]["x-experimental"], true, "{name}");
+        if name == "openapi.json" {
+            assert!(
+                spec["info"]["title"]
+                    .as_str()
+                    .unwrap()
+                    .contains("EXPERIMENTAL")
+            );
+        }
+        for (path, item) in spec["paths"].as_object().unwrap() {
+            file["paths"][path] = item.clone();
+        }
+    }
     let described = |method: &str, path: &str| file["paths"][path].get(method).is_some();
 
     // Every route of the router's source is described.
