@@ -536,9 +536,19 @@ Restored data.zip into restored/: it is the live store
 graphersal store export <DIR> <FILE.gsnap> [--commit <N>] [--without-models]
 ```
 
-Writes the latest stored snapshot (or the one at commit `N`, which must be a snapshot's commit:
-`store list`) as one packed file (`Exported the snapshot at commit 3 to data.gsnap.`). Load it
-with `--graph FILE.gsnap`, `store create --from FILE.gsnap`, or the playground.
+Writes the store's latest state as one packed file (`Exported the snapshot at commit 3 to
+data.gsnap.`): the newest snapshot, with the commits of the WAL after it merged in. Without
+such commits the snapshot's files are copied; with them the merge of a
+[checkpoint](store_checkpoints.md#how-a-checkpoint-is-written) is written into the file instead
+of the store: the segments no commit touched are copied, the others encoded, without loading the
+graph (memory grows with what the commits touched) and without changing the store. With
+`--commit N` (a snapshot's commit: `store list`) it writes that stored snapshot as it is. Load
+the file with `--graph FILE.gsnap`, `store create --from FILE.gsnap`, or the playground.
+
+The export reads the store's files, also while a server has it open (then it takes what is
+written to the WAL so far). The commits after the newest snapshot of a LAYER store are merged
+only over its base: its export refuses (exit 1) until a checkpoint with `--base` has written them
+into a snapshot; `store materialize` writes its whole graph.
 
 The file carries the store's [embedding models](store_models.md) with their cards and licences
 (listed after the first line, one section per model) as blobs, unless `--without-models` (the definitions stay; the

@@ -129,12 +129,12 @@ fn the_identity_is_stable_across_loads_of_one_commit() {
         LayerBase::from_store_read_only(&dir, RecoveryTarget::CommitSeq(identity.commit_seq()))
             .unwrap();
     assert_eq!(pinned.base_ref(), Some(&identity));
-    // An export now copies the newest snapshot, still the old commit (the new one is only in
-    // the WAL): checkpoint first to export the latest commit.
-    let stale = temp.join("stale.gsnap");
-    export(&dir, &stale);
-    let (stale, _) = LayerBase::from_snapshot_file(&stale, &ReadOptions::new()).unwrap();
-    assert_eq!(stale.base_ref(), Some(&identity));
+    // An export is of the latest commit, also while it is only in the WAL (merged into the
+    // file); after a checkpoint it is the same base.
+    let merged = temp.join("merged.gsnap");
+    export(&dir, &merged);
+    let (merged, _) = LayerBase::from_snapshot_file(&merged, &ReadOptions::new()).unwrap();
+    assert_eq!(merged.base_ref(), Some(&moved));
     let store = Store::open(&dir, StoreOptions::new()).unwrap();
     store.checkpoint(None).unwrap();
     store.close().unwrap();

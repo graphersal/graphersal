@@ -1599,10 +1599,15 @@ impl<S: PersistentStorage + Default> Store<S> {
         self.core.info(BlobCount::Listing)
     }
 
-    /// Writes the packed snapshot (`.gsnap`) of the stored snapshot at `commit_seq` (`None`:
-    /// the latest) to `writer` by copying its files, without any graph lock. Waits while a rollback
-    /// or an attic change moves files; while it runs (a slow `writer` included) they and a prune
-    /// are refused.
+    /// Writes a packed snapshot (`.gsnap`) to `writer`, without any graph lock: with
+    /// `commit_seq`, the stored snapshot at that commit, copied; with `None`, the store's latest
+    /// durable state: the newest snapshot, copied when no commit follows it, else with the
+    /// commits of the WAL after it merged in as a checkpoint merges them (format spec 8, 12.3:
+    /// untouched segments copied, touched ones encoded, memory proportional to what the commits
+    /// touched; nothing is written into the store). A layer store whose WAL holds commits after
+    /// its newest snapshot refuses with [`StoreFailure::LayerStore`]: they are merged only over
+    /// its base (checkpoint it first). Waits while a rollback or an attic change moves files;
+    /// while it runs (a slow `writer` included) they and a prune are refused.
     pub fn export_packed(
         &self,
         commit_seq: Option<u64>,
@@ -1739,7 +1744,11 @@ impl<S: PersistentStorage + Default> Store<S> {
 
     /// Branches the state at `target` into a NEW store in `new_dir` (format spec 12.5): a new
     /// lineage id with this store's as parent, its first snapshot at the target. This store is
-    /// not changed. Marks are not carried (the new lineage starts without any):
+    /// not changed. The snapshot is written from the files without loading the graph: the
+    /// newest snapshot at or before the target with the commits after it up to the target
+    /// merged in (format spec 12.3; untouched segments copied with the new lineage in their
+    /// headers, touched ones encoded; a layer store loads its layer over the base). Marks are
+    /// not carried (the new lineage starts without any):
     /// [`ForkReport::marks_not_carried`] lists the ones of the forked history. Waits while a
     /// rollback or an attic change moves files; while it runs they and a prune are refused.
     pub fn fork(
@@ -2440,12 +2449,7 @@ impl ForkSource<'_> {
         let marks_not_carried = marks(self.dir, branched_at)?;
         let parent_id = graph.graph_id();
         graph.set_graph_id(crate::value::uuid::new_v7())?;
-        let mut lineage = vec![LineageEntry {
-            graph_id: graph.graph_id(),
-            branched_at,
-            time: now(),
-        }];
-        lineage.extend(self.parent.lineage.iter().copied());
+        let lineage = self.lineage(graph.graph_id(), branched_at);
         let existed = self.new_dir.exists();
         StoreCore::create_lineage(
             self.new_dir,
@@ -2456,6 +2460,52 @@ impl ForkSource<'_> {
             (self.created, Some((self.parent.store_id, branched_at))),
         )?;
         drop(graph);
+        self.finish(existed, marks_not_carried, layer)
+    }
+
+    /// [`ForkSource::write`] of a whole-graph state built by the merge from the source's files
+    /// ([`merge::ForkMerge`]): the same new store, its snapshot written without the graph.
+    fn write_merged(
+        &self,
+        merged: &merge::ForkMerge,
+        marks: impl FnOnce(&DirPath, u64) -> Result<Vec<Mark>, PersistError>,
+    ) -> Result<ForkReport, PersistError> {
+        let (parent_id, branched_at) = merged.position();
+        let marks_not_carried = marks(self.dir, branched_at)?;
+        let graph_id = crate::value::uuid::new_v7();
+        let lineage = self.lineage(graph_id, branched_at);
+        let existed = self.new_dir.exists();
+        StoreCore::create_lineage_with(
+            self.new_dir,
+            (graph_id, branched_at),
+            lineage,
+            WriteOptions::new().with_parent(parent_id, branched_at),
+            self.options,
+            (self.created, Some((self.parent.store_id, branched_at))),
+            |tmp, write| merged.write(self.dir, tmp, graph_id, write).map(|_| ()),
+        )?;
+        self.finish(existed, marks_not_carried, false)
+    }
+
+    /// The new store's lineage chain: `graph_id`, branched at `branched_at` now, then the
+    /// parent's chain.
+    fn lineage(&self, graph_id: u128, branched_at: u64) -> Vec<LineageEntry> {
+        let mut lineage = vec![LineageEntry {
+            graph_id,
+            branched_at,
+            time: now(),
+        }];
+        lineage.extend(self.parent.lineage.iter().copied());
+        lineage
+    }
+
+    /// After the new store's snapshot and `GRAPH`: its models and blobs carried, the report.
+    fn finish(
+        &self,
+        existed: bool,
+        marks_not_carried: Vec<Mark>,
+        layer: bool,
+    ) -> Result<ForkReport, PersistError> {
         models::carry_into_new(self.dir, self.new_dir, existed)?;
         let (blobs, blobs_not_carried) =
             blobs::carry_state_as(self.dir, self.new_dir, false, layer)
@@ -2661,6 +2711,29 @@ impl StoreCore {
         options: &StoreOptions,
         created: (&str, Option<(u128, u64)>),
     ) -> Result<(), PersistError> {
+        Self::create_lineage_with(
+            dir,
+            (graph.graph_id(), graph.last_commit_seq()?),
+            lineage,
+            write,
+            options,
+            created,
+            |tmp, write| write_graph_snapshot(tmp, graph, write).map(|_| ()),
+        )
+    }
+
+    /// [`StoreCore::create_lineage`] whose first snapshot (lineage `graph_id`, at commit
+    /// `commit_seq`) `snapshot` writes into the temporary snapshot directory it is given, with
+    /// the write options of the new store.
+    fn create_lineage_with(
+        dir: &DirPath,
+        (graph_id, commit_seq): (u128, u64),
+        lineage: Vec<LineageEntry>,
+        write: WriteOptions,
+        options: &StoreOptions,
+        created: (&str, Option<(u128, u64)>),
+        snapshot: impl FnOnce(&DirPath, &WriteOptions) -> Result<(), PersistError>,
+    ) -> Result<(), PersistError> {
         let existed = dir.exists();
         prepare_new_dir(dir)?;
         let result = (|| {
@@ -2668,9 +2741,9 @@ impl StoreCore {
                 .with_codec(options.codec)
                 .with_chunk_bytes(options.chunk_bytes)
                 .with_segment_bytes(options.snapshot_segment_bytes);
-            let snapshot = NewSnapshotDir::begin(dir, graph.last_commit_seq()?)?;
-            write_graph_snapshot(snapshot.tmp(), graph, &write)?;
-            snapshot.finish()?;
+            let new_snapshot = NewSnapshotDir::begin(dir, commit_seq)?;
+            snapshot(new_snapshot.tmp(), &write)?;
+            new_snapshot.finish()?;
             // The journal's first record before GRAPH (best effort): a store whose GRAPH is
             // written is complete.
             system_journal::record_created(
@@ -2684,7 +2757,7 @@ impl StoreCore {
                 &GraphFile {
                     version: STORE_VERSION,
                     clean: true,
-                    graph_id: graph.graph_id(),
+                    graph_id,
                     created_at: now(),
                     chunk_bytes: options.chunk_bytes,
                     flags: 0,
@@ -3515,7 +3588,27 @@ impl StoreCore {
     ) -> Result<SnapshotInfo, PersistError> {
         let _quiet = self.shared.operations.read();
         let _pin = self.pin_files("export the snapshot")?;
-        export_packed_from(&self.shared.dir, commit_seq, writer, models)
+        // The latest state is the durable one: what a later commit adds is not exported.
+        let live = match commit_seq {
+            Some(_) => None,
+            None => Some(LiveExport {
+                graph_file: self
+                    .shared
+                    .graph_file
+                    .lock()
+                    .map_err(|_| {
+                        PersistError::store(
+                            "export the snapshot",
+                            StoreFailure::LockPoisoned,
+                            "a store lock is poisoned",
+                        )
+                    })?
+                    .clone(),
+                durable: self.shared.durable.position(),
+                options: &self.shared.options,
+            }),
+        };
+        export_packed_from(&self.shared.dir, commit_seq, writer, models, live)
     }
 
     pub fn fork(
@@ -3566,7 +3659,12 @@ impl StoreCore {
                 marks_up_to,
                 true,
             ),
-            None => forked.write(plan.run()?.graph, marks_up_to, false),
+            // A whole-graph store: the fork's snapshot is merged from the files, without
+            // loading the graph (a layer snapshot or an unknown critical segment kind: loaded).
+            None => match merge::ForkMerge::prepare(&plan)? {
+                Some(merged) => forked.write_merged(&merged, marks_up_to),
+                None => forked.write(plan.run()?.graph, marks_up_to, false),
+            },
         }
     }
 
@@ -6348,12 +6446,70 @@ pub(super) fn layer_base_in(dir: &DirPath) -> Result<Option<crate::graph::BaseRe
     super::layer::layer_row(&read_manifest(&path)?.1.segments)
 }
 
+/// What an export of an open store's latest state reads: its `GRAPH`, its durable end (the WAL
+/// is read up to it, never beyond) and its options.
+struct LiveExport<'a> {
+    graph_file: GraphFile,
+    durable: DurablePosition,
+    options: &'a StoreOptions,
+}
+
+/// Writes the packed snapshot of the store in `dir` (format spec 8): at `commit_seq`, the stored
+/// snapshot there, copied; `None`, the latest state, which is the newest snapshot copied when no
+/// commit follows it, else that snapshot with the commits of the WAL after it merged in
+/// ([`merge::merge_packed`]; `live` for an open store, else its files are read as a closed
+/// store's). A layer store whose WAL holds commits after its newest snapshot is refused: they
+/// are merged only over its base.
 fn export_packed_from(
     dir: &DirPath,
     commit_seq: Option<u64>,
     mut writer: impl std::io::Write,
     models: ModelCopy,
+    live: Option<LiveExport<'_>>,
 ) -> Result<SnapshotInfo, PersistError> {
+    if commit_seq.is_none() {
+        let defaults = StoreOptions::new();
+        let (graph_file, durable, options) = match live {
+            Some(live) => (live.graph_file, Some(live.durable), live.options),
+            None => (read_graph_file(dir)?.file, None, &defaults),
+        };
+        let write = checkpoint_write_options(options, graph_file.chunk_bytes, "");
+        let request = merge::MergeRequest {
+            dir,
+            graph_file: &graph_file,
+            durable,
+            write: &write,
+            read: &options.read,
+            max_wal_bytes: u64::MAX,
+        };
+        let mut extras = |manifest: &super::manifest::Manifest| match models {
+            ModelCopy::Include => {
+                let mut files = models::packed_files(dir)?.0;
+                files.extend(blobs::packed_files_of(dir, &manifest.blobs)?);
+                Ok(files)
+            }
+            ModelCopy::Exclude => Ok(Vec::new()),
+        };
+        match merge::merge_packed(&request, &mut writer, &mut extras)? {
+            merge::PackedMerge::Written(info) => return Ok(*info),
+            // The newest snapshot is the latest state: copied below (no snapshot: refused there).
+            merge::PackedMerge::Current | merge::PackedMerge::NoBase => {}
+            merge::PackedMerge::Layer { commits } => {
+                return Err(PersistError::store(
+                    "export the snapshot",
+                    StoreFailure::LayerStore,
+                    format!(
+                        "the layer store {} holds {commits} commit(s) after its newest snapshot, \
+                         which are merged only over its base: write a checkpoint over the base \
+                         first (Store::checkpoint_layer_dir, `graphersal store checkpoint <dir> \
+                         --base <source>`) and export again, or write the whole graph without \
+                         its base (`graphersal store materialize`)",
+                        dir.display()
+                    ),
+                ));
+            }
+        }
+    }
     let snapshots = list_snapshots(dir)?;
     let found = match commit_seq {
         None => snapshots.last(),
@@ -6389,7 +6545,9 @@ fn export_packed_from(
 }
 
 impl Store {
-    /// [`Store::export_packed`] of the store in `dir`, without a lock.
+    /// [`Store::export_packed`] of the store in `dir`, without a lock. Its latest state is what
+    /// its files hold: a WAL is read to its end (a torn last record ignored, a recorded cut
+    /// honoured), also while another process writes it.
     pub fn export_packed_dir(
         dir: impl IntoStoreDir,
         commit_seq: Option<u64>,
@@ -6398,7 +6556,7 @@ impl Store {
         let dir = DirPath::root(dir.into_store_dir());
         // A layer store too (format spec 7.5): its snapshot is a layer snapshot.
         files::refuse_other_version_as(&dir, files::StoreKind::Either)?;
-        export_packed_from(&dir, commit_seq, writer, ModelCopy::Include)
+        export_packed_from(&dir, commit_seq, writer, ModelCopy::Include, None)
     }
 
     /// [`Store::export_packed_with`] of the store in `dir`, without a lock.
@@ -6411,7 +6569,7 @@ impl Store {
         let dir = DirPath::root(dir.into_store_dir());
         // A layer store too (format spec 7.5): its snapshot is a layer snapshot.
         files::refuse_other_version_as(&dir, files::StoreKind::Either)?;
-        export_packed_from(&dir, commit_seq, writer, models)
+        export_packed_from(&dir, commit_seq, writer, models, None)
     }
 
     /// [`Store::models`] of the store in `dir`, without a lock: the models of the latest

@@ -811,8 +811,9 @@ impl Store {
         Ok(report.commit_seq)
     }
 
-    /// ``store.export(path, *, commit_seq=None, without_models=False)``: writes the latest
-    /// stored snapshot (or the one at ``commit_seq``) as one packed file (``.gsnap``), with the
+    /// ``store.export(path, *, commit_seq=None, without_models=False)``: writes the store's
+    /// latest state (the newest snapshot with the commits of the WAL after it merged in), or
+    /// the stored snapshot at ``commit_seq``, as one packed file (``.gsnap``), with the
     /// store's embedding models and their licences unless ``without_models=True``. Returns
     /// ``{"commit_seq", "models": [identity]}`` (the models the file carries).
     #[pyo3(signature = (path, *, commit_seq=None, without_models=false))]

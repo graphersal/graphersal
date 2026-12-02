@@ -1033,6 +1033,11 @@ trailer = CRC-32C u32 of every byte before it, from the magic on
 | 5 | a named extra file: `name string` followed by the file's bytes; the file of a segment-table row of another kind (7.5), `name` = the row's path (a blob, a model file, the layer file of a layer snapshot) |
 | 0, 6..255 | invalid |
 
+A packed snapshot exported from a store is its latest state: a writer MUST NOT export the newest
+snapshot alone while the WAL holds commits after it (the export of a snapshot named by its
+commit is that snapshot). *Informative:* the reference implementation merges those commits
+into the stream as a checkpoint merges them (12.3), the untouched segments copied as they are.
+
 A packed snapshot exported from a store carries the store's embedding models (4.5) unless the
 export leaves them out: each model file is a segment-table row of kind 3 (7.5) after the
 snapshot's own rows, so a named extra file (section kind 5), each model's manifest after its
@@ -1515,7 +1520,11 @@ nothing is removed.
 
 - **Fork**: load the target (12.1) and write it as a new store: one snapshot (with the catalog,
   6.3), a new `graph_id`, the manifest's parent fields set, the chain `[new id, branched at
-  target, time]` + the source's chain. Marks are not copied.
+  target, time]` + the source's chain. Marks are not copied. *Informative:* the reference
+  implementation builds that snapshot with the merge of 12.3 (the newest snapshot at or before
+  the target and the WAL after it up to the target) instead of loading the graph; an untouched
+  segment is copied with the new `graph_id` in its header (7.1) and the header's CRC rewritten,
+  its chunks and footer unchanged.
 - **In-place rollback** (`move` or `delete`), under `INTENT` `rollback` (11.1): everything after
   the target (later snapshots, the WAL after it; the segment holding the target is split) moves
   into an attic entry or is deleted; the store continues as a new lineage in the same root.

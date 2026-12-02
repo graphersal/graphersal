@@ -69,7 +69,9 @@ Indexes and statistics are not stored: they are rebuilt during the load.
   seek (a pipe, a socket, a download). The price is encoding the graph twice.
 - A store imports a packed snapshot (`Store::create_from_packed`, `graphersal store create
   --from x.gsnap`) by copying it section by section into its snapshot directory, and exports one
-  (`export_packed`) by streaming the files: neither holds the snapshot in memory.
+  (`export_packed`) by streaming the files: neither holds the snapshot in memory. The export of
+  the latest state merges the commits of the WAL after the newest snapshot into the stream (the
+  untouched segments copied, the touched ones encoded), without loading the graph.
 
 ## Reading
 
@@ -97,7 +99,7 @@ Indexes and statistics are not stored: they are rebuilt during the load.
 ```bash
 graphersal -e 'g.export_snapshot("m.gsnap")'          # Exported a snapshot to m.gsnap (6 vertices, 6 edges, commit 0)
 graphersal --graph m.gsnap -e 'g.v().count().next()'  # 6
-graphersal store export data/ data.gsnap              # a Store's latest snapshot as a .gsnap
+graphersal store export data/ data.gsnap              # a Store's latest state as a .gsnap
 graphersal store create data2/ --from data.gsnap      # a new Store from a .gsnap
 ```
 
