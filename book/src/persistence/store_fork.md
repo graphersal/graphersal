@@ -32,6 +32,12 @@ data/ is unchanged; to undo the fork, delete the directory branch/.
 ```
 
 - The target is any [point in time](store_point_in_time.md); without one, the latest state.
+- The fork is written from the source's files, without loading the graph: the newest snapshot
+  at or before the target with the commits after it up to the target merged in, as a
+  [checkpoint](store_checkpoints.md#how-a-checkpoint-is-written) merges them. The segments no
+  commit touched are copied byte for byte, only their header naming the new lineage; the
+  touched ones are encoded. Memory grows with what those commits touched, not with the graph.
+  (A layer store's fork loads the layer over its base.)
 - The new store has **a new lineage id** that records its parent and the commit it branched at
   (`graphersal store info branch/` shows `parent` and `branched at`), one snapshot at the
   target, and an empty WAL. It keeps the source's chunk size and damage policy, but it is

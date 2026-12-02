@@ -242,7 +242,7 @@ graphersal store backup data/ data.zip --zip         # a full backup as one ZIP 
 graphersal store backup data/ data.zip --zip --without-models   # ... without the embedding models
 # every backup checks every checksum in the store and in the copy; damage stops it (repair the STORE)
 # a damaged store open in the dev server: Store menu > Back up from memory (POST /api/store/backup {"from_memory": true})
-graphersal store export data/ data.gsnap             # the latest snapshot as a .gsnap (--commit N: another)
+graphersal store export data/ data.gsnap             # the latest state as a .gsnap (--commit N: a stored snapshot)
 graphersal store export data/ data.gsnap --without-models   # ... without the store's embedding models
 graphersal store models data/                        # the embedding models the store keeps, with licences
 graphersal store models default data/ <repo>         # the default model (--none clears it; a commit)

@@ -1408,8 +1408,17 @@ pub(crate) fn packed_files(
     snapshot: &DirPath,
 ) -> Result<Vec<super::models::PackedModelFile>, PersistError> {
     let (_, manifest) = super::snapshot_dir::read_manifest(snapshot)?;
+    packed_files_of(root, &manifest.blobs)
+}
+
+/// [`packed_files`] of a snapshot's blob table `table` (a merged export's, known before its
+/// manifest is written).
+pub(crate) fn packed_files_of(
+    root: &DirPath,
+    table: &[(BlobRef, u64)],
+) -> Result<Vec<super::models::PackedModelFile>, PersistError> {
     let mut out = Vec::new();
-    for (blob, _) in &manifest.blobs {
+    for (blob, _) in table {
         // A newer version's algorithm is carried by name too (checked by length and CRC-32C).
         check_blob(root, blob, false)
             .map_err(|err| err.into_persist("export the snapshot", blob))?;

@@ -78,6 +78,7 @@ mod error_diagnostics_tests;
 mod error_handling_tests;
 mod execute_tests;
 mod execution_policy_tests;
+mod export_fork_merge_tests;
 mod expression_depth_tests;
 mod fake_tests;
 mod file_tree_sample_tests;

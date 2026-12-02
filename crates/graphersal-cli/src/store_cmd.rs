@@ -359,7 +359,8 @@ pub fn command_help(command: &str) -> Option<String> {
         ),
         "export" => (
             "graphersal store export <DIR> <FILE.gsnap> [--commit <N>] [--without-models]",
-            "Writes the latest stored snapshot (or the one at commit N) as one packed file;\n\
+            "Writes the store's latest state (its newest snapshot with the commits of the WAL\n\
+             after it merged in; --commit N: the stored snapshot at commit N) as one packed file;\n\
              load it with --graph FILE.gsnap or the playground's start page. The store's\n\
              embedding models travel with it (with their cards and licences; listed in the\n\
              report): who hands the file on redistributes them. --without-models leaves them\n\

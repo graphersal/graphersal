@@ -57,12 +57,15 @@ use super::super::segment::{
     VertexRecord, decode_edge_chunk, decode_vertex_chunk, header_version,
 };
 use super::super::snapshot::{
-    ReadOptions, SnapshotInfo, WriteOptions, check_ids, read_segment_stream, restore_definitions,
+    PACKED_MAGIC, ReadOptions, SECTION_EXTRA_FILE, SECTION_MANIFEST, SECTION_SCHEMA, SnapshotInfo,
+    WriteOptions, check_ids, extra_file_prefix, read_segment_stream, restore_definitions,
+    section_kind,
 };
 use super::super::wal::{JournalReader, JournalRecord};
 use super::files::{
     DirPath, GraphFile, list_snapshots, list_wal, read_bounded, snapshot_name, wal_after,
 };
+use super::models::{PackedModelFile, PackedSource};
 use super::snapshot_dir::{
     MANIFEST_FILE, NewFile, NewSnapshotDir, SCHEMA_FILE, read_manifest, segment_path, write_file,
 };
@@ -364,28 +367,87 @@ pub(super) fn merge_checkpoint(request: &MergeRequest<'_>) -> Result<Merged, Per
         ));
     }
 
-    // 2. Context.
-    let delta = context(&base, &touched, depth)?;
+    // 2. Context, 3. Replay.
+    let delta = replay_latest(request, &base, &journals, &touched, target, depth)?;
 
-    // 3. Replay.
-    let mut recovery = Recovery::new()
-        .start_graph(delta)
-        .verify_before_images()
-        .options({
-            let mut read = request.read.clone();
-            read.operation = Some(CHECKPOINT_OPERATION);
-            read
-        })
-        .chain(request.graph_file.chain())
+    // 4. Merge.
+    let mut stats = MergeStats {
+        base_commit_seq: base_seq,
+        commits: touched.commits,
+        wal_bytes,
+        touched_vertices: touched.vertices.len(),
+        touched_edges: touched.edges.len(),
+        delta_bytes: crate::graph::memory::compute(&delta).total_bytes(),
+        ..MergeStats::default()
+    };
+    let previous = Previous::of(&snapshots);
+    let snapshot = NewSnapshotDir::begin(dir, target)?;
+    let inputs = Inputs {
+        dir,
+        base: &base,
+        previous: previous.as_ref(),
+        touched: &touched,
+        delta: &delta,
+        graph_id: delta.graph_id(),
+    };
+    let plan = plan_merged(
+        &inputs,
+        request.write,
+        depth,
+        Unchanged::Checkpoint,
+        &mut stats,
+    )?;
+    let info = emit_dir(
+        plan,
+        &inputs,
+        request.write,
+        depth,
+        snapshot.tmp(),
+        &mut stats,
+    )?;
+    let (_, mut written) = snapshot.finish()?;
+    written.meta.clear();
+    debug_assert_eq!(written.commit_seq, info.commit_seq);
+    tracing::debug!(
+        "merge checkpoint at commit {target}: {} commits onto snapshot {base_seq}, {} segments \
+         reused, {} copied ({} bytes), {} rewritten into {}",
+        stats.commits,
+        stats.segments_reused,
+        stats.segments_copied,
+        stats.bytes_copied,
+        stats.segments_rewritten,
+        stats.segments_written
+    );
+    Ok(Merged::Written {
+        info: Box::new(written),
+        stats,
+    })
+}
+
+/// Passes 2 and 3 for the latest state of a store (a checkpoint, an export): the delta graph
+/// of `touched` replayed to the end of `journals`, which must end at commit `target` in the
+/// lineage of the store's `GRAPH` and hold no definition this version must not write.
+fn replay_latest(
+    request: &MergeRequest<'_>,
+    base: &Base,
+    journals: &Journals,
+    touched: &Touched,
+    target: u64,
+    depth: usize,
+) -> Result<TraversalGraph, PersistError> {
+    let dir = request.dir;
+    let delta = replay(
+        base,
+        journals,
+        touched,
+        request.graph_file.chain(),
         // To the end of the journals as read: they already stop at the durable end, and every
         // segment is read, also an empty one of a new lineage (a rollback without commits since
         // continues under the new lineage id).
-        .target(RecoveryTarget::Latest);
-    for (_, path, limit) in &journals {
-        recovery = recovery.journal(open_segment_reader(path, *limit)?);
-    }
-    let recovered = recovery.run()?;
-    let delta = recovered.graph;
+        RecoveryTarget::Latest,
+        request.read,
+        depth,
+    )?;
     if delta.last_commit_seq() != target {
         return Err(PersistError::corrupt(
             dir.join(super::files::WAL_DIR).display(),
@@ -409,49 +471,239 @@ pub(super) fn merge_checkpoint(request: &MergeRequest<'_>) -> Result<Merged, Per
             reason,
         });
     }
+    Ok(delta)
+}
 
-    // 4. Merge.
+/// Passes 2 and 3: the delta graph (the base's elements `touched` names, with the base's
+/// identity, position, schema and catalog) with the commits of `journals` after the base
+/// replayed onto it up to `target` by the recovery (its continuity, lineage and before-image
+/// checks: a WAL that does not continue the base is damage).
+fn replay(
+    base: &Base,
+    journals: &Journals,
+    touched: &Touched,
+    chain: Vec<(u128, u64)>,
+    target: RecoveryTarget,
+    read: &ReadOptions,
+    depth: usize,
+) -> Result<TraversalGraph, PersistError> {
+    let delta = context(base, touched, depth)?;
+    let mut recovery = Recovery::new()
+        .start_graph(delta)
+        .verify_before_images()
+        .options({
+            let mut read = read.clone();
+            read.operation = Some(CHECKPOINT_OPERATION);
+            read
+        })
+        .chain(chain)
+        .target(target);
+    for (_, path, limit) in journals {
+        recovery = recovery.journal(open_segment_reader(path, *limit)?);
+    }
+    Ok(recovery.run()?.graph)
+}
+
+/// A packed export of a store's latest state (`graphersal store export`): the newest snapshot
+/// with the commits of the WAL after it merged in, streamed into the writer without the graph
+/// and without writing into the store (format spec 8, 12.3: the merge checkpoint's passes,
+/// its fourth into the packed form; memory proportional to the delta). Unchanged segments are
+/// the base's bytes, each checked against its row as it streams. `extras` gives the extra files
+/// (model files, the blobs of the merged catalog's table) once the catalog is known.
+pub(super) enum PackedMerge {
+    /// The packed snapshot was written.
+    Written(Box<SnapshotInfo>),
+    /// No commit follows the newest snapshot: the caller copies it.
+    Current,
+    /// The store has no snapshot.
+    NoBase,
+    /// The newest snapshot is a layer snapshot (format spec 7.5): its WAL is merged only over
+    /// the base. Nothing was written.
+    Layer { commits: u64 },
+}
+
+/// See [`PackedMerge`]. `request.write` gives the codec and sizes of rewritten segments;
+/// `request.max_wal_bytes` is not used (the delta is never larger than the graph a load would
+/// build).
+pub(super) fn merge_packed(
+    request: &MergeRequest<'_>,
+    writer: &mut dyn std::io::Write,
+    extras: &mut dyn FnMut(&Manifest) -> Result<Vec<PackedModelFile>, PersistError>,
+) -> Result<PackedMerge, PersistError> {
+    let dir = request.dir;
+    let snapshots = list_snapshots(dir)?;
+    let Some((base_seq, base_path)) = snapshots.last().cloned() else {
+        return Ok(PackedMerge::NoBase);
+    };
+    if let Some(durable) = request.durable
+        && durable.commit_seq <= base_seq
+    {
+        return Ok(PackedMerge::Current);
+    }
+    let journals = journals(request, base_seq)?;
+    let depth = request.read.max_value_depth();
+    let stop = request.durable.map(|d| d.commit_seq);
+    let touched = collect(&journals, base_seq, stop, depth)?;
+    if touched.commits == 0 {
+        return Ok(PackedMerge::Current);
+    }
+    let base = Base::open(base_seq, base_path)?;
+    if super::super::layer::layer_row(&base.manifest.segments)?.is_some() {
+        return Ok(PackedMerge::Layer {
+            commits: touched.commits,
+        });
+    }
+    if let Some(reason) = base.manifest.critical_segment_reason() {
+        return Err(PersistError::ReadOnly {
+            path: dir.display(),
+            reason,
+        });
+    }
+    let target = touched.last;
+    if request.durable.is_none()
+        && request.graph_file.clean
+        && let Some(closed_at) = request.graph_file.closed_at
+        && target < closed_at
+    {
+        return Err(PersistError::corrupt(
+            dir.join(super::files::WAL_DIR).display(),
+            0,
+            format!(
+                "the store was closed cleanly at commit {closed_at}, but its files end at commit \
+                 {target}: the WAL after it is lost"
+            ),
+        ));
+    }
+    let delta = replay_latest(request, &base, &journals, &touched, target, depth)?;
     let mut stats = MergeStats {
         base_commit_seq: base_seq,
         commits: touched.commits,
-        wal_bytes,
         touched_vertices: touched.vertices.len(),
         touched_edges: touched.edges.len(),
-        delta_bytes: crate::graph::memory::compute(&delta).total_bytes(),
         ..MergeStats::default()
     };
-    let previous = Previous::of(&snapshots);
-    let snapshot = NewSnapshotDir::begin(dir, target)?;
-    let info = write_merged(
-        &Inputs {
-            dir,
-            base: &base,
-            previous: previous.as_ref(),
-            touched: &touched,
-            delta: &delta,
-        },
+    let inputs = Inputs {
+        dir,
+        base: &base,
+        previous: None,
+        touched: &touched,
+        delta: &delta,
+        graph_id: delta.graph_id(),
+    };
+    let plan = plan_merged(&inputs, request.write, depth, Unchanged::Packed, &mut stats)?;
+    let extra_files = extras(&plan.manifest)?;
+    let info = emit_packed(
+        plan,
+        &inputs,
         request.write,
         depth,
-        &snapshot,
+        extra_files,
+        writer,
         &mut stats,
     )?;
-    let (_, mut written) = snapshot.finish()?;
-    written.meta.clear();
-    debug_assert_eq!(written.commit_seq, info.commit_seq);
     tracing::debug!(
-        "merge checkpoint at commit {target}: {} commits onto snapshot {base_seq}, {} segments \
-         reused, {} copied ({} bytes), {} rewritten into {}",
+        "packed export at commit {target}: {} commits onto snapshot {base_seq}, {} segments \
+         copied ({} bytes), {} rewritten into {}",
         stats.commits,
-        stats.segments_reused,
         stats.segments_copied,
         stats.bytes_copied,
         stats.segments_rewritten,
         stats.segments_written
     );
-    Ok(Merged::Written {
-        info: Box::new(written),
-        stats,
-    })
+    Ok(PackedMerge::Written(Box::new(info)))
+}
+
+/// A fork's first snapshot built by the merge (format spec 12.5): the newest snapshot at or
+/// before the target with the commits after it up to the target replayed onto a delta graph,
+/// written under the new lineage without loading the graph. Unchanged segments are copied
+/// with the new lineage id in their headers; memory is proportional to the delta.
+pub(super) struct ForkMerge {
+    base: Base,
+    touched: Touched,
+    delta: TraversalGraph,
+    depth: usize,
+}
+
+impl ForkMerge {
+    /// Runs passes 1 to 3 over the load plan of the fork's target. `None` when the merge does
+    /// not apply and the caller loads the graph instead: the plan's snapshot is a layer
+    /// snapshot, or has a segment of a critical kind this version does not know.
+    pub(super) fn prepare(plan: &super::graph::LoadPlan) -> Result<Option<Self>, PersistError> {
+        let seq = super::files::parse_seq(plan.snapshot.file_name()).ok_or_else(|| {
+            PersistError::corrupt(plan.snapshot.display(), 0, "not a snapshot directory")
+        })?;
+        let base = Base::open(seq, plan.snapshot.clone())?;
+        if super::super::layer::layer_row(&base.manifest.segments)?.is_some()
+            || base.manifest.critical_segment_reason().is_some()
+        {
+            return Ok(None);
+        }
+        let depth = plan.read.max_value_depth();
+        let journals: Journals = plan
+            .journals
+            .iter()
+            .map(|(path, limit)| (0, path.clone(), *limit))
+            .collect();
+        // Every commit after the base is collected, also those after the target: their ids
+        // join the delta unchanged, which the replay (stopping at the target) leaves as the
+        // base holds them.
+        let touched = collect(&journals, seq, None, depth)?;
+        let delta = replay(
+            &base,
+            &journals,
+            &touched,
+            plan.chain.clone(),
+            plan.target.clone(),
+            &plan.read,
+            depth,
+        )?;
+        Ok(Some(Self {
+            base,
+            touched,
+            delta,
+            depth,
+        }))
+    }
+
+    /// The lineage and the commit the fork branches from.
+    pub(super) fn position(&self) -> (u128, u64) {
+        (self.delta.graph_id(), self.delta.last_commit_seq())
+    }
+
+    /// Writes the snapshot of lineage `graph_id` into `tmp` (a new store's snapshot directory
+    /// being written).
+    pub(super) fn write(
+        &self,
+        dir: &DirPath,
+        tmp: &DirPath,
+        graph_id: u128,
+        write: &WriteOptions,
+    ) -> Result<SnapshotInfo, PersistError> {
+        let depth = self.depth;
+        let mut stats = MergeStats::default();
+        let inputs = Inputs {
+            dir,
+            base: &self.base,
+            previous: None,
+            touched: &self.touched,
+            delta: &self.delta,
+            graph_id,
+        };
+        let plan = plan_merged(&inputs, write, depth, Unchanged::Relineage, &mut stats)?;
+        let info = emit_dir(plan, &inputs, write, depth, tmp, &mut stats)?;
+        tracing::debug!(
+            "fork at commit {}: {} commits onto snapshot {}, {} segments copied ({} bytes), {} \
+             rewritten into {}",
+            info.commit_seq,
+            self.touched.commits,
+            self.base.seq,
+            stats.segments_copied,
+            stats.bytes_copied,
+            stats.segments_rewritten,
+            stats.segments_written
+        );
+        Ok(info)
+    }
 }
 
 /// The WAL segments after the base, with their read limits.
@@ -1175,17 +1427,55 @@ impl SegmentSink for FileSink<'_> {
     }
 }
 
-/// Copies the bytes of the base's segment `number` into `to` (a file of the new snapshot),
-/// checking its length and CRC against the base's row: the donor rule's fresh copy of an
-/// unchanged segment without a twin. Returns the bytes copied.
-fn copy_segment(base: &Base, number: usize, to: &DirPath) -> Result<u64, PersistError> {
+/// Streams the bytes of the base's segment `number` into `put`, checking their length and CRC
+/// against the base's row: the donor rule's fresh copy of an unchanged segment without a twin,
+/// or its section in a packed export. With `relineage`, the copy's header carries that lineage
+/// id instead of the base's (format spec 7.1: the header is the only place a segment names its
+/// lineage; its own CRC is rewritten, chunks and footer keep their bytes). Returns the bytes
+/// put and their CRC (the copy's row in the new manifest).
+fn stream_segment(
+    base: &Base,
+    number: usize,
+    relineage: Option<u128>,
+    put: &mut dyn FnMut(&[u8]) -> Result<(), PersistError>,
+) -> Result<(u64, u32), PersistError> {
     let (entry, path) = base.segment(number)?;
     let location = base.location(entry);
     let io = |err| PersistError::io("copying a snapshot segment", err);
     let mut reader = path.open_read().map_err(io)?;
-    let mut out = NewFile::create(to)?;
+    let mut head = [0u8; SEGMENT_HEADER_BYTES];
+    if let Err(err) = std::io::Read::read_exact(&mut reader, &mut head) {
+        return Err(if err.kind() == std::io::ErrorKind::UnexpectedEof {
+            PersistError::corrupt(&location, 0, "segment shorter than its header")
+        } else {
+            io(err)
+        });
+    }
+    let mut old = crc(&head);
+    let mut len = SEGMENT_HEADER_BYTES as u64;
+    if let Some(graph_id) = relineage {
+        let stored = u32::from_le_bytes([head[60], head[61], head[62], head[63]]);
+        if crc(&head[..60]) != stored {
+            return Err(PersistError::corrupt(
+                &location,
+                60,
+                "segment header checksum mismatch",
+            ));
+        }
+        if head[16..32] != base.manifest.fixed.graph_id.to_be_bytes() {
+            return Err(PersistError::corrupt(
+                &location,
+                16,
+                "segment belongs to another graph",
+            ));
+        }
+        head[16..32].copy_from_slice(&graph_id.to_be_bytes());
+        let header_crc = crc(&head[..60]);
+        head[60..].copy_from_slice(&header_crc.to_le_bytes());
+    }
+    let mut new = crc(&head);
+    put(&head)?;
     let mut buf = vec![0u8; super::super::snapshot::COPY_BUFFER];
-    let (mut len, mut value) = (0u64, 0u32);
     loop {
         let n = match std::io::Read::read(&mut reader, &mut buf) {
             Ok(0) => break,
@@ -1201,18 +1491,18 @@ fn copy_segment(base: &Base, number: usize, to: &DirPath) -> Result<u64, Persist
                 "the file is longer than the manifest says",
             ));
         }
-        value = crc_append(value, &buf[..n]);
-        out.put(&buf[..n])?;
+        old = crc_append(old, &buf[..n]);
+        new = crc_append(new, &buf[..n]);
+        put(&buf[..n])?;
     }
-    if len != entry.byte_len || value != entry.crc {
+    if len != entry.byte_len || old != entry.crc {
         return Err(PersistError::corrupt(
             &location,
             0,
             "length or checksum differs from the manifest",
         ));
     }
-    out.finish()?;
-    Ok(len)
+    Ok((len, new))
 }
 
 /// What the merge's last pass reads.
@@ -1222,29 +1512,84 @@ struct Inputs<'a> {
     previous: Option<&'a Previous>,
     touched: &'a Touched,
     delta: &'a TraversalGraph,
+    /// The new snapshot's lineage id: the delta's, or a fork's new one.
+    graph_id: u128,
 }
 
-/// Pass 4: the new snapshot's files in its temporary directory (segments, `schema.json`, the
-/// manifest last); returns what its manifest says.
-fn write_merged(
+/// Where a merged snapshot's unchanged base segments come from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unchanged {
+    /// A store checkpoint: a twin in the snapshot before the base, else a copy (the donor
+    /// rule). A snapshot of another lineage than the base's rewrites every segment.
+    Checkpoint,
+    /// A packed export: the base's bytes, streamed. Another lineage rewrites every segment.
+    Packed,
+    /// A fork's first snapshot: a copy whose header carries the new lineage.
+    Relineage,
+}
+
+/// How one unchanged base segment is carried.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Carry {
+    Twin,
+    Copy,
+    Relineage,
+}
+
+/// One entry of the merged snapshot's segment table, planned.
+enum Planned {
+    /// Base segment `segment`, carried as row `at` of the new table.
+    Unchanged {
+        segment: usize,
+        at: usize,
+        carry: Carry,
+    },
+    /// A run of base segments merged with the slice `ids` of the kind's sorted delta ids
+    /// (kind slot `slot`) into the planned segments `plans`.
+    Run {
+        kind: u8,
+        slot: usize,
+        rows: Vec<usize>,
+        ids: std::ops::Range<usize>,
+        plans: Vec<SegmentPlan>,
+    },
+}
+
+/// The merged snapshot as planned: every segment's row and chunk rows are known (a relineaged
+/// copy's CRC only once it is written), nothing is written yet.
+struct MergedPlan {
+    items: Vec<Planned>,
+    /// The touched ids of each kind (vertices, edges), sorted.
+    ids: [Vec<CompactString>; 2],
+    manifest: Manifest,
+    schema: Vec<u8>,
+}
+
+/// Pass 4, first half: plans the merged snapshot (every run planned by the streaming
+/// encoder's first pass) and its manifest.
+fn plan_merged(
     inputs: &Inputs<'_>,
     write: &WriteOptions,
     depth: usize,
-    snapshot: &NewSnapshotDir,
+    mode: Unchanged,
     stats: &mut MergeStats,
-) -> Result<SnapshotInfo, PersistError> {
+) -> Result<MergedPlan, PersistError> {
     let Inputs {
         dir,
         base,
         previous,
         touched,
         delta,
+        graph_id,
     } = *inputs;
-    let graph_id = delta.graph_id();
     // Every segment carries its snapshot's graph_id (format spec 7.1): a snapshot of another
-    // lineage than the base's references none of the base's files.
-    let rewrite_all = graph_id != base.manifest.fixed.graph_id;
+    // lineage than the base's references none of the base's files. A checkpoint or an export
+    // then rewrites every segment; a fork copies them with the new id in their headers.
+    let other_lineage = graph_id != base.manifest.fixed.graph_id;
+    let rewrite_all = other_lineage && mode != Unchanged::Relineage;
     let fixed = &base.manifest.fixed;
+    let mut items: Vec<Planned> = Vec::new();
+    let mut all_ids: [Vec<CompactString>; 2] = [Vec::new(), Vec::new()];
     let mut segments: Vec<SegmentEntry> = Vec::new();
     let mut chunks: Vec<ChunkRow> = Vec::new();
     let mut counts = [0u64; 2];
@@ -1263,56 +1608,55 @@ fn write_merged(
             match item {
                 Item::Unchanged(segment) => {
                     // The donor rule: a twin of the snapshot before the base, else a copy.
-                    let twin = twin(
-                        dir,
-                        (base.seq, &base.path, &base.manifest),
-                        segment,
-                        previous,
-                    );
-                    let entry = match twin {
+                    let twin = match mode {
+                        Unchanged::Checkpoint => twin(
+                            dir,
+                            (base.seq, &base.path, &base.manifest),
+                            segment,
+                            previous,
+                        ),
+                        Unchanged::Packed | Unchanged::Relineage => None,
+                    };
+                    let (entry, carry) = match twin {
                         Some(entry) => {
                             stats.segments_reused += 1;
-                            entry
+                            (entry, Carry::Twin)
                         }
                         None => {
                             let prefix = if kind == KIND_EDGE { "e" } else { "v" };
                             let mut entry = base.manifest.segments[segment].clone();
                             entry.path = format!("{prefix}-{number:06}.seg");
                             number += 1;
-                            stats.bytes_copied +=
-                                copy_segment(base, segment, &snapshot.tmp().join(&entry.path))?;
-                            stats.segments_copied += 1;
-                            entry
+                            let carry = if other_lineage {
+                                Carry::Relineage
+                            } else {
+                                Carry::Copy
+                            };
+                            (entry, carry)
                         }
                     };
                     counts[slot] += entry.count;
-                    let at = segments.len() as u32;
+                    let at = segments.len();
                     chunks.extend(
                         base.manifest
                             .chunks
                             .iter()
                             .filter(|row| row.segment as usize == segment)
                             .map(|row| ChunkRow {
-                                segment: at,
+                                segment: at as u32,
                                 chunk: row.chunk.clone(),
                             }),
                     );
                     segments.push(entry);
+                    items.push(Planned::Unchanged { segment, at, carry });
                 }
                 Item::Run { rows, delta: range } => {
-                    let run_ids = &ids[range];
+                    let run_ids = &ids[range.clone()];
                     let mut planner = KindPlanner::new(kind, graph_id, write, number);
                     let totals = merge_run(base, kind, &rows, run_ids, delta, depth, &mut planner)?;
                     let planned_properties = planner.property_count;
                     let planned_elements = planner.element_count;
                     let (plans, next) = planner.finish()?;
-                    let sink = FileSink {
-                        dir: snapshot.tmp(),
-                        file: None,
-                    };
-                    let mut emitter = KindEmitter::new(kind, write, &plans, sink);
-                    merge_run(base, kind, &rows, run_ids, delta, depth, &mut emitter)?;
-                    emitter.finish()?;
                     number = next;
                     reused_properties = reused_properties.saturating_sub(totals.base_properties);
                     run_properties[slot] += planned_properties;
@@ -1332,10 +1676,18 @@ fn write_merged(
                         );
                         segments.push(entry);
                     }
+                    items.push(Planned::Run {
+                        kind,
+                        slot,
+                        rows,
+                        ids: range,
+                        plans,
+                    });
                 }
             }
         }
         properties[slot] = reused_properties + run_properties[slot];
+        all_ids[slot] = ids;
     }
     let schema = delta.schema.read().to_json().into_bytes();
     let definitions = super::super::definitions::records_of(delta.definitions.iter())
@@ -1343,7 +1695,7 @@ fn write_merged(
     let incremental = segments
         .iter()
         .any(|s| is_element_kind(s.kind) && s.path.contains('/'));
-    let mut manifest = Manifest {
+    let manifest = Manifest {
         fixed: ManifestFixed {
             flags: if incremental { FLAG_INCREMENTAL } else { 0 },
             graph_id,
@@ -1377,8 +1729,247 @@ fn write_merged(
         definitions,
         chunks,
     };
+    Ok(MergedPlan {
+        items,
+        ids: all_ids,
+        manifest,
+        schema,
+    })
+}
+
+/// Pass 4, second half, into a snapshot directory: the segments (twins referenced, copies
+/// written, runs emitted by the streaming encoder's second pass), `schema.json`, the manifest
+/// last. Returns what its manifest says.
+fn emit_dir(
+    plan: MergedPlan,
+    inputs: &Inputs<'_>,
+    write: &WriteOptions,
+    depth: usize,
+    tmp: &DirPath,
+    stats: &mut MergeStats,
+) -> Result<SnapshotInfo, PersistError> {
+    let MergedPlan {
+        items,
+        ids,
+        mut manifest,
+        schema,
+    } = plan;
+    for item in &items {
+        match item {
+            Planned::Unchanged {
+                carry: Carry::Twin, ..
+            } => {}
+            Planned::Unchanged { segment, at, carry } => {
+                let relineage = (*carry == Carry::Relineage).then_some(inputs.graph_id);
+                let mut out = NewFile::create(&tmp.join(&manifest.segments[*at].path))?;
+                let (len, value) =
+                    stream_segment(inputs.base, *segment, relineage, &mut |bytes| {
+                        out.put(bytes)
+                    })?;
+                out.finish()?;
+                manifest.segments[*at].crc = value;
+                stats.bytes_copied += len;
+                stats.segments_copied += 1;
+            }
+            Planned::Run {
+                kind,
+                slot,
+                rows,
+                ids: range,
+                plans,
+            } => {
+                let sink = FileSink {
+                    dir: tmp,
+                    file: None,
+                };
+                let mut emitter = KindEmitter::new(*kind, write, plans, sink);
+                merge_run(
+                    inputs.base,
+                    *kind,
+                    rows,
+                    &ids[*slot][range.clone()],
+                    inputs.delta,
+                    depth,
+                    &mut emitter,
+                )?;
+                emitter.finish()?;
+            }
+        }
+    }
     let bytes = manifest.encode();
-    write_file(&snapshot.tmp().join(SCHEMA_FILE), |out| out.put(&schema))?;
-    write_file(&snapshot.tmp().join(MANIFEST_FILE), |out| out.put(&bytes))?;
+    write_file(&tmp.join(SCHEMA_FILE), |out| out.put(&schema))?;
+    write_file(&tmp.join(MANIFEST_FILE), |out| out.put(&bytes))?;
     Ok(SnapshotInfo::from_manifest(&manifest))
+}
+
+/// A packed snapshot being written (format spec 8): every byte goes to the writer and into
+/// the trailer's CRC.
+struct PackedOut<'w> {
+    writer: &'w mut dyn std::io::Write,
+    crc: u32,
+}
+
+impl PackedOut<'_> {
+    fn put(&mut self, bytes: &[u8]) -> Result<(), PersistError> {
+        self.writer
+            .write_all(bytes)
+            .map_err(|err| PersistError::io("exporting a packed snapshot", err))?;
+        self.crc = crc_append(self.crc, bytes);
+        Ok(())
+    }
+
+    /// A section's head: its kind and length.
+    fn section(&mut self, kind: u8, len: u64) -> Result<(), PersistError> {
+        let mut head = [0u8; 9];
+        head[0] = kind;
+        head[1..].copy_from_slice(&len.to_le_bytes());
+        self.put(&head)
+    }
+}
+
+/// The emit pass's segments as sections of a packed snapshot.
+struct PackedSink<'a, 'w> {
+    out: &'a mut PackedOut<'w>,
+    written: u64,
+}
+
+impl SegmentSink for PackedSink<'_, '_> {
+    fn begin(&mut self, plan: &SegmentPlan) -> Result<(), PersistError> {
+        self.written = 0;
+        self.out
+            .section(section_kind(plan.entry.kind), plan.entry.byte_len)
+    }
+
+    fn put(&mut self, bytes: &[u8]) -> Result<(), PersistError> {
+        self.written += bytes.len() as u64;
+        self.out.put(bytes)
+    }
+
+    fn end(&mut self, plan: &SegmentPlan) -> Result<(), PersistError> {
+        if self.written != plan.entry.byte_len {
+            return Err(PersistError::encode(
+                "a packed snapshot",
+                "a segment's length differs from its plan",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Pass 4, second half, as a packed snapshot (format spec 8) into `writer`: the head, the
+/// manifest with a row per extra file (`extras`: model files, blobs), `schema.json`, every
+/// segment (unchanged ones streamed from the base, runs emitted by the streaming encoder's
+/// second pass), the extra files, the trailer. Returns what the snapshot's manifest says
+/// (without the extra rows).
+fn emit_packed(
+    plan: MergedPlan,
+    inputs: &Inputs<'_>,
+    write: &WriteOptions,
+    depth: usize,
+    extras: Vec<PackedModelFile>,
+    writer: &mut dyn std::io::Write,
+    stats: &mut MergeStats,
+) -> Result<SnapshotInfo, PersistError> {
+    let MergedPlan {
+        items,
+        ids,
+        mut manifest,
+        schema,
+    } = plan;
+    let info = SnapshotInfo::from_manifest(&manifest);
+    for file in &extras {
+        manifest.segments.push(SegmentEntry {
+            kind: file.kind,
+            path: file.name.clone(),
+            first_id: file.id.as_str().into(),
+            last_id: file.file.as_str().into(),
+            count: 0,
+            byte_len: file.len,
+            crc: file.crc,
+        });
+    }
+    let manifest_bytes = manifest.encode();
+    let mut out = PackedOut { writer, crc: 0 };
+    let mut head = Vec::with_capacity(16);
+    head.extend_from_slice(PACKED_MAGIC);
+    head.extend_from_slice(&manifest.version_word().to_le_bytes());
+    head.extend_from_slice(&(2 + manifest.segments.len() as u32).to_le_bytes());
+    out.put(&head)?;
+    out.section(SECTION_MANIFEST, manifest_bytes.len() as u64)?;
+    out.put(&manifest_bytes)?;
+    out.section(SECTION_SCHEMA, schema.len() as u64)?;
+    out.put(&schema)?;
+    for item in &items {
+        match item {
+            Planned::Unchanged { segment, at, carry } => {
+                debug_assert!(*carry == Carry::Copy);
+                let entry = &manifest.segments[*at];
+                out.section(section_kind(entry.kind), entry.byte_len)?;
+                let (len, _) =
+                    stream_segment(inputs.base, *segment, None, &mut |bytes| out.put(bytes))?;
+                stats.bytes_copied += len;
+                stats.segments_copied += 1;
+            }
+            Planned::Run {
+                kind,
+                slot,
+                rows,
+                ids: range,
+                plans,
+            } => {
+                let sink = PackedSink {
+                    out: &mut out,
+                    written: 0,
+                };
+                let mut emitter = KindEmitter::new(*kind, write, plans, sink);
+                merge_run(
+                    inputs.base,
+                    *kind,
+                    rows,
+                    &ids[*slot][range.clone()],
+                    inputs.delta,
+                    depth,
+                    &mut emitter,
+                )?;
+                emitter.finish()?;
+            }
+        }
+    }
+    for file in extras {
+        let prefix = extra_file_prefix(&file.name);
+        out.section(SECTION_EXTRA_FILE, prefix.len() as u64 + file.len)?;
+        out.put(&prefix)?;
+        match file.source {
+            PackedSource::Bytes(bytes) => out.put(&bytes)?,
+            PackedSource::File(path) => {
+                let io = |err| PersistError::io("exporting a packed snapshot", err);
+                let mut reader = std::io::Read::take(path.open_read().map_err(io)?, file.len);
+                let mut buf = vec![0u8; super::super::snapshot::COPY_BUFFER];
+                let mut len = 0u64;
+                loop {
+                    let n = match std::io::Read::read(&mut reader, &mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => n,
+                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(err) => return Err(io(err)),
+                    };
+                    len += n as u64;
+                    out.put(&buf[..n])?;
+                }
+                if len != file.len {
+                    return Err(PersistError::corrupt(
+                        path.display(),
+                        len,
+                        "the file is shorter than its row says",
+                    ));
+                }
+            }
+        }
+    }
+    let trailer = out.crc.to_le_bytes();
+    out.writer
+        .write_all(&trailer)
+        .and_then(|()| out.writer.flush())
+        .map_err(|err| PersistError::io("exporting a packed snapshot", err))?;
+    Ok(info)
 }
