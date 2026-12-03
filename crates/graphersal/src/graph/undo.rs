@@ -224,6 +224,14 @@ impl OldValue {
             OldValue::Coded(coded) => coded.value(),
         }
     }
+
+    /// [`Self::into_value`] of a borrowed old value: a clone of the value.
+    pub(crate) fn to_value(&self) -> ElementProperty {
+        match self {
+            OldValue::Plain(value) => value.clone(),
+            OldValue::Coded(coded) => coded.value(),
+        }
+    }
 }
 
 impl From<crate::value::property_map::Replaced> for OldValue {

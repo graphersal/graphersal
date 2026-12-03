@@ -91,6 +91,9 @@ pub use snapshot::{
     ReadOptions, SnapshotInfo, WriteOptions, read_layer_snapshot, read_snapshot,
     read_snapshot_info, read_snapshot_into, write_graph_snapshot, write_snapshot,
 };
+/// The WAL commit payload of a change set, for the change-capture differential test.
+#[cfg(test)]
+pub(crate) use wal::encode_commit;
 pub use wal::{JournalReader, JournalRecord, TornTail, read_journal};
 
 #[cfg(not(target_arch = "wasm32"))]
