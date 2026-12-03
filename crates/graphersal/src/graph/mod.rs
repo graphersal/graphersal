@@ -16,6 +16,10 @@ pub mod authorization;
 /// What a storage can do ([`StorageCapabilities`]).
 pub mod capabilities;
 pub(crate) mod capture;
+#[cfg(test)]
+mod capture_reference;
+#[cfg(test)]
+mod capture_tests;
 /// Change capture: [`ChangeSet`] and [`Mutation`], what one committed unit changed.
 pub mod change;
 /// The instance clock ([`CommitClock`]) commit, mark and journal times share.
