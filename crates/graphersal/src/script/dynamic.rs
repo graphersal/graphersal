@@ -554,7 +554,6 @@ pub(super) fn value_too_deep_error(max: usize) -> Box<rhai::EvalAltResult> {
     ))
 }
 
-#[cfg(feature = "gql")]
 /// The error of a value past the Rhai size limit `limit` (`max` > 0), as the script error of
 /// the same limit in a script reads ([`limits::resource_limit_from_rhai`]).
 fn host_limit_error(limit: &str, max: usize) -> Box<rhai::EvalAltResult> {
@@ -569,7 +568,6 @@ fn host_limit_error(limit: &str, max: usize) -> Box<rhai::EvalAltResult> {
     ))
 }
 
-#[cfg(feature = "gql")]
 /// Checks a text a host hands to a DSL function directly (a query text, a query name) against
 /// `engine`'s string limit, as the string literal of a script call would be.
 pub(crate) fn host_text_within_limits(
@@ -583,7 +581,6 @@ pub(crate) fn host_text_within_limits(
     Ok(())
 }
 
-#[cfg(feature = "gql")]
 /// Checks a value a host hands to a DSL function directly (a GQL parameter, a saved query's
 /// argument) against `engine`'s size limits, as the same value written as a literal in a script
 /// call would be checked when the literal is evaluated: every string, list and map in it

@@ -420,6 +420,21 @@ pub(crate) fn display_type_names_in(text: &str) -> String {
     out.replace("&str | string | String", "string")
 }
 
+/// The variables of the modules this thread's engines get as GLOBAL modules (the standard
+/// library, the DSL's global modules and its namespace; static modules are reached by their
+/// prefix only): Rhai's optimizer folds them as constants unless a scope variable of the same
+/// name shadows them, so the compiled-script cache (`ast_cache.rs`) does not keep a script
+/// compiled with such a scope.
+pub(crate) fn global_module_variables() -> Vec<String> {
+    SHARED.with(|shared| {
+        std::iter::once(&shared.standard)
+            .chain(shared.globals.iter())
+            .chain(std::iter::once(&shared.namespace))
+            .flat_map(|module| module.iter_var().map(|(name, _)| name.to_string()))
+            .collect()
+    })
+}
+
 /// The replaced signatures of this thread's registrations (see [`Registry`]).
 #[cfg(all(test, feature = "io", feature = "serde"))]
 pub(crate) fn replaced_signatures() -> Vec<String> {

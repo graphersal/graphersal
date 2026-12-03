@@ -1,7 +1,7 @@
 // Layout of the script DSL (a plain comment, so the public module docs stay as they are):
 //
 // - `eval.rs`: `graph_scope*`, the `eval_*` entry points, named/positional parameters and
-//   `RESERVED_PARAM_NAMES`.
+//   `RESERVED_PARAM_NAMES`; `ast_cache.rs`: the per-thread cache of compiled scripts they use.
 // - `engine.rs`: `engine()`/`engine_with_limits()` (limits, expression depths, keyword-token
 //   rewriting) and `registered_step_names()`.
 // - `register/`: the Rhai registrations by category (`types.rs`, `tokens.rs`, `terminals.rs`,
@@ -50,6 +50,7 @@ use rhai::{Dynamic, Engine, FuncRegistration, LexError, Module, Scope, Token};
 pub use rhai;
 
 mod access;
+mod ast_cache;
 mod compression;
 mod connective;
 mod convert;
