@@ -537,6 +537,129 @@ pub fn script_value_to_property(
     convert_bounded::<false>(value, max_depth).map_err(|_| value_too_deep(max_depth))
 }
 
+/// Writes the results of a script value as one JSON array into `out`, as a host shows them:
+/// `()` none, an array its items, any other value itself. Each result is written exactly as
+/// [`script_value_to_property`] followed by the engine's value JSON (the `results` of
+/// [`ScriptExecution::to_json`]: a vertex as untyped GraphSON, a uuid or temporal value as its
+/// canonical text, a non-finite float as `{"@type":"g:Double","@value":"NaN"}`) would write it,
+/// without building the values first: strings, numbers, booleans, arrays and maps are written
+/// from the script value itself, only other script types (elements, uuids, temporal values,
+/// vectors, engine maps, tokens) are converted one by one.
+///
+/// Fails like [`script_value_to_property`] (`script.max_value_depth`, the same `max_depth`, `0`
+/// for the default); `out` then holds a partial text, which the caller discards.
+pub fn write_script_results_json(
+    value: &Dynamic,
+    max_depth: usize,
+    out: &mut String,
+) -> Result<(), crate::TraverserError> {
+    let max_depth = if max_depth == 0 {
+        crate::value::depth::DEFAULT_MAX_VALUE_DEPTH
+    } else {
+        max_depth
+    };
+    let failed = |refused: JsonRefused| match refused {
+        JsonRefused::TooDeep => value_too_deep(max_depth),
+        JsonRefused::Write(err) => crate::TraverserError::QueryExecution {
+            query: String::new(),
+            reason: format!("the results cannot be written as JSON: {err}"),
+        },
+    };
+    out.push('[');
+    if value.is_unit() {
+        // No result.
+    } else if value.is_array() {
+        let items = value
+            .read_lock::<rhai::Array>()
+            .ok_or_else(|| failed(JsonRefused::TooDeep))?;
+        // The array is the first level, as in `script_value_to_property`.
+        let inner = max_depth - 1;
+        for (index, item) in items.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            write_dynamic_json(item, inner, out).map_err(failed)?;
+        }
+    } else {
+        write_dynamic_json(value, max_depth, out).map_err(failed)?;
+    }
+    out.push(']');
+    Ok(())
+}
+
+/// Why [`write_dynamic_json`] stopped.
+enum JsonRefused {
+    /// Nested deeper than the limit.
+    TooDeep,
+    /// The value codec could not write a converted value.
+    Write(crate::value::physical::PhysicalError),
+}
+
+/// One script value as value JSON (`write_script_results_json`): `levels` is how many more
+/// levels of arrays/maps may nest here, as for `convert_bounded`, which converts every value
+/// this does not write itself (in the same order of checks).
+fn write_dynamic_json(value: &Dynamic, levels: usize, out: &mut String) -> Result<(), JsonRefused> {
+    use crate::value::physical::{PhysicalValue, lower, write_json_string, write_json_typed};
+    let write = |physical: &PhysicalValue<'_>, out: &mut String| {
+        write_json_typed(physical, out).map_err(JsonRefused::Write)
+    };
+    if value.is_string() {
+        if let Some(text) = value.read_lock::<rhai::ImmutableString>() {
+            return write_json_string(text.as_str(), out).map_err(JsonRefused::Write);
+        }
+    } else if value.is_float() {
+        if let Ok(float) = value.as_float() {
+            return write(
+                &lower(&ElementProperty::Number(Number::from_f64(float))),
+                out,
+            );
+        }
+    } else if value.is_int() {
+        if let Ok(int) = value.as_int() {
+            return write(&PhysicalValue::Int(int), out);
+        }
+    } else if value.is_bool() {
+        let flag = value.as_bool().unwrap_or(false);
+        out.push_str(if flag { "true" } else { "false" });
+        return Ok(());
+    } else if value.is_array() {
+        let inner = levels.checked_sub(1).ok_or(JsonRefused::TooDeep)?;
+        if let Some(items) = value.read_lock::<rhai::Array>() {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_dynamic_json(item, inner, out)?;
+            }
+            out.push(']');
+            return Ok(());
+        }
+    } else if value.is_map() {
+        let inner = levels.checked_sub(1).ok_or(JsonRefused::TooDeep)?;
+        if let Some(map) = value.read_lock::<rhai::Map>() {
+            out.push('{');
+            for (index, (key, item)) in map.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_json_string(key.as_str(), out).map_err(JsonRefused::Write)?;
+                out.push(':');
+                write_dynamic_json(item, inner, out)?;
+            }
+            out.push('}');
+            return Ok(());
+        }
+    } else if value.is_unit() {
+        out.push_str("null");
+        return Ok(());
+    }
+    // Every other script type: converted as `script_value_to_property` converts it.
+    let property =
+        convert_bounded::<false>(value.clone(), levels).map_err(|_| JsonRefused::TooDeep)?;
+    write(&lower(&property), out)
+}
+
 /// The error of a script value nested deeper than `max` levels.
 pub(super) fn value_too_deep(max: usize) -> crate::TraverserError {
     crate::TraverserError::ResourceLimitExceeded {

@@ -331,7 +331,7 @@ fn with_saved_queries(host: &Host) {
             body: "fn names() { g.v().has_label(\"person\").values(\"name\") }"});
     "#;
     let mut scope = graph_scope_with_options(host.graph.clone(), &[], allow_all());
-    graphersal::script::engine_with_options(&ScriptLimits::default(), allow_all(), &[])
+    let _ = graphersal::script::engine_with_options(&ScriptLimits::default(), allow_all(), &[])
         .eval_with_scope::<Dynamic>(&mut scope, script)
         .expect("the queries are saved");
 }

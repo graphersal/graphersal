@@ -85,8 +85,8 @@ mod tests;
 mod tokens;
 mod vector_writes;
 pub use access::{pin_now, set_engine_graph};
-pub use dynamic::script_value_to_property;
 use dynamic::*;
+pub use dynamic::{script_value_to_property, write_script_results_json};
 pub use engine::{
     engine, engine_with_ceilings, engine_with_limits, engine_with_options, registered_step_names,
 };

@@ -60,6 +60,8 @@ mod client_path_tests;
 #[cfg(test)]
 mod gql_tests;
 #[cfg(test)]
+mod saved_rhai_path_tests;
+#[cfg(test)]
 mod version_tests;
 
 /// The protocol id of this HTTP API, `GET /api/info` `protocol` in every answer of every host
