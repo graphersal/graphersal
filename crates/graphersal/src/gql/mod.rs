@@ -64,3 +64,4 @@ pub(crate) mod plan;
 pub(crate) mod planner;
 pub(crate) mod procedure;
 pub(crate) mod runtime;
+pub(crate) mod template;

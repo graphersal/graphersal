@@ -123,6 +123,8 @@ struct RunOutcome<S: GraphStorage> {
     /// The traversers that reached each top-level step (`TraverserContext::step_inputs`), when
     /// the run records workload statistics.
     step_inputs: Option<Vec<u64>>,
+    /// What the run knows of its query-statistics key (`TraverserContext::plan_key`).
+    plan_key: crate::traversal::workload_key::PlanKey,
 }
 
 /// The bounds a terminal expands a run's traversers under: the run's limits and its deadline,
@@ -1237,6 +1239,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             sack: None,
             restrictions: None,
             create_time: None,
+            workload_key: None,
         }
     }
 
@@ -1422,6 +1425,8 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
 
     pub(crate) fn push_step(mut self, step: GraphStep<'g, S>) -> Self {
         crate::traversal::push_step_into(&mut self.steps, step, "g");
+        // The plan is no longer the GQL template's alone: its key is rendered.
+        self.workload_key = None;
         self
     }
 
@@ -3157,11 +3162,15 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
     /// profile.
     fn run(&mut self) -> RunOutcome<S> {
         let started = Instant::now();
-        let outcome = self.run_once();
+        let mut outcome = self.run_once();
         // The query statistics (book page "Workload Statistics"): one sample per run of the
         // optimized plan, when the graph's lock guard put statistics on this thread.
         if let Some((stats, origin)) = crate::graph::workload::scope::attached() {
-            self.record_query(&stats, origin.channel, started, &outcome);
+            self.record_query(&stats, origin.channel, started, &mut outcome);
+        } else {
+            // Debug builds: a kept key is checked against the plan's on every run.
+            #[cfg(debug_assertions)]
+            std::mem::take(&mut outcome.plan_key).key(|| self.rendered_key());
         }
         outcome
     }
@@ -3175,14 +3184,13 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         stats: &crate::graph::workload::WorkloadStats,
         channel: crate::graph::workload::Channel,
         started: Instant,
-        outcome: &RunOutcome<S>,
+        outcome: &mut RunOutcome<S>,
     ) {
-        use crate::graph::workload::{SeriesKey, SeriesKind, fingerprint};
-        let plan: Vec<String> = self.steps.iter().map(GraphStep::get_name).collect();
-        let key = SeriesKey::new(
-            SeriesKind::Query(fingerprint::normalize(&plan.join(".")).into()),
-            channel,
-        );
+        use crate::graph::workload::{SeriesKey, SeriesKind};
+        // A GQL template's run with the same inputs as an earlier one keeps its key (perf wave
+        // 3 E3); any other is rendered from the optimized plan.
+        let fingerprint = std::mem::take(&mut outcome.plan_key).key(|| self.rendered_key());
+        let key = SeriesKey::new(SeriesKind::Query(fingerprint), channel);
         let items = match &outcome.result {
             Ok(traversers) => traversers
                 .iter()
@@ -3202,6 +3210,13 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             let key = SeriesKey::new(SeriesKind::Property(property), channel);
             stats.record(key, now, crate::graph::workload::Sample::new(items, 0));
         }
+    }
+
+    /// The query-statistics key of the plan: its steps' names joined by `.`, literals replaced
+    /// (`graph/workload/fingerprint.rs`).
+    fn rendered_key(&self) -> CompactString {
+        let plan: Vec<String> = self.steps.iter().map(GraphStep::get_name).collect();
+        crate::graph::workload::fingerprint::normalize(&plan.join(".")).into()
     }
 
     /// The properties the optimized plan used and how, each once with the traversers that
@@ -3310,6 +3325,9 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
 
     /// [`Self::run`] without the query statistics.
     fn run_once(&mut self) -> RunOutcome<S> {
+        // A run starts from the plan as built only once: a later run of this traversal starts
+        // from the optimized plan, whose key is rendered.
+        let workload_key = self.workload_key.take();
         // The permission check runs on the plan as written, before the optimizer can fuse or
         // move a step, and before anything executes.
         // An error before the run is respelled like one inside it (`render.spelling`).
@@ -3320,6 +3338,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 profile: ProfileContext::new(),
                 expansion: Expansion::unbounded(),
                 step_inputs: None,
+                plan_key: Default::default(),
             }
         };
         // The `embed` steps resolve their embedder first, so the permission check asks for the
@@ -3392,7 +3411,14 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             }
         };
         let count_inputs = crate::graph::workload::scope::attached().is_some();
-        let (result, mut profile, deadline, step_inputs, memory) =
+        // The key memo of a GQL template, for a run that records statistics (debug builds:
+        // every run, which checks a kept key against the plan's).
+        let workload_key = if count_inputs || cfg!(debug_assertions) {
+            workload_key
+        } else {
+            None
+        };
+        let (result, mut profile, deadline, step_inputs, memory, plan_key) =
             crate::graph::storage::close_on_unwind(
                 self,
                 |this| {
@@ -3406,6 +3432,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                     if count_inputs {
                         context.step_inputs = Some(Vec::new());
                     }
+                    context.workload_key = workload_key;
                     context.profile_type = this.profile_type;
                     context.create_context = this
                         .create_time
@@ -3431,6 +3458,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                         context.deadline.take(),
                         context.step_inputs.take(),
                         context.memory.clone(),
+                        std::mem::take(&mut context.plan_key),
                     )
                 },
                 |this| crate::graph::storage::rollback_unwound(&mut this.storage, mark),
@@ -3464,6 +3492,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 memory: Some(memory),
             },
             step_inputs,
+            plan_key,
         }
     }
 
@@ -3511,6 +3540,17 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 .with_exact_index_lookups(exact_lookups)
                 .with_diagnostics(context.strategy.contains(TraversalStrategy::Diagnostics));
         let level = optimizer.apply(steps);
+        // A GQL template's run: its query-statistics key, when a run with the same inputs had
+        // one (`workload_key` module docs).
+        if let Some(key) = context.workload_key.take() {
+            context.plan_key = key.resolve(&crate::traversal::workload_key::RunInputs {
+                indexes: optimizer.indexes(),
+                exact_lookups,
+                options: &context.options,
+                diagnostics: context.strategy.contains(TraversalStrategy::Diagnostics),
+                path_analysis,
+            });
+        }
         // Fired-rule names, top-level and nested (the same `&self` optimizes every nested level
         // via `step.optimize_nested`), for the profile's `optimizer_rules_applied`. Collected
         // regardless of whether profiling was requested; only a profile hands it out.

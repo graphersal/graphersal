@@ -58,10 +58,26 @@ impl ScriptGraphTraversalSource {
             }
         }
         #[cfg(feature = "gql")]
-        let (graph, start) = self.gql_start(graph, None);
+        let (mut graph, start) = self.gql_start(graph, None);
+        // The query-statistics key of a cached GQL template holds for its plan alone: a
+        // traversal that is `gql()` and nothing after it (perf wave 3 E3).
+        #[cfg(feature = "gql")]
+        let workload_key = graph.workload_key.take().filter(|_| {
+            self.steps
+                .iter()
+                .filter(|step| !matches!(step, Step::Source(_)))
+                .count()
+                == 1
+        });
         #[cfg(not(feature = "gql"))]
         let start = AnonymousTraversal::new();
-        graph.adopt_lowered(self.lower_onto(true, start))
+        #[cfg_attr(not(feature = "gql"), allow(unused_mut))]
+        let mut graph = graph.adopt_lowered(self.lower_onto(true, start));
+        #[cfg(feature = "gql")]
+        {
+            graph.workload_key = workload_key;
+        }
+        graph
     }
 
     /// The root hook of `gql()`: a leading `Step::Gql` (source steps may come before it) is

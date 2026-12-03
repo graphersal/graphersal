@@ -161,6 +161,7 @@ use super::procedure::{
     Procedures, ResolvedCall, Resolver, StorageProcedures, has_procedures, resolve,
 };
 use super::runtime::{Binding, GqlElement, MAX_HOSTED_SUBQUERIES, PathPart, RowExpr, eval_error};
+use super::template::{self as slots, parameter};
 use crate::error::{GqlErrorBuilder, GqlErrorKind, GqlHelpTopic, TraverserError};
 use crate::graph::GraphStorage;
 use crate::traversal::step::GraphStep;
@@ -184,6 +185,7 @@ use crate::traversal::step::sideeffect_steps::step_gql_insert_node::GqlInsertPro
 use crate::traversal::step::sideeffect_steps::step_gql_merge::GqlMerge;
 use crate::traversal::step::sideeffect_steps::step_gql_remove::GqlRemoveItem;
 use crate::traversal::step::sideeffect_steps::step_gql_set::{GqlSetItem, GqlWriteTarget};
+use crate::traversal::workload_key::WorkloadKey;
 use crate::value::predicate::TextRegex;
 use crate::value::{Number, P, PValue};
 use crate::{
@@ -344,7 +346,12 @@ impl<'g, S: GraphStorage + 'g> GraphTraversalSource<'g, S> {
             }
         })();
         match lowered {
-            Ok(lowered) => lowered.emit(self),
+            Ok((lowered, key)) => {
+                let mut source = lowered.emit(self);
+                // The plan is the template's: its query-statistics key is kept with it.
+                source.workload_key = key;
+                source
+            }
             Err(error) => self.v(None).gql_error(error),
         }
     }
@@ -498,10 +505,12 @@ enum Instr<S: GraphStorage> {
     HasLabel(Vec<String>),
     /// `has_id(id)` right after a scan: an `element_id(n) = 'id'` equality to a string constant
     /// or parameter, which `has_id_pushdown` folds into `v("id")` (a point lookup); the
-    /// conjunct's own `gql:filter` still follows.
-    HasId(String),
-    /// `has(key, predicate)`.
-    Has(String, P<PValue>),
+    /// conjunct's own `gql:filter` still follows. In a template (perf wave 3 E3) the id of a
+    /// `$parameter` is a slot: the parameter's name.
+    HasId(String, Option<CompactString>),
+    /// `has(key, predicate)`; in a template a predicate of a `$parameter` is a slot
+    /// ([`PushSlot`]).
+    Has(String, P<PValue>, Option<PushSlot>),
     /// `gql:filter(condition)` at `site`, hosting the bodies of the subqueries the condition
     /// holds (the 2b hook: `EXISTS` under `OR`, `CASE`, ...).
     Filter {
@@ -707,6 +716,16 @@ enum Instr<S: GraphStorage> {
     Discard,
 }
 
+/// The slot of a pushed comparison with a `$parameter` ([`Instr::Has`]): the predicate is
+/// made again from each call's value ([`pushed_predicate`]).
+#[derive(Debug, Clone)]
+struct PushSlot {
+    /// The parameter.
+    name: CompactString,
+    /// The comparison.
+    op: PushOp,
+}
+
 /// A lowered call of a saved query ([`Instr::CallQuery`], stage 3h, design D7 of 3h.P0).
 struct CallQuery<S: GraphStorage> {
     /// The saved query's name (`Execute` names it).
@@ -806,6 +825,7 @@ struct Hop<S: GraphStorage> {
 }
 
 /// The path search of a [`Hop`] (issue #41).
+#[derive(Clone)]
 struct HopSearch {
     /// The search as written.
     search: PathSearch,
@@ -825,42 +845,43 @@ enum CountScan {
     Edges(Option<Vec<String>>, usize),
 }
 
-/// The lowered query, ready to be emitted onto a source.
+/// The lowered query, ready to be emitted onto a source. The tables beside the instructions
+/// are shared (`Arc`): an instantiated template (perf wave 3 E3) copies only its instructions.
 struct Lowered<S: GraphStorage> {
     query: Arc<str>,
     instrs: Vec<Instr<S>>,
     /// The path label of each binding.
-    labels: Vec<CompactString>,
+    labels: Arc<[CompactString]>,
     /// Whether each binding gets `as()`.
-    labelled: Vec<bool>,
+    labelled: Arc<[bool]>,
     /// The materializing `WITH` column each binding stands for (`None`: a pattern binding).
-    columns: Vec<Option<ColumnRef>>,
+    columns: Arc<[Option<ColumnRef>]>,
     /// The row label of each segment (`#w<k>`; used only for a materializing `WITH`), then
     /// the one of the `RETURN` row (`#r`, read only by an aggregating `RETURN`'s `ORDER BY`).
-    row_labels: Vec<CompactString>,
+    row_labels: Arc<[CompactString]>,
     /// Whether the row of each segment (then the `RETURN` row) gets its row label.
-    rows_labelled: Vec<bool>,
+    rows_labelled: Arc<[bool]>,
     /// Per result pipeline (each segment, then `RETURN`): the binding each column holds, when
     /// the column is a bare variable (see [`Site::ordered`]); empty for the other segments.
-    ordered: Vec<Vec<Option<BindingId>>>,
+    ordered: Arc<[Vec<Option<BindingId>>]>,
     /// Per segment: a `FOR` without an ordinal, whose row is the item itself (its item reads
     /// `Binding::Current` on the row, `Binding::Label` of the row label after it).
-    items: Vec<bool>,
+    items: Arc<[bool]>,
     /// Per binding: the `OPTIONAL MATCH` part and the anchor of a group variable (`None`: not a
     /// group variable).
-    groups: Vec<Option<GroupRead>>,
+    groups: Arc<[Option<GroupRead>]>,
     /// The part label of each `OPTIONAL MATCH` segment that needs one (`#o<k>`, see
     /// [`Instr::PartLabel`]); empty for the others.
-    part_labels: Vec<CompactString>,
+    part_labels: Arc<[CompactString]>,
     /// Per binding: the inner label of a group variable a path variable reads (`#gv<id>`, set
     /// on the vertex each iteration reaches); empty for the others.
-    inner_labels: Vec<CompactString>,
+    inner_labels: Arc<[CompactString]>,
     /// Per binding: how a path variable is assembled (`None`: not a path variable).
-    paths: Vec<Option<PathRead>>,
+    paths: Arc<[Option<PathRead>]>,
     /// Per binding: the path variable of a `MERGE` as its create child assembles it, from the
     /// labels of the pattern's elements in path order (stage 3e, [`Site::creating`]); `None`
     /// for the others. Outside the create child it is a record column like the others.
-    created_paths: Vec<Option<Vec<PathPart>>>,
+    created_paths: Arc<[Option<Vec<PathPart>>]>,
     /// The query writes (stage 3a): no merge point of the lowering (design W15; the executor
     /// never merges a mutating plan, so its `lazy_barrier()` would be a no-op in the profile).
     /// The optimizer's general `lazy_barrier` rule may still place its pass-through
@@ -1131,8 +1152,8 @@ impl<S: GraphStorage> Lowered<S> {
                 }
                 Instr::Unit => g.inject(vec![ElementProperty::from(0_i64)]),
                 Instr::HasLabel(labels) => g.has_label(labels),
-                Instr::HasId(id) => g.has_id(id),
-                Instr::Has(key, predicate) => g.has_p(key, predicate),
+                Instr::HasId(id, _) => g.has_id(id),
+                Instr::Has(key, predicate, _) => g.has_p(key, predicate),
                 Instr::Filter {
                     condition,
                     site,
@@ -1727,8 +1748,8 @@ impl<S: GraphStorage> Lowered<S> {
     {
         match instr {
             Instr::HasLabel(labels) => t.has_label(labels),
-            Instr::HasId(id) => t.has_id(id),
-            Instr::Has(key, predicate) => t.has_p(key, predicate),
+            Instr::HasId(id, _) => t.has_id(id),
+            Instr::Has(key, predicate, _) => t.has_p(key, predicate),
             Instr::Filter {
                 condition,
                 site,
@@ -2197,36 +2218,89 @@ fn prepare<S: GraphStorage>(
 }
 
 /// [`prepare`] through this thread's cache of prepared queries (issue #43, [`super::cache`]):
-/// the parse and the binding of a text seen before are reused, and its plan while the facts
-/// it was planned from hold; the lowering runs on every call. Only `gql()` itself comes here, never the placeholder analyses.
+/// the parse and the binding of a text seen before are reused, its plan while the facts it
+/// was planned from hold, and the plan's lowering while the call's values pass the tests of a
+/// kept template ([`lower_planned`], perf wave 3 E3). Only `gql()` itself comes here, never
+/// the placeholder analyses.
 fn prepare_cached<S: GraphStorage>(
     query: &str,
     params: &[(CompactString, ElementProperty)],
     resolver: &Resolver<'_>,
-) -> Result<Lowered<S>, TraverserError> {
+) -> Result<(Lowered<S>, Option<WorkloadKey>), TraverserError> {
+    let fresh = |lowered: Result<Lowered<S>, TraverserError>| lowered.map(|l| (l, None));
     if query.len() > super::cache::MAX_CACHED_TEXT {
-        return prepare(query, params, resolver);
+        return fresh(prepare(query, params, resolver));
     }
     if let Some(prepared) = super::cache::get(query) {
         if !prepared.supplied_by(|name| params.iter().any(|(n, _)| n == name)) {
             // The binder's error, with its suggestion of a supplied name.
-            return prepare(query, params, resolver);
+            return fresh(prepare(query, params, resolver));
         }
         #[cfg(debug_assertions)]
         debug_check_bound(query, &prepared.bound);
         let planned = prepared.plan(resolver.facts);
-        return Lowering::new(query, &prepared.bound, &planned.plan, params).run(Start::Query);
+        return lower_planned(query, &prepared.bound, &planned, params);
     }
     let parsed = parse(query)?;
     if has_procedures(&parsed.body) {
         // Resolved against the catalog with the parameter values: never cached.
-        return prepare_parsed(parsed, query, params, resolver);
+        return fresh(prepare_parsed(parsed, query, params, resolver));
     }
     let bound = bind_with_parameters(&parsed, params.iter().map(|(name, _)| name.as_str()))?;
     let prepared = std::rc::Rc::new(super::cache::Prepared::new(bound));
     super::cache::insert(query, std::rc::Rc::clone(&prepared));
     let planned = prepared.plan(resolver.facts);
-    Lowering::new(query, &prepared.bound, &planned.plan, params).run(Start::Query)
+    lower_planned(query, &prepared.bound, &planned, params)
+}
+
+/// The lowering of the cached plan `planned` for a call with `params` (perf wave 3 E3): a kept
+/// template whose tests the values pass, instantiated with them (no lowering); else the plan
+/// lowered as a template over the call's values (`template` module docs), kept for the calls
+/// after it, and instantiated. A plan whose lowering cannot be kept is lowered afresh on every
+/// call, as before.
+fn lower_planned<S: GraphStorage>(
+    query: &str,
+    bound: &BoundQuery,
+    planned: &super::cache::Planned,
+    params: &[(CompactString, ElementProperty)],
+) -> Result<(Lowered<S>, Option<WorkloadKey>), TraverserError> {
+    if let Some(kept) = planned.template(params)
+        && let Ok(lowered) = kept.instantiate::<S>(params)
+    {
+        return Ok((lowered, kept.workload_key(params)));
+    }
+    #[cfg(test)]
+    super::cache::stats::count(super::cache::stats::Event::Lower);
+    let fresh = || {
+        Lowering::new(query, bound, &planned.plan, params)
+            .run::<S>(Start::Query)
+            .map(|lowered| (lowered, None))
+    };
+    if planned.refused() {
+        return fresh();
+    }
+    let recording = template::record_lowering();
+    let lowered = Lowering::new(query, bound, &planned.plan, params)
+        .run::<crate::graph::TraversalGraph>(Start::Query);
+    let recording = recording.finish();
+    // A lowering error is the same over every storage (the lowering never reads it).
+    let lowered = lowered?;
+    let kept = if recording.oversized {
+        None
+    } else {
+        template::Template::keep(&lowered, recording.conditions)
+    };
+    let key = match kept {
+        Some(kept) => planned.keep(kept).workload_key(params),
+        None => {
+            planned.refuse();
+            None
+        }
+    };
+    match lowered.instantiate::<S>(&super::template::Binder::new(params)) {
+        Ok(lowered) => Ok((lowered, key)),
+        Err(_) => fresh(),
+    }
 }
 
 /// Debug builds: a cached binding must be the one a fresh parse and bind of `query` gives.
@@ -2541,18 +2615,6 @@ fn binding_kind(binding: &super::bind::Binding, segments: &[Segment]) -> Kind {
     }
 }
 
-/// The value given for `$name` (the last one when given twice).
-fn parameter<'p>(
-    params: &'p [(CompactString, ElementProperty)],
-    name: &str,
-) -> Option<&'p ElementProperty> {
-    params
-        .iter()
-        .rev()
-        .find(|(n, _)| n.as_str() == name)
-        .map(|(_, value)| value)
-}
-
 /// The labels for the step that reaches an element (`None`: no label restriction there), the
 /// steps that run on the element before its `as()`, and the conjuncts holding a subquery (the
 /// hooked `gql:filter`s, then the fast-path `EXISTS` children) that run after it (design E11:
@@ -2725,7 +2787,7 @@ impl<'q> Lowering<'q> {
         let columns: Vec<Option<ColumnRef>> = bound.bindings.iter().map(|b| b.column).collect();
         let ordered = self.ordered_tables();
         let (mut labelled, rows_labelled) = self.labelled(&instrs, &columns, &ordered);
-        let items = self
+        let items: Vec<bool> = self
             .bound
             .segments
             .iter()
@@ -2746,18 +2808,18 @@ impl<'q> Lowering<'q> {
         Ok(Lowered {
             query: self.shared,
             instrs,
-            labels,
-            labelled,
-            columns,
-            row_labels,
-            rows_labelled,
-            ordered,
-            items,
-            groups,
-            part_labels,
-            inner_labels,
-            paths,
-            created_paths,
+            labels: labels.into(),
+            labelled: labelled.into(),
+            columns: columns.into(),
+            row_labels: row_labels.into(),
+            rows_labelled: rows_labelled.into(),
+            ordered: ordered.into(),
+            items: items.into(),
+            groups: groups.into(),
+            part_labels: part_labels.into(),
+            inner_labels: inner_labels.into(),
+            paths: paths.into(),
+            created_paths: created_paths.into(),
             writes: bound.writes(),
         })
     }
@@ -3372,8 +3434,8 @@ impl<'q> Lowering<'q> {
             match op {
                 Op::Scan(scan) => {
                     instrs.push(Instr::Scan);
-                    if let Some(id) = self.scan_id(scan) {
-                        instrs.push(Instr::HasId(id));
+                    if let Some((id, slot)) = self.scan_id(scan) {
+                        instrs.push(Instr::HasId(id, slot));
                     }
                     let (labels, steps, exists) =
                         self.element(scan.binding, &scan.filters, Vec::new())?;
@@ -3470,9 +3532,10 @@ impl<'q> Lowering<'q> {
     }
 
     /// The id of a scan's `element_id(n) = e` equality when `e` is a string constant or a
-    /// string `$parameter` (its value bound now): the scan becomes a point lookup. Any other
-    /// value keeps the plain scan with the conjunct's `gql:filter` (GQL `=`).
-    fn scan_id(&self, scan: &super::plan::Scan) -> Option<String> {
+    /// string `$parameter` (its value bound now, its name the template's slot): the scan
+    /// becomes a point lookup. Any other value keeps the plain scan with the conjunct's
+    /// `gql:filter` (GQL `=`).
+    fn scan_id(&self, scan: &super::plan::Scan) -> Option<(String, Option<CompactString>)> {
         let key = self
             .bound
             .binding(scan.binding)
@@ -3488,11 +3551,15 @@ impl<'q> Lowering<'q> {
                     return None;
                 }
                 match &value.kind {
-                    ExprKind::Literal(Literal::String(id)) => Some(id.clone()),
-                    ExprKind::Parameter(name) => match parameter(self.params, name) {
-                        Some(ElementProperty::String(id)) => Some(id.to_string()),
-                        _ => None,
-                    },
+                    ExprKind::Literal(Literal::String(id)) => Some((id.clone(), None)),
+                    ExprKind::Parameter(name) => {
+                        let id = match parameter(self.params, name) {
+                            Some(ElementProperty::String(id)) => Some(id.to_string()),
+                            _ => None,
+                        };
+                        slots::test(name, slots::Test::IsString(id.is_some()));
+                        id.map(|id| (id, Some(CompactString::from(name.as_str()))))
+                    }
                     _ => None,
                 }
             })
@@ -3786,7 +3853,7 @@ impl<'q> Lowering<'q> {
         let mut residual = filters.residual.clone();
         for &c in &filters.pushed {
             match self.pushed(c)? {
-                Some((key, predicate)) => instrs.push(Instr::Has(key, predicate)),
+                Some((key, predicate, slot)) => instrs.push(Instr::Has(key, predicate, slot)),
                 None => residual.push(c),
             }
         }
@@ -4443,9 +4510,14 @@ impl<'q> Lowering<'q> {
         }
     }
 
-    /// The `has(key, P)` of pushed conjunct `c`; `None` when a parameter's value does not fit
-    /// the form (the conjunct then stays in `gql:filter`).
-    fn pushed(&self, c: usize) -> Result<Option<(String, P<PValue>)>, TraverserError> {
+    /// The `has(key, P)` of pushed conjunct `c` (with the template's slot when the operand is
+    /// a `$parameter`); `None` when a parameter's value does not fit the form (the conjunct
+    /// then stays in `gql:filter`).
+    #[allow(clippy::type_complexity)]
+    fn pushed(
+        &self,
+        c: usize,
+    ) -> Result<Option<(String, P<PValue>, Option<PushSlot>)>, TraverserError> {
         let Some(Pushdown { key, op, operand }) =
             self.plan.pushdown.get(c).and_then(Option::as_ref)
         else {
@@ -4458,18 +4530,30 @@ impl<'q> Lowering<'q> {
                 .map(literal_pvalue)
                 .collect::<Option<Vec<_>>>()
                 .map(P::WithIn),
-            (PushOp::In, PushOperand::Parameter { name, .. }) => parameter(self.params, name)
-                .and_then(list_pvalues)
-                .map(P::WithIn),
             (op, PushOperand::Value(literal)) => {
                 literal_pvalue(literal).and_then(|v| single(*op, v))
             }
-            (op, PushOperand::Parameter { name, .. }) => parameter(self.params, name)
-                .and_then(scalar_pvalue)
-                .and_then(|v| single(*op, v)),
+            (op, PushOperand::Parameter { name, .. }) => {
+                let predicate =
+                    parameter(self.params, name).and_then(|value| pushed_predicate(*op, value));
+                slots::test(
+                    name,
+                    slots::Test::Pushable {
+                        op: *op,
+                        fits: predicate.is_some(),
+                    },
+                );
+                return Ok(predicate.map(|p| {
+                    let slot = PushSlot {
+                        name: CompactString::from(name.as_str()),
+                        op: *op,
+                    };
+                    (key.clone(), p, Some(slot))
+                }));
+            }
             (_, PushOperand::None | PushOperand::List(_)) => None,
         };
-        Ok(predicate.map(|p| (key.clone(), p)))
+        Ok(predicate.map(|p| (key.clone(), p, None)))
     }
 
     /// A result pipeline (`RETURN`, or a materializing `WITH`) of `columns` at `site`; `result`
@@ -4795,7 +4879,7 @@ impl<'q> Lowering<'q> {
                 | Instr::Unit
                 | Instr::CallQuery(_)
                 | Instr::HasLabel(_)
-                | Instr::HasId(_)
+                | Instr::HasId(..)
                 | Instr::Has(..)
                 | Instr::Label(_)
                 | Instr::RowLabel(_)
@@ -4911,7 +4995,11 @@ impl<'q> Lowering<'q> {
             ))
             .into_error(self.query)
         };
-        match parameter(self.params, name).map(|v| v.clone().into_logical()) {
+        let given = parameter(self.params, name);
+        if let Some(value) = given {
+            slots::exact(name, value);
+        }
+        match given.map(|v| v.clone().into_logical()) {
             Some(ElementProperty::Number(number)) => match number.as_i64() {
                 Some(value) => match u64::try_from(value) {
                     Ok(value) => Ok(usize::try_from(value).unwrap_or(usize::MAX)),
@@ -5387,6 +5475,18 @@ fn scalar_pvalue(value: &ElementProperty) -> Option<PValue> {
     }
 }
 
+/// The pushed predicate of comparison `op` with a parameter's `value`: `P.within(..)` of a
+/// list for `IN`, else the predicate of a pushable scalar; `None` when the value does not fit
+/// the form (the conjunct stays in `gql:filter`). A template's [`PushSlot`] makes its
+/// predicate from each call's value with it, and its [`slots::Test::Pushable`] compares
+/// whether a value fits.
+pub(crate) fn pushed_predicate(op: PushOp, value: &ElementProperty) -> Option<P<PValue>> {
+    match op {
+        PushOp::In => list_pvalues(value).map(P::WithIn),
+        _ => scalar_pvalue(value).and_then(|v| single(op, v)),
+    }
+}
+
 /// The elements of a list parameter for `IN`, `NULL`s dropped; `None` when it is not a list
 /// or holds a value that is not pushable.
 fn list_pvalues(value: &ElementProperty) -> Option<Vec<PValue>> {
@@ -5642,7 +5742,7 @@ fn mark_reads<S: GraphStorage>(instrs: &[Instr<S>], marks: &mut Marks<'_>) {
             | Instr::Unit
             | Instr::CallQuery(_)
             | Instr::HasLabel(_)
-            | Instr::HasId(_)
+            | Instr::HasId(..)
             | Instr::Has(..)
             | Instr::Label(_)
             | Instr::RowLabel(_)
@@ -5729,7 +5829,7 @@ fn in_part<S: GraphStorage>(instrs: &mut [Instr<S>], segment: usize) {
             | Instr::Unit
             | Instr::CallQuery(_)
             | Instr::HasLabel(_)
-            | Instr::HasId(_)
+            | Instr::HasId(..)
             | Instr::Has(..)
             | Instr::RowCheck(..)
             | Instr::Label(_)
@@ -5823,7 +5923,7 @@ fn mentions<S: GraphStorage>(instrs: &[Instr<S>], ids: &[BindingId]) -> bool {
         | Instr::Lookup { .. }
         | Instr::Unit
         | Instr::HasLabel(_)
-        | Instr::HasId(_)
+        | Instr::HasId(..)
         | Instr::Has(..)
         | Instr::Filter { .. }
         | Instr::RowCheck(..)
@@ -6007,6 +6107,8 @@ fn rename_aliases(expr: &mut Expr, within: Span, renames: &[(&str, String)]) {
 
 #[cfg(test)]
 mod merge_tests;
+
+pub(super) mod template;
 
 /// One lowered `MERGE` as text (stage 3e, for the lowering tests).
 #[cfg(test)]
