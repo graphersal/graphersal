@@ -8,6 +8,8 @@ use crate::gql::runtime::{
 };
 use crate::graph::GraphStorage;
 use crate::traversal::optimizer::path_analysis::PathRequirement;
+use crate::traversal::step::top_k::TopK;
+use crate::traversal::step::{BarrierFeed, TopKBound};
 use crate::*;
 
 /// One `ORDER BY` item.
@@ -30,6 +32,10 @@ pub(crate) struct GqlSortKey<S: GraphStorage> {
 /// input on, so the permission flow and the path analysis treat it like `order()`. A key holding
 /// `EXISTS` runs the bodies as the children of a [`SubqueryHost`] (stage 2b), each at most once
 /// per row. Built only by the GQL lowering; not a DSL step.
+///
+/// Bounded by the `SKIP` / `LIMIT` after it (the `top_k` optimizer rule, `top`), it keeps only
+/// the rows they take ([`TopK`]: same rows, same order, same ties) and takes its input in pieces
+/// ([`GraphStepFlatBarrier::feed`]), so a paged start never holds every row.
 struct StepGqlOrder<'g, S: GraphStorage + 'g> {
     query: Arc<str>,
     keys: Arc<[GqlSortKey<S>]>,
@@ -38,6 +44,8 @@ struct StepGqlOrder<'g, S: GraphStorage + 'g> {
     history: Arc<[CompactString]>,
     /// The subqueries the keys hold.
     host: SubqueryHost<'g, S>,
+    /// The bound of the slice after it, see [`TopKBound`].
+    top: Option<TopKBound>,
 }
 
 impl<'g, S: GraphStorage + 'g> Clone for StepGqlOrder<'g, S> {
@@ -49,6 +57,7 @@ impl<'g, S: GraphStorage + 'g> Clone for StepGqlOrder<'g, S> {
             labels: Arc::clone(&self.labels),
             history: Arc::clone(&self.history),
             host: self.host.clone(),
+            top: self.top,
         }
     }
 }
@@ -71,7 +80,11 @@ impl<'g, S: GraphStorage + 'g> fmt::Display for StepGqlOrder<'g, S> {
             f,
             "gql:order({})",
             crate::value::literal::rhai_strings(&keys)
-        )
+        )?;
+        match &self.top {
+            Some(top) => f.write_str(&top.render()),
+            None => Ok(()),
+        }
     }
 }
 
@@ -91,7 +104,99 @@ impl<'g, S: GraphStorage + 'g> StepGqlOrder<'g, S> {
             labels,
             history,
             host,
+            top: None,
         }
+    }
+
+    /// The sort keys of `traverser` into `values` (cleared first).
+    fn keys_into(
+        &self,
+        context: &mut TraverserContext<'_, S>,
+        traverser: &Traverser<S>,
+        values: &mut Vec<OrderValue>,
+    ) -> TraverserResult<()> {
+        values.clear();
+        let mut answers = SubqueryAnswers::default();
+        for key in self.keys.iter() {
+            // A limit error the row kept (a refused `Env::reserve`) wins over the evaluator's
+            // fallback error (`SubqueryHost::evaluate`).
+            let value =
+                self.host
+                    .evaluate(context, traverser, &self.bindings, &mut answers, |row| {
+                        key.expr.eval(row).map(|value| OrderValue::of(value, row))
+                    })?;
+            values.push(value.map_err(|error| Box::new(eval_error(&self.query, error)))?);
+        }
+        Ok(())
+    }
+
+    /// The order of two rows' keys: key by key, `DESC` reversed, the first difference wins.
+    fn compare(&self, a: &[OrderValue], b: &[OrderValue]) -> std::cmp::Ordering {
+        for ((a, b), key) in a.iter().zip(b).zip(self.keys.iter()) {
+            let order = compare_order(a, b);
+            let order = if key.descending {
+                order.reverse()
+            } else {
+                order
+            };
+            if order != std::cmp::Ordering::Equal {
+                return order;
+            }
+        }
+        std::cmp::Ordering::Equal
+    }
+}
+
+/// The bounded `gql:order` fed in pieces: the best rows so far ([`TopK`]) and one reused key
+/// buffer, so a row that does not enter keeps nothing.
+struct GqlOrderTopK<'s, 'g, S: GraphStorage + 'g> {
+    step: &'s StepGqlOrder<'g, S>,
+    top: TopK<Vec<OrderValue>, S>,
+    values: Vec<OrderValue>,
+    /// What the kept rows charged to the run's estimated memory (released by `finish`).
+    charged: u64,
+}
+
+impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GqlOrderTopK<'s, 'g, S> {
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        let step = self.step;
+        let compare = |a: &Vec<OrderValue>, b: &Vec<OrderValue>| step.compare(a, b);
+        for traverser in source {
+            context.tick()?;
+            step.keys_into(context, &traverser, &mut self.values)?;
+            if self.top.admits(&self.values, &compare) {
+                let values =
+                    std::mem::replace(&mut self.values, Vec::with_capacity(step.keys.len()));
+                self.top.push(values, traverser, &compare);
+            }
+        }
+        // The kept rows are held until the end: charged, then checked with everything else the
+        // run holds. A row is charged as the stream buffer of the full sort charges it (its
+        // traverser; the keys are not counted there either), so a bounded sort never needs more
+        // of `traversal.max_materialized_bytes` than the full sort of the same rows.
+        let row = std::mem::size_of::<Traverser<S>>();
+        let held = (self.top.len() as u64).saturating_mul(row as u64);
+        if held > self.charged {
+            context.memory.charge(held - self.charged);
+            self.charged = held;
+        }
+        context.check_memory_boundary()
+    }
+
+    fn finish(
+        self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        let step = self.step;
+        let compare = |a: &Vec<OrderValue>, b: &Vec<OrderValue>| step.compare(a, b);
+        context.memory.release(self.charged);
+        let sorted = self.top.into_sorted(&compare);
+        context.check_deadline()?;
+        Ok(Some(sorted))
     }
 }
 
@@ -169,6 +274,10 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepGqlOrder<'g, 
         context: &mut TraverserContext<'_, S>,
         source: Vec<Traverser<S>>,
     ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        if let Some(mut feed) = self.feed() {
+            feed.add(context, source)?;
+            return feed.finish(context);
+        }
         // The sort keys of every row in one flat buffer (row `i` owns the `width` keys from
         // `i * width`), so a row allocates no key vector of its own (rule 4).
         let width = self.keys.len();
@@ -197,25 +306,36 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepGqlOrder<'g, 
                 .get(start..start.saturating_add(width))
                 .unwrap_or(&[])
         };
-        keyed.sort_by(|(a, _), (b, _)| {
-            for ((a, b), key) in row_keys(*a).iter().zip(row_keys(*b)).zip(self.keys.iter()) {
-                let order = compare_order(a, b);
-                let order = if key.descending {
-                    order.reverse()
-                } else {
-                    order
-                };
-                if order != std::cmp::Ordering::Equal {
-                    return order;
-                }
-            }
-            std::cmp::Ordering::Equal
-        });
+        keyed.sort_by(|(a, _), (b, _)| self.compare(row_keys(*a), row_keys(*b)));
         // The sort itself cannot be interrupted; a budget it used up fails here.
         context.check_deadline()?;
         Ok(Some(
             keyed.into_iter().map(|(_, traverser)| traverser).collect(),
         ))
+    }
+
+    /// Bounded by the slice after it, the step takes its input in pieces: it holds only the
+    /// rows it keeps.
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
+        let top = self.top?;
+        Some(Box::new(GqlOrderTopK {
+            step: self,
+            top: TopK::new(top.keep),
+            values: Vec::with_capacity(self.keys.len()),
+            charged: 0,
+        }))
+    }
+
+    fn set_top_k(&mut self, bound: TopKBound) -> bool {
+        let changes = self.accepts_top_k(bound);
+        if changes {
+            self.top = Some(bound);
+        }
+        changes
+    }
+
+    fn accepts_top_k(&self, bound: TopKBound) -> bool {
+        self.top != Some(bound)
     }
 
     fn path_requirement(&self) -> PathRequirement {

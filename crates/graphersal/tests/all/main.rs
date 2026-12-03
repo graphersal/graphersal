@@ -313,6 +313,7 @@ mod text_query_tests;
 mod timeout_tests;
 mod token_classes_tests;
 mod token_predicate_tests;
+mod top_k_tests;
 mod transaction_tests;
 mod traversal_value_argument_tests;
 mod tree_side_effect_tests;

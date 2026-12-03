@@ -22,6 +22,7 @@ pub(crate) mod path_window;
 pub(crate) mod prop_path;
 pub mod sideeffect_steps;
 pub mod start_steps;
+pub(crate) mod top_k;
 
 pub use flatmap_steps::step_shortest_path::ShortestPathArg;
 pub(crate) use flatmap_steps::step_shortest_path::shortest_path_reason;
@@ -1570,6 +1571,31 @@ impl WindowPart {
     }
 }
 
+/// The bound of a sorting step that a run of `limit()`/`range()`/`skip()` steps directly follows
+/// (the `top_k` optimizer rule, [`GraphStepFlatBarrier::set_top_k`]): the slice takes at most the
+/// first `keep` units of the sorted stream (`skip + take`), so the sort keeps only those
+/// ([`top_k::TopK`]). The slice steps stay in the plan and cut as before; rendered
+/// `order().by("age", desc) [top 10]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TopKBound {
+    /// The units the sorting step keeps.
+    pub(crate) keep: u64,
+}
+
+impl TopKBound {
+    /// The bound of the slice `parts` (in plan order) take; `None` for an unbounded tail.
+    pub(crate) fn of(parts: &[WindowPart]) -> Option<Self> {
+        SourceWindow::of(parts).map(|window| Self {
+            keep: window.stop_after,
+        })
+    }
+
+    /// The sorting step's rendering suffix: ` [top 10]`.
+    pub(crate) fn render(&self) -> String {
+        format!(" [top {}]", self.keep)
+    }
+}
+
 /// The scan bound of a leading `v()`/`e()` that a run of `limit()`/`range()`/`skip()` steps
 /// directly follows (issue #39): those steps keep at most the first `stop_after` elements of the
 /// source's stream, so the scan stops once it has produced that many, and its cost no longer
@@ -2574,6 +2600,18 @@ pub(crate) trait GraphStepFlatBarrier<'g, S: GraphStorage + 'g>:
     /// stays). Default: none.
     fn source_window_part(&self) -> Option<WindowPart> {
         None
+    }
+    /// Bounds this sorting step (`order()`, `gql:order`) by the slice after it (the `top_k`
+    /// optimizer rule, [`TopKBound`]): it keeps only the first `bound.keep` units of its sorted
+    /// output instead of sorting the whole stream, and gives exactly what the full sort gives
+    /// the slice. Answers whether the bound changed the step; `false` (the default) for a step
+    /// that does not sort by keys (`Order.shuffle` included).
+    fn set_top_k(&mut self, _bound: TopKBound) -> bool {
+        false
+    }
+    /// Whether [`Self::set_top_k`] with `bound` would change the step.
+    fn accepts_top_k(&self, _bound: TopKBound) -> bool {
+        false
     }
     /// The data a GQL `DELETE` step (`gql:delete`) removes, from its own static target facts,
     /// never from the flow (the current object is not the target): one `(element kind,

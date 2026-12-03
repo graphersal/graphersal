@@ -475,7 +475,7 @@ gql:project("p.name", "s.name")
 === MATCH (p:person) WITH p, p.age AS a ORDER BY a LIMIT 2 MATCH (p)-->(x) RETURN p.name, a, x.name
 v(labels: ["person"])
 gql:project("p", "a")
-gql:order("a")
+gql:order("a") [top 2]
 limit(2)
 as("#w1") [path: labels(#w1)]
 gql:bind("p") [path: labels(#w1)]

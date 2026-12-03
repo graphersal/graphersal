@@ -25,9 +25,10 @@ The rules run in this order, once per traversal level. Each has a stable name: t
 | 7 | [Barrier Pushdown](barrier_pushdown.md) | `barrier_pushdown` | on | `out_e().has_label(..)` → `out_e(labels)` |
 | 8 | [Group Count Pushdown](group_count_pushdown.md) | `group_count_pushdown` | on | `v().group_count().by(T.label)` → one fused step |
 | 9 | [Count Pushdown](count_pushdown.md) | `count_pushdown` | on | `v().count()` → one fused step |
-| 10 | [Lazy Barrier](lazy_barrier.md) | `lazy_barrier` | on | inserts `lazy_barrier()` between adjacent adjacency steps |
+| 10 | [Top-K](top_k.md) | `top_k` | on | `order().limit(k)` / `range(..)`, GQL `ORDER BY .. LIMIT k` → a sort that keeps only the rows the slice takes (`[top k]`) |
+| 11 | [Lazy Barrier](lazy_barrier.md) | `lazy_barrier` | on | inserts `lazy_barrier()` between adjacent adjacency steps |
 
-All 10 rules ship on by default; none is opt-in today. The order matters: the early rules
+All 11 rules ship on by default; none is opt-in today. The order matters: the early rules
 bring filters into the position where the later ones can fold them. For example
 `g.v().where(__.has_label("person")).count()` becomes `v(labels: ["person"]).count()` through
 `where_unnest`, `source_filter_pushdown` and `count_pushdown` together.
@@ -35,7 +36,8 @@ bring filters into the position where the later ones can fold them. For example
 **Nested traversals** (the children of `where()`, `union()`, `repeat()`, `by(__...)`, ...) are
 optimized first, bottom-up, with the same rules, before their parent level. The rules that fold
 into a start step only fire on a level that begins with `v()`/`e()`, so they rarely apply inside a
-child; `where_unnest`, `filter_reorder`, `barrier_pushdown` and `lazy_barrier` do.
+child; `where_unnest`, `filter_reorder`, `barrier_pushdown` and `lazy_barrier` do. `top_k` fires
+only on the top level.
 
 **Modulators.** A `by()` belongs to the step in front of it and moves with it: no rule moves a
 filter across a `by()`, `from()`/`to()` or `as()`. `filter_reorder`, `has_id_pushdown`,
@@ -102,7 +104,7 @@ A name that is neither a rule above nor `"all"`, or a rule named in both lists, 
 
 ```console
 $ graphersal -e 'g.with("optimizer.disabled", ["no_such_rule"]).v().count().to_list()'
-Error: Invalid value for option 'optimizer.disabled': unknown optimizer rule "no_such_rule"; valid names are: where_unnest, add_property_fold, filter_reorder, has_id_pushdown, source_filter_pushdown, property_index, barrier_pushdown, group_count_pushdown, count_pushdown, lazy_barrier, all
+Error: Invalid value for option 'optimizer.disabled': unknown optimizer rule "no_such_rule"; valid names are: where_unnest, add_property_fold, filter_reorder, has_id_pushdown, source_filter_pushdown, property_index, barrier_pushdown, group_count_pushdown, count_pushdown, top_k, lazy_barrier, all
 Help: Set 'optimizer.disabled'/'optimizer.enabled' to an array of optimizer rule names ...
 ```
 

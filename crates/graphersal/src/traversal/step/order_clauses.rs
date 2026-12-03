@@ -2,6 +2,8 @@
 //! `FlatBarrier`) and the per-traverser one (`order(Scope.local)`, a `Map`), so both build, resolve
 //! and compare their keys with one implementation.
 
+use std::cmp::Ordering;
+
 use crate::error::TraverserResult;
 use crate::graph::GraphStorage;
 use crate::traversal::optimizer::path_analysis::{PathAnalysis, PathRequirement};
@@ -99,10 +101,29 @@ impl<'g, S: GraphStorage + 'g> OrderClauses<'g, S> {
         context: &mut TraverserContext<'_, S>,
         traverser: &Traverser<S>,
     ) -> TraverserResult<Option<Vec<ElementProperty>>> {
-        let mut keys = Vec::with_capacity(self.clauses.len().max(1));
+        let mut keys = Vec::with_capacity(self.width());
+        Ok(self
+            .keys_into(context, traverser, &mut keys)?
+            .then_some(keys))
+    }
+
+    /// The number of sort keys a traverser gets (one natural key when there is no clause).
+    pub(crate) fn width(&self) -> usize {
+        self.clauses.len().max(1)
+    }
+
+    /// [`keys`](Self::keys) into `keys` (cleared first), so a caller that drops most rows
+    /// reuses one buffer; `false` when a clause is unproductive (`keys` is then partial).
+    pub(crate) fn keys_into(
+        &self,
+        context: &mut TraverserContext<'_, S>,
+        traverser: &Traverser<S>,
+        keys: &mut Vec<ElementProperty>,
+    ) -> TraverserResult<bool> {
+        keys.clear();
         if self.clauses.is_empty() {
             keys.push(traverser.value.into_node_property(context.storage)?);
-            return Ok(Some(keys));
+            return Ok(true);
         }
         for (by, _) in &self.clauses {
             let key = match by {
@@ -114,14 +135,53 @@ impl<'g, S: GraphStorage + 'g> OrderClauses<'g, S> {
                         by,
                     )? {
                         Some(value) => value.into_node_property(context.storage)?,
-                        None => return Ok(None),
+                        None => return Ok(false),
                     }
                 }
                 None => traverser.value.into_node_property(context.storage)?,
             };
             keys.push(key);
         }
-        Ok(Some(keys))
+        Ok(true)
+    }
+
+    /// Whether a clause shuffles (`Order.shuffle`): the order then is random, not a key order,
+    /// and no bounded selection ([`compare`](Self::compare)) applies.
+    pub(crate) fn shuffles(&self) -> bool {
+        self.clauses
+            .iter()
+            .any(|(_, order)| *order == Order::Shuffle)
+    }
+
+    /// The order of two key lists from [`keys`](Self::keys) by the clauses, for clauses without
+    /// a shuffling one ([`shuffles`](Self::shuffles)); [`sort`](Self::sort) orders by the same
+    /// comparison.
+    pub(crate) fn compare(&self, a: &[ElementProperty], b: &[ElementProperty]) -> Ordering {
+        if self.clauses.is_empty() {
+            return Self::compare_from(a, b, std::iter::once(&Order::Asc));
+        }
+        Self::compare_from(a, b, self.clauses.iter().map(|(_, order)| order))
+    }
+
+    /// Compares `a` and `b` key by key with the directions `orders`, the first difference wins.
+    fn compare_from<'o>(
+        a: &[ElementProperty],
+        b: &[ElementProperty],
+        orders: impl Iterator<Item = &'o Order>,
+    ) -> Ordering {
+        for ((a, b), order) in a.iter().zip(b.iter()).zip(orders) {
+            let cmp = compare_element_property(a, b);
+            let cmp = match order {
+                Order::Asc => cmp,
+                Order::Desc => cmp.reverse(),
+                // Only clauses after the last shuffle reach the comparator.
+                Order::Shuffle => Ordering::Equal,
+            };
+            if cmp != Ordering::Equal {
+                return cmp;
+            }
+        }
+        Ordering::Equal
     }
 
     /// Sorts `keyed` (keys from [`keys`](Self::keys)) by the clauses. Never `sort_unstable_by`:
@@ -158,23 +218,11 @@ impl<'g, S: GraphStorage + 'g> OrderClauses<'g, S> {
         }
         orders.drain(..start);
         keyed.sort_by(|(a_keys, _), (b_keys, _)| {
-            for ((a, b), order) in a_keys[start..]
-                .iter()
-                .zip(b_keys[start..].iter())
-                .zip(orders.iter())
-            {
-                let cmp = compare_element_property(a, b);
-                let cmp = match order {
-                    Order::Asc => cmp,
-                    Order::Desc => cmp.reverse(),
-                    // Only clauses after the last shuffle reach the comparator.
-                    Order::Shuffle => std::cmp::Ordering::Equal,
-                };
-                if cmp != std::cmp::Ordering::Equal {
-                    return cmp;
-                }
-            }
-            std::cmp::Ordering::Equal
+            Self::compare_from(
+                a_keys.get(start..).unwrap_or(&[]),
+                b_keys.get(start..).unwrap_or(&[]),
+                orders.iter().copied(),
+            )
         });
     }
 
