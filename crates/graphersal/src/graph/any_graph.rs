@@ -35,6 +35,17 @@ pub(crate) mod sealed {
         /// database (its model registry), else the default registry.
         #[allow(private_interfaces)]
         fn model_embedders(&self) -> std::sync::Arc<crate::value::Embedders>;
+
+        /// Runs `f` on the definition of `kind` named `name` (`None` without one) under the
+        /// graph's read lock, borrowed: what [`AnyGraph::definition`](super::AnyGraph::definition)
+        /// reads, without copying it (a saved-query call compares it with its compiled-body
+        /// cache). `f` must not touch the graph. Fails like `AnyGraph::definition`.
+        fn with_definition(
+            &self,
+            kind: crate::graph::definition::DefinitionKind,
+            name: &str,
+            f: &mut dyn FnMut(Option<&crate::graph::definition::Definition>),
+        ) -> Result<(), crate::error::GraphError>;
     }
 }
 
@@ -400,6 +411,17 @@ where
             Some(registry) => registry.embedders(),
             None => crate::value::Embedders::default_registry(),
         }
+    }
+
+    fn with_definition(
+        &self,
+        kind: DefinitionKind,
+        name: &str,
+        f: &mut dyn FnMut(Option<&Definition>),
+    ) -> Result<(), GraphError> {
+        let guard = self.read_checked()?;
+        f(guard.definition(kind, name)?);
+        Ok(())
     }
 }
 

@@ -276,9 +276,6 @@ const SAVED_QUERY_ARGUMENTS: &str = "the arguments of a saved query";
 /// What the parameters of a GQL query are called in the error of a non-object.
 const GQL_PARAMETERS: &str = "the parameters of a GQL query";
 
-/// The dialects of a saved query written in GQL (`graphersal-gql/<version>`).
-const GQL_DIALECT_PREFIX: &str = "graphersal-gql/";
-
 /// The call text of the GQL query `query` with the parameters `params` (a JSON object, `$name`
 /// in the query reads the entry `name`; `null` or `{}`: none): `g.gql("MATCH ..", #{min: 30})`.
 /// The query is written as one Rhai string literal and the parameters as Rhai literals, so
@@ -823,11 +820,11 @@ impl Session {
         answer_value(&self.run_saved_query_text(name, params, authorizer, cancel))
     }
 
-    /// [`Self::run_saved_query`] answered as JSON text, the body `POST /api/v1/query` sends. A
-    /// query written in GQL takes the client path: its arguments become values directly and
-    /// the answer is written once, rows included, with no Rhai text and no playground response
-    /// (`client.rs`); a query in Rhai runs its call text ([`query_call_text`]). Both answer the
-    /// same values.
+    /// [`Self::run_saved_query`] answered as JSON text, the body `POST /api/v1/query` sends: the
+    /// client path (`client.rs`) for a query of any language. The arguments become values
+    /// directly (typed as [`query_call_text`] types them), the query is called by name (its
+    /// definition read once, by the call) and the answer is written once, rows included, with
+    /// no Rhai text and no playground response. Same values as the call text's answer.
     pub fn run_saved_query_text(
         &mut self,
         name: &str,
@@ -835,34 +832,17 @@ impl Session {
         authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
         cancel: &graphersal::exec::CancelToken,
     ) -> String {
-        let failed = || format!("the saved query \"{name}\" failed");
-        // Only to choose the path: the call reads the definition again under its checks, and
-        // anything else (no such query, a catalog that cannot be read) is the call text's
-        // answer.
-        let gql = matches!(
-            self.graph.query(name),
-            Ok(Some(query)) if query.dialect().starts_with(GQL_DIALECT_PREFIX)
-        );
-        if gql {
-            let args = match crate::client::json_params(params, SAVED_QUERY_ARGUMENTS) {
-                Ok(args) => args,
-                Err(err) => return api_failure(err.to_string()).to_string(),
-            };
-            return self.run_client(
-                crate::client::ClientCall::SavedGql { name, args },
-                &crate::RunOptions::default(),
-                authorizer,
-                cancel,
-                failed,
-            );
-        }
-        let script = match query_call_text(name, params) {
-            Ok(script) => script,
+        let args = match crate::client::json_params(params, SAVED_QUERY_ARGUMENTS) {
+            Ok(args) => args,
             Err(err) => return api_failure(err.to_string()).to_string(),
         };
-        let options = crate::RunOptions::default();
-        self.run_for_api(&script, &options, authorizer, cancel, failed)
-            .to_string()
+        self.run_client(
+            crate::client::ClientCall::Saved { name, args },
+            &crate::RunOptions::default(),
+            authorizer,
+            cancel,
+            || format!("the saved query \"{name}\" failed"),
+        )
     }
 
     /// Runs the GQL query `query` with the parameters `params` (a JSON object, `$name` in the
@@ -919,11 +899,14 @@ impl Session {
         )
     }
 
-    /// One run of `script` for an API caller ([`Self::run_saved_query`], [`Self::run_gql`]):
+    /// One run of `script` for an API caller, the path [`Self::run_saved_query`] and
+    /// [`Self::run_gql`] took before the client path (`client.rs`), kept as the oracle of its
+    /// differential tests (`client_tests.rs`):
     /// [`Self::execute_with_cancel`] without the display (`options`' display limits replaced)
     /// and the drawn subgraph, its answer reshaped to `{ok, results | error, mutated, changes}`
     /// plus `profile` when `options.profile` is set. `failed` names the failure when the engine
     /// answers no error object.
+    #[cfg(test)]
     fn run_for_api(
         &mut self,
         script: &str,
@@ -1198,6 +1181,10 @@ pub(crate) fn carry_catalog<S: GraphStorage>(
 #[cfg(test)]
 #[path = "client_tests.rs"]
 mod client_tests;
+
+#[cfg(test)]
+#[path = "client_saved_tests.rs"]
+mod client_saved_tests;
 
 #[cfg(test)]
 mod tests {

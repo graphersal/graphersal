@@ -1,17 +1,20 @@
 //! The client path of the HTTP API: `POST /api/v1/gql` ([`Session::run_gql_text`]) and a saved
-//! query written in GQL called through `POST /api/v1/query` ([`Session::run_saved_query_text`])
-//! run without any Rhai text and without the playground's response.
+//! query of any language called through `POST /api/v1/query` ([`Session::run_saved_query_text`])
+//! run without any Rhai call text and without the playground's response.
 //!
 //! The JSON parameters become engine values directly ([`json_params`], typed exactly as the call
 //! text `g.gql("..", #{..})` / `g.query("..", #{..})` types them through Rhai literals); the
 //! query runs as the call in a script would ([`ScriptGraphTraversalSource::gql_from_host`],
-//! [`ScriptGraphTraversalSource::gql_query_from_host`] on the session source `g` of
+//! [`ScriptGraphTraversalSource::query_from_host`] on the session source `g` of
 //! [`ScriptGraphTraversalSource::host_source`], with the session's presets, authorizer, script
 //! limits and `now()`), as ONE run like [`Session::execute_with_cancel`]: the same whole-run
-//! unit, commit and rollback, cancellation, workload channel and automatic checkpoint. The
-//! answer `{ok, results | error, mutated, changes}` (plus `profile` when asked) is written as
-//! JSON text once: the rows straight from the execution's values (the engine's value codec),
-//! with no display, no graph info, no subgraph and no copy of the results.
+//! unit, commit and rollback, cancellation, workload channel and automatic checkpoint. A saved
+//! query's definition is read once, by the call itself. The answer `{ok, results | error,
+//! mutated, changes}` (plus `profile` when asked) is written as JSON text once: the rows of a
+//! returned traversal straight from the execution's values (the engine's value codec), a value a
+//! Rhai body computed straight from the script value
+//! ([`graphersal::script::write_script_results_json`]), with no display, no graph info, no
+//! subgraph and no copy of the results.
 
 use std::sync::Arc;
 
@@ -19,8 +22,12 @@ use graphersal::auth::Authorizer;
 use graphersal::changes::RollbackReason;
 use graphersal::exec::CancelToken;
 use graphersal::prelude::*;
+use graphersal::profile::TraversalMetrics;
 use graphersal::script::rhai::{Dynamic, EvalAltResult};
-use graphersal::script::{ScriptExecution, ScriptGraphTraversalSource, render_scope_options};
+use graphersal::script::{
+    RenderedText, ScriptExecution, ScriptGraphTraversalSource, render_scope_options,
+    schema_of_value, write_script_results_json,
+};
 use graphersal::storage::AnyGraph;
 use serde_json::Value;
 
@@ -39,8 +46,8 @@ pub(crate) enum ClientCall<'a> {
         query: &'a str,
         params: Vec<(CompactString, ElementProperty)>,
     },
-    /// `g.query(name, args)` of a saved query written in GQL.
-    SavedGql {
+    /// `g.query(name, args)` of a saved query in any language.
+    Saved {
         name: &'a str,
         args: Vec<(CompactString, ElementProperty)>,
     },
@@ -287,18 +294,12 @@ impl Session {
             ClientCall::Gql { query, params } => g
                 .gql_from_host(&self.engine, query, params)
                 .map(Dynamic::from),
-            ClientCall::SavedGql { name, args } => g
-                .gql_query_from_host(&self.engine, name, args)
-                .and_then(|value| {
-                    value.ok_or_else(|| {
-                        format!("the saved query \"{name}\" is not written in GQL").into()
-                    })
-                }),
+            ClientCall::Saved { name, args } => g.query_from_host(&self.engine, name, args),
         };
         drop(g);
         let limits = &self.presets().limits;
         let mut out = match value {
-            Ok(value) => self.outcome_of(value, options, failed),
+            Ok(value) => self.outcome_of(value, options, &render, failed),
             Err(err) => Outcome::failed(&script_error(
                 &graphersal::script::map_eval_error(err, limits),
                 limits,
@@ -355,16 +356,31 @@ impl Session {
         answer_text(out, mutated, changes, options.profile)
     }
 
-    /// The outcome of the value a call answered: a traversal runs now as the playground runs a
-    /// traversal without a terminal (`execute(#{profile, profile_types})`), its rows written
-    /// once; any other value (no GQL call answers one) is its results.
+    /// The outcome of the value a call answered, as the playground classifies the value of a
+    /// run (`Session::classify`): a traversal runs now as the playground runs a traversal
+    /// without a terminal (`execute(#{profile, profile_types})`), its rows written once; an
+    /// execution's rows the same way; data (what a Rhai body computes: a list, a map, a scalar,
+    /// elements, nothing) is written from the script value straight to JSON; the rest (the
+    /// graph `g` itself, a profile, a schema, a visualizer's text, none of which a GQL call
+    /// answers) is classified by the playground's code and its results taken from there.
     fn outcome_of(
         &self,
         value: Dynamic,
         options: &RunOptions,
+        render: &graphersal::exec::RenderOptions,
         failed: impl FnOnce() -> String,
     ) -> Outcome {
-        match value.try_cast_result::<ScriptGraphTraversalSource>() {
+        let graph_value = value
+            .read_lock::<ScriptGraphTraversalSource>()
+            .is_some_and(|source| source.is_graph_value());
+        if graph_value
+            || value.is::<TraversalMetrics>()
+            || value.is::<RenderedText>()
+            || (value.is_map() && schema_of_value(&value).is_some())
+        {
+            return self.classified(value, options, render, failed);
+        }
+        let value = match value.try_cast_result::<ScriptGraphTraversalSource>() {
             Ok(mut traversal) => {
                 let mut opts = graphersal::script::rhai::Map::new();
                 opts.insert("profile".into(), Dynamic::from_bool(options.profile));
@@ -377,29 +393,56 @@ impl Session {
                     opts.insert("profile_types".into(), Dynamic::from_array(types));
                 }
                 let exec = traversal.execute_dynamic(Dynamic::from_map(opts));
-                execution_outcome(exec, failed)
+                return execution_outcome(exec, failed);
             }
-            Err(value) => {
-                let is_list = value.is_array();
-                let results = if value.is_unit() {
-                    Vec::new()
-                } else {
-                    match graphersal::script::script_value_to_property(
-                        value,
-                        self.presets().limits.max_value_depth,
-                    ) {
-                        Ok(ElementProperty::Array(items)) if is_list => items,
-                        Ok(other) => vec![other],
-                        Err(err) => return Outcome::failed_with(&format_diagnostic(&err)),
-                    }
-                };
-                let mut body = String::from("{\"ok\":true,\"results\":");
-                body.push_str(&crate::display::values_json(&results));
-                Outcome::Ok {
-                    body,
-                    profile: None,
-                }
-            }
+            Err(value) => value,
+        };
+        let value = match value.try_cast_result::<ScriptExecution>() {
+            Ok(exec) => return execution_outcome(exec, failed),
+            Err(value) => value,
+        };
+        let mut body = String::from("{\"ok\":true,\"results\":");
+        match write_script_results_json(&value, self.presets().limits.max_value_depth, &mut body) {
+            Ok(()) => Outcome::Ok {
+                body,
+                profile: None,
+            },
+            Err(err) => Outcome::failed_with(&format_diagnostic(&err)),
+        }
+    }
+
+    /// The outcome of a value only the playground's classification knows (`outcome_of`): its
+    /// `execution` part's results or error.
+    fn classified(
+        &self,
+        value: Dynamic,
+        options: &RunOptions,
+        render: &graphersal::exec::RenderOptions,
+        failed: impl FnOnce() -> String,
+    ) -> Outcome {
+        let classified = self.classify(value, None, options, render);
+        let mut execution: Value = match serde_json::from_str(classified.execution()) {
+            Ok(execution) => execution,
+            Err(err) => return Outcome::failed_with(&format!("malformed engine answer: {err}")),
+        };
+        let profile = match execution.get("profile") {
+            None | Some(Value::Null) => None,
+            Some(profile) => Some(profile.to_string()),
+        };
+        if classified.is_ok() {
+            let results = match execution.get_mut("results").map(Value::take) {
+                Some(results @ Value::Array(_)) => results,
+                _ => Value::Array(Vec::new()),
+            };
+            let mut body = String::from("{\"ok\":true,\"results\":");
+            body.push_str(&results.to_string());
+            Outcome::Ok { body, profile }
+        } else {
+            let error = match execution.get("error") {
+                Some(error) if error.is_object() => error.to_string(),
+                _ => serde_json::json!({ "message": failed() }).to_string(),
+            };
+            Outcome::Failed { error, profile }
         }
     }
 }

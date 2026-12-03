@@ -11,10 +11,13 @@
 //! 1. asks the caller's authorizer for `Execute` on the query (before anything runs);
 //! 2. binds the named arguments against the parameter schemas (unknown, missing, wrong type or
 //!    constraint: an error naming the parameter; defaults substituted; the only conversion is
-//!    the schema's write coercion, `int64` -> `float64` and a canonical uuid string);
-//! 3. compiles the body, through a per-thread cache keyed by the query's name, dialect,
+//!    the schema's write coercion, `int64` -> `float64`, a canonical uuid string and the text of
+//!    a declared date or time format); an argument is data (a date or time value too), never a
+//!    traversal or a closure;
+//! 3. compiles the body, through a per-thread cache matched by the query's name, dialect,
 //!    parameter names and source text, so a changed definition (also one restored by a
-//!    rollback) never meets a stale compiled form;
+//!    rollback) never meets a stale compiled form; the definition is read once, borrowed, and a
+//!    call whose definition equals a cached one uses that cached copy;
 //! 4. runs the function with the caller's engine in a scope whose `g` is the caller's graph
 //!    under a restriction:
 //!    - a query of the dialect [`QUERY_DIALECT`] (or one called from a read-only body) runs
@@ -209,41 +212,101 @@ fn served_dialects() -> String {
 /// What [`compile`] yields: the compiled body or why it is not a valid body.
 type CompileResult = Rc<Result<Compiled, String>>;
 
-/// The cache key: everything the compile check depends on.
-#[derive(PartialEq, Eq, Hash)]
-struct CacheKey {
-    name: String,
-    dialect: String,
-    params: Vec<String>,
-    source: String,
+/// A definition a call or a check met, with its compiled body (shared by every cached definition
+/// that compiles alike, [`compiles_alike`]). A call whose stored definition equals `query` uses
+/// this copy and compiled body, so it neither copies the definition nor builds a cache key.
+struct CachedQuery {
+    query: QueryDefinition,
+    compiled: CompileResult,
+}
+
+/// How many definitions of one name the cache keeps (a name defined differently in two graphs
+/// served by one thread, or changed and rolled back, keeps both); the oldest goes first.
+const KEPT_PER_NAME: usize = 4;
+
+/// The compiled bodies of a thread, by query name.
+#[derive(Default)]
+struct CompiledCache {
+    by_name: HashMap<String, Vec<Rc<CachedQuery>>>,
+    /// The number of entries over all names.
+    len: usize,
+}
+
+impl CompiledCache {
+    /// The compiled body of a cached definition of `name` that compiles like `query`.
+    fn compiled_like(&self, name: &str, query: &QueryDefinition) -> Option<CompileResult> {
+        self.by_name
+            .get(name)?
+            .iter()
+            .find(|entry| compiles_alike(&entry.query, query))
+            .map(|entry| entry.compiled.clone())
+    }
+
+    /// The cached definition of `name` equal to `query`.
+    fn equal(&self, name: &str, query: &QueryDefinition) -> Option<Rc<CachedQuery>> {
+        self.by_name
+            .get(name)?
+            .iter()
+            .find(|entry| entry.query == *query)
+            .cloned()
+    }
+
+    fn insert(&mut self, name: &str, entry: Rc<CachedQuery>) {
+        if self.len >= CACHE_CAPACITY {
+            self.by_name.clear();
+            self.len = 0;
+        }
+        let entries = self.by_name.entry(name.to_string()).or_default();
+        if entries.len() >= KEPT_PER_NAME {
+            entries.remove(0);
+            self.len -= 1;
+        }
+        entries.push(entry);
+        self.len += 1;
+    }
+}
+
+/// Whether two definitions compile to the same body: everything the compile check depends on
+/// (dialect, parameter names in order, source text) is equal.
+fn compiles_alike(a: &QueryDefinition, b: &QueryDefinition) -> bool {
+    a.source() == b.source()
+        && a.dialect() == b.dialect()
+        && a.params().len() == b.params().len()
+        && a.params()
+            .iter()
+            .zip(b.params())
+            .all(|((x, _), (y, _))| x == y)
 }
 
 thread_local! {
-    /// Compiled bodies of this thread (Rhai's AST is not `Send`). Keyed by the definition's
+    /// Compiled bodies of this thread (Rhai's AST is not `Send`). Matched by the definition's
     /// text, so every change of a definition (also a rollback) picks its own entry.
-    static COMPILED: RefCell<HashMap<CacheKey, CompileResult>> = RefCell::new(HashMap::new());
+    static COMPILED: RefCell<CompiledCache> = RefCell::new(CompiledCache::default());
 }
 
 /// The compiled body of the saved query `name`, from the cache or compiled with `engine`.
 fn compile(engine: &Engine, name: &str, query: &QueryDefinition) -> CompileResult {
-    let key = CacheKey {
-        name: name.to_string(),
-        dialect: query.dialect().to_string(),
-        params: query.params().iter().map(|(p, _)| p.clone()).collect(),
-        source: query.source().to_string(),
-    };
-    if let Some(hit) = COMPILED.with(|cache| cache.borrow().get(&key).cloned()) {
+    if let Some(hit) = COMPILED.with(|cache| cache.borrow().compiled_like(name, query)) {
         return hit;
     }
-    let compiled = Rc::new(compile_uncached(engine, name, query));
-    COMPILED.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= CACHE_CAPACITY {
-            cache.clear();
-        }
-        cache.insert(key, compiled.clone());
-    });
-    compiled
+    cache_query(engine, name, query.clone()).compiled.clone()
+}
+
+/// The cached definition of `name` equal to `query`, if any (no copy of the definition).
+fn cached_equal(name: &str, query: &QueryDefinition) -> Option<Rc<CachedQuery>> {
+    COMPILED.with(|cache| cache.borrow().equal(name, query))
+}
+
+/// Caches `query` (the definition of `name`) with its compiled body: the body of a cached
+/// definition that compiles alike, else compiled now with `engine`.
+fn cache_query(engine: &Engine, name: &str, query: QueryDefinition) -> Rc<CachedQuery> {
+    let compiled = match COMPILED.with(|cache| cache.borrow().compiled_like(name, &query)) {
+        Some(compiled) => compiled,
+        None => Rc::new(compile_uncached(engine, name, &query)),
+    };
+    let entry = Rc::new(CachedQuery { query, compiled });
+    COMPILED.with(|cache| cache.borrow_mut().insert(name, entry.clone()));
+    entry
 }
 
 /// Checks the body of the saved query `name` the way a call does, without running it: the
@@ -685,6 +748,7 @@ fn non_data(value: &Dynamic, levels: usize) -> Option<String> {
         || value.is::<ScriptUuid>()
         || value.is::<ScriptVector>()
         || value.is::<ScriptMap>()
+        || is_temporal(value)
     {
         return None;
     }
@@ -1193,6 +1257,27 @@ impl CallArgs {
     }
 }
 
+/// What the lookup of a called saved query found ([`ScriptGraphTraversalSource::query_definition`]).
+enum FoundQuery {
+    /// A definition equal to a cached one: that copy with its compiled body.
+    Cached(Rc<CachedQuery>),
+    /// A definition not cached yet (a copy), compiled when the call gets to its body.
+    Uncached(QueryDefinition),
+    /// A definition this version keeps opaque (it could not decode it).
+    Opaque,
+}
+
+impl FoundQuery {
+    /// The saved query; `None` for an opaque definition.
+    fn query(&self) -> Option<&QueryDefinition> {
+        match self {
+            FoundQuery::Cached(cached) => Some(&cached.query),
+            FoundQuery::Uncached(query) => Some(query),
+            FoundQuery::Opaque => None,
+        }
+    }
+}
+
 impl ScriptGraphTraversalSource {
     /// The graph of this source, or a script error naming `operation`.
     fn catalog_graph(&self, operation: &str) -> Result<&Arc<dyn AnyGraph>, Box<EvalAltResult>> {
@@ -1654,20 +1739,20 @@ impl ScriptGraphTraversalSource {
             host_value_within_limits(engine, value)?;
         }
         let started = web_time::Instant::now();
-        let definition = match self.query_definition(name) {
-            Ok(definition) => definition,
+        let found = match self.query_definition(name) {
+            Ok(found) => found,
             Err(err) => {
                 self.record_call(name, started, true);
                 return Err(err);
             }
         };
-        let gql = definition
-            .as_query()
+        let gql = found
+            .query()
             .is_some_and(|query| is_gql_language(query.dialect()));
         if !gql {
             return Ok(None);
         }
-        let result = self.call_definition(&site, name, &definition, CallArgs::Host(args));
+        let result = self.call_definition(&site, name, found, CallArgs::Host(args));
         self.record_call(name, started, result.is_err());
         result.map(Some)
     }
@@ -1684,7 +1769,7 @@ impl ScriptGraphTraversalSource {
         let started = web_time::Instant::now();
         let result = self
             .query_definition(name)
-            .and_then(|definition| self.call_definition(site, name, &definition, args));
+            .and_then(|found| self.call_definition(site, name, found, args));
         self.record_call(name, started, result.is_err());
         result
     }
@@ -1721,8 +1806,9 @@ impl ScriptGraphTraversalSource {
 
     /// The checks of a call of the saved query `name` before its definition is read (at the
     /// start of the root traversal, within the call depth, `Execute` allowed), then its
-    /// definition.
-    fn query_definition(&self, name: &str) -> Result<Definition, Box<EvalAltResult>> {
+    /// definition: read once, borrowed under the graph's read lock, and taken from the
+    /// compiled-body cache when an equal definition is cached (no copy of it).
+    fn query_definition(&self, name: &str) -> Result<FoundQuery, Box<EvalAltResult>> {
         let not_at_start = |position: &str| {
             fail(ScriptError::QueryNotAtStart {
                 name: name.to_string(),
@@ -1743,18 +1829,26 @@ impl ScriptGraphTraversalSource {
         }
         self.require_query("query", Action::Execute, Some(name))?;
         let graph = self.catalog_graph("query")?;
-        let definition = graph
-            .definition(DefinitionKind::QUERY, name)
-            .map_err(graph_fail)?
-            .ok_or_else(|| {
-                graph_fail(crate::error::GraphError::from(
-                    crate::error::DefinitionError::NotFound {
-                        kind: DefinitionKind::QUERY.to_string(),
-                        name: name.to_string(),
+        let mut found = None;
+        graph
+            .with_definition(DefinitionKind::QUERY, name, &mut |definition| {
+                found = definition.map(|definition| match definition.as_query() {
+                    None => FoundQuery::Opaque,
+                    Some(query) => match cached_equal(name, query) {
+                        Some(cached) => FoundQuery::Cached(cached),
+                        None => FoundQuery::Uncached(query.clone()),
                     },
-                ))
-            })?;
-        Ok(definition)
+                });
+            })
+            .map_err(graph_fail)?;
+        found.ok_or_else(|| {
+            graph_fail(crate::error::GraphError::from(
+                crate::error::DefinitionError::NotFound {
+                    kind: DefinitionKind::QUERY.to_string(),
+                    name: name.to_string(),
+                },
+            ))
+        })
     }
 
     /// Calls the saved query `name` whose definition [`Self::query_definition`] read: binds
@@ -1764,7 +1858,7 @@ impl ScriptGraphTraversalSource {
         &self,
         site: &access::CallSite<'_>,
         name: &str,
-        definition: &Definition,
+        found: FoundQuery,
         mut args: CallArgs,
     ) -> Result<Dynamic, Box<EvalAltResult>> {
         let graph = self.catalog_graph("query")?;
@@ -1774,7 +1868,7 @@ impl ScriptGraphTraversalSource {
                 reason,
             })
         };
-        let Some(query) = definition.as_query() else {
+        let Some(query) = found.query() else {
             return Err(invalid_body(
                 "it is kept opaque (this version could not decode it)".to_string(),
             ));
@@ -1782,8 +1876,17 @@ impl ScriptGraphTraversalSource {
         if let Some(reason) = query.unsupported_reason() {
             return Err(invalid_body(reason));
         }
-        let compiled = compile(site.engine, name, query);
-        let compiled = match compiled.as_ref() {
+        let cached = match found {
+            FoundQuery::Cached(cached) => cached,
+            FoundQuery::Uncached(query) => cache_query(site.engine, name, query),
+            FoundQuery::Opaque => {
+                return Err(invalid_body(
+                    "it is kept opaque (this version could not decode it)".to_string(),
+                ));
+            }
+        };
+        let query = &cached.query;
+        let compiled = match cached.compiled.as_ref() {
             Ok(compiled) => compiled,
             Err(reason) => return Err(invalid_body(reason.clone())),
         };
@@ -1799,6 +1902,9 @@ impl ScriptGraphTraversalSource {
         let depth = site.value_depth;
         // Only a Rhai body takes its arguments as script values.
         let rhai_body = matches!(compiled.body, Body::Rhai(_));
+        // The arguments as data values: the parameters of a GQL body, and the commit metadata
+        // of a call that may write (a read-only Rhai call needs only the script values).
+        let keep_bound = !rhai_body || (is_writing(query.dialect()) && !self.access.read_only);
         let mut values = Vec::with_capacity(compiled.signature.len());
         let mut bound = Vec::with_capacity(compiled.signature.len());
         for parameter in &compiled.signature {
@@ -1853,10 +1959,14 @@ impl ScriptGraphTraversalSource {
                     }
                 },
             };
-            if rhai_body {
-                values.push(element_property_to_dynamic(value.clone()));
+            match (rhai_body, keep_bound) {
+                (true, true) => {
+                    values.push(element_property_to_dynamic(value.clone()));
+                    bound.push((parameter.clone(), value));
+                }
+                (true, false) => values.push(element_property_to_dynamic(value)),
+                (false, _) => bound.push((parameter.clone(), value)),
             }
-            bound.push((parameter.clone(), value));
         }
 
         // What the call may write: the inferred effects of a query that writes (with those of
@@ -1991,8 +2101,8 @@ impl ScriptGraphTraversalSource {
     }
 
     /// Runs the compiled body of the saved query `name` (definition `query`) with the argument
-    /// `values` (in signature order; `bound` the same as data values) on `graph` under
-    /// `access`; its result as it is. A GQL body
+    /// `values` (in signature order; `bound` the same as data values, filled for a GQL body and
+    /// for a call that may write) on `graph` under `access`; its result as it is. A GQL body
     /// runs no Rhai: its result is the traversal `g.gql(body, params)` of `graph` under
     /// `access`, not run yet.
     #[allow(clippy::too_many_arguments)]

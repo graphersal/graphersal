@@ -1608,7 +1608,7 @@ impl Session {
         })
     }
 
-    fn classify(
+    pub(crate) fn classify(
         &self,
         value: Dynamic,
         hint: Option<&'static str>,
@@ -1919,7 +1919,7 @@ fn import_graphson_with_schema(
 }
 
 /// What a script produced, before it becomes the response.
-struct Outcome {
+pub(crate) struct Outcome {
     ok: bool,
     terminal: &'static str,
     implicit: bool,
@@ -1932,6 +1932,16 @@ struct Outcome {
 }
 
 impl Outcome {
+    /// Whether the run succeeded.
+    pub(crate) fn is_ok(&self) -> bool {
+        self.ok
+    }
+
+    /// The `Execution` JSON text: `{results, error, profile}`.
+    pub(crate) fn execution(&self) -> &str {
+        &self.execution
+    }
+
     fn failed(terminal: &'static str, error: &Value) -> Self {
         Self {
             ok: false,
