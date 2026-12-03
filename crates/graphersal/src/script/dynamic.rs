@@ -547,11 +547,88 @@ pub(super) fn value_too_deep(max: usize) -> crate::TraverserError {
 }
 
 /// [`value_too_deep`] as a script error.
-fn value_too_deep_error(max: usize) -> Box<rhai::EvalAltResult> {
+pub(super) fn value_too_deep_error(max: usize) -> Box<rhai::EvalAltResult> {
     Box::new(rhai::EvalAltResult::ErrorRuntime(
         Dynamic::from(crate::error::format_diagnostic(&value_too_deep(max))),
         rhai::Position::NONE,
     ))
+}
+
+#[cfg(feature = "gql")]
+/// The error of a value past the Rhai size limit `limit` (`max` > 0), as the script error of
+/// the same limit in a script reads ([`limits::resource_limit_from_rhai`]).
+fn host_limit_error(limit: &str, max: usize) -> Box<rhai::EvalAltResult> {
+    let error = crate::TraverserError::ResourceLimitExceeded {
+        limit: limit.to_string(),
+        max: Some(max as u64),
+        observed: None,
+    };
+    Box::new(rhai::EvalAltResult::ErrorRuntime(
+        Dynamic::from(crate::error::format_diagnostic(&error)),
+        rhai::Position::NONE,
+    ))
+}
+
+#[cfg(feature = "gql")]
+/// Checks a text a host hands to a DSL function directly (a query text, a query name) against
+/// `engine`'s string limit, as the string literal of a script call would be.
+pub(crate) fn host_text_within_limits(
+    engine: &Engine,
+    text: &str,
+) -> Result<(), Box<rhai::EvalAltResult>> {
+    let max = engine.max_string_size();
+    if max > 0 && text.len() > max {
+        return Err(host_limit_error(limits::LIMIT_MAX_STRING_SIZE, max));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "gql")]
+/// Checks a value a host hands to a DSL function directly (a GQL parameter, a saved query's
+/// argument) against `engine`'s size limits, as the same value written as a literal in a script
+/// call would be checked when the literal is evaluated: every string, list and map in it
+/// (iterative, so any nesting is safe; the value-depth limit is checked where the value is
+/// taken, as for a script value).
+pub(crate) fn host_value_within_limits(
+    engine: &Engine,
+    value: &ElementProperty,
+) -> Result<(), Box<rhai::EvalAltResult>> {
+    let (strings, arrays, maps) = (
+        engine.max_string_size(),
+        engine.max_array_size(),
+        engine.max_map_size(),
+    );
+    if strings == 0 && arrays == 0 && maps == 0 {
+        return Ok(());
+    }
+    let long = |text: &str| strings > 0 && text.len() > strings;
+    let mut stack = vec![value];
+    while let Some(current) = stack.pop() {
+        match current {
+            ElementProperty::String(text) if long(text) => {
+                return Err(host_limit_error(limits::LIMIT_MAX_STRING_SIZE, strings));
+            }
+            ElementProperty::Array(items) => {
+                if arrays > 0 && items.len() > arrays {
+                    return Err(host_limit_error(limits::LIMIT_MAX_ARRAY_SIZE, arrays));
+                }
+                stack.extend(items.iter());
+            }
+            ElementProperty::Object(map) => {
+                if maps > 0 && map.len() > maps {
+                    return Err(host_limit_error(limits::LIMIT_MAX_MAP_SIZE, maps));
+                }
+                for (key, item) in map.iter() {
+                    if long(key.as_ref()) {
+                        return Err(host_limit_error(limits::LIMIT_MAX_STRING_SIZE, strings));
+                    }
+                    stack.push(item);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// Converts a script value handed to the engine (a step argument, a token argument), bounded by

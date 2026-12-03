@@ -181,11 +181,6 @@ impl ScriptClock {
             now: source.read(),
         }
     }
-
-    /// A clock that keeps this one's time (the caller's `now()` for a saved query's body).
-    pub(crate) fn same_time(&self) -> Self {
-        ScriptClock::new(ClockSource::Pinned(self.now))
-    }
 }
 
 impl Clone for ScriptClock {
@@ -204,14 +199,70 @@ pub(crate) fn now_of(context: &NativeCallContext) -> crate::value::temporal::Dat
         .unwrap_or_else(|| ClockSource::System.read())
 }
 
-/// The engine tag for a saved query's body called from `context`: the caller's access as
-/// given, the caller's `now()`.
-pub(crate) fn nested_tag(context: &NativeCallContext, access: Arc<ScriptAccess>) -> EngineAccess {
-    let clock = context
-        .tag()
-        .and_then(|tag| tag.read_lock::<EngineAccess>().map(|a| a.1.same_time()))
-        .unwrap_or_else(|| ScriptClock::new(ClockSource::System));
-    EngineAccess(access, clock)
+/// Where a DSL function that needs its evaluation is called from: inside a script evaluation
+/// ([`CallSite::of_context`]) or by a host directly, without any script text
+/// ([`CallSite::of_engine`]: `g.gql(..)` and `g.query(..)` on a host's client path,
+/// `ScriptGraphTraversalSource::gql_from_host`/`gql_query_from_host`). It carries what such a
+/// function reads from the evaluation: the engine (to compile saved-query bodies), the
+/// value-depth limit, the evaluation's `now()` and the engine's access (for the tag of a saved
+/// query's body).
+pub(crate) struct CallSite<'a> {
+    pub(crate) engine: &'a Engine,
+    pub(crate) value_depth: usize,
+    pub(crate) now: crate::value::temporal::DateTime,
+    access: Arc<ScriptAccess>,
+    /// Whether the engine carries a clock (a tag): a body then runs at the caller's `now()`,
+    /// else on the system clock.
+    clocked: bool,
+}
+
+impl<'a> CallSite<'a> {
+    /// The call site of a function called in the evaluation of `context`.
+    pub(crate) fn of_context(context: &'a NativeCallContext) -> Self {
+        Self {
+            engine: context.engine(),
+            value_depth: value_depth_of(context),
+            now: now_of(context),
+            access: ScriptAccess::of_context(context),
+            clocked: context
+                .tag()
+                .is_some_and(|tag| tag.read_lock::<EngineAccess>().is_some()),
+        }
+    }
+
+    #[cfg(feature = "gql")]
+    /// The call site of a host calling a DSL function directly on `engine`: what an evaluation
+    /// of `engine` starting now reads (its tag's access and value-depth limit, its clock read
+    /// now, as Rhai reads it at the start of every evaluation; see [`ScriptClock`]).
+    pub(crate) fn of_engine(engine: &'a Engine) -> Self {
+        let tag = engine.default_tag();
+        let read = tag
+            .read_lock::<EngineAccess>()
+            .map(|tag| (tag.0.clone(), tag.1.clone().now));
+        let clocked = read.is_some();
+        let (access, now) = read.unwrap_or_else(|| (Arc::default(), ClockSource::System.read()));
+        let value_depth = Some(access.max_value_depth)
+            .filter(|depth| *depth > 0)
+            .unwrap_or(crate::value::depth::DEFAULT_MAX_VALUE_DEPTH);
+        Self {
+            engine,
+            value_depth,
+            now,
+            access,
+            clocked,
+        }
+    }
+
+    /// The engine tag for a saved query's body called from here: the engine's access, the
+    /// caller's `now()`.
+    pub(crate) fn nested_tag(&self) -> EngineAccess {
+        let clock = if self.clocked {
+            ScriptClock::new(ClockSource::Pinned(self.now))
+        } else {
+            ScriptClock::new(ClockSource::System)
+        };
+        EngineAccess(self.access.clone(), clock)
+    }
 }
 
 /// Pins (or, with `None`, unpins) the clock of `now()` and `today()` on an engine built by

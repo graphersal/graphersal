@@ -56,6 +56,8 @@ mod allow_list_tests;
 #[cfg(test)]
 mod boundary_tests;
 #[cfg(test)]
+mod client_path_tests;
+#[cfg(test)]
 mod gql_tests;
 #[cfg(test)]
 mod version_tests;
@@ -826,7 +828,7 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
         RunKind::Query,
         Some(&script),
     )?;
-    let answer = context.call(move |s| -> Result<Value, HttpError> {
+    let answer = context.call(move |s| -> Result<String, HttpError> {
         if let Some(allow) = &allow_list {
             let entry = s
                 .get_query(&name)
@@ -840,9 +842,10 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
                 ));
             }
         }
-        Ok(s.run_saved_query(&name, &params, authorizer, &cancel))
+        Ok(s.run_saved_query_text(&name, &params, authorizer, &cancel))
     })??;
-    Ok(Response::json(200, &answer))
+    // The session wrote the answer's JSON text once (rows included): sent as it is.
+    Ok(Response::text(200, answer))
 }
 
 /// `POST /api/gql` `{query, params?, options?, runId?}`: one run of the GQL query `query` with
@@ -852,9 +855,10 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
 /// `options` are those of `POST /api/execute` (only `profile`, `profile_types` and `spelling`
 /// matter here). ONE unit like `POST /api/execute`, under the playground's authorizer (a request
 /// the host marked read-only: the reading one); a run of its own kind (`gql`) in the run
-/// registry. It runs the call text `g.gql("..", #{..})` (`gql_call_text`, as the playground's
-/// GQL tabs and the MCP `gql` tool do), so its behaviour is theirs; a direct path without the
-/// Rhai interpreter may replace that later without changing this contract.
+/// registry, named by its call text `g.gql("..", #{..})` (`gql_call_text`). It runs on the
+/// session's client path (`Session::run_gql_text`): the query runs as that call text would (as
+/// the playground's GQL tabs and the MCP `gql` tool run it: same units, presets, typing of the
+/// parameters), without parsing any Rhai text, and the answer is written once, rows included.
 fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, HttpError> {
     let body = request.json_body()?;
     let query = body
@@ -896,8 +900,9 @@ fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, Ht
     // A request marked read-only reads only (`Request::mark_read_only`).
     let authorizer = authorizer_for(request.is_read_only(), None);
     let answer =
-        context.call(move |s| s.run_gql(&query, &params, &options, authorizer, &cancel))?;
-    Ok(Response::json(200, &answer))
+        context.call(move |s| s.run_gql_text(&query, &params, &options, authorizer, &cancel))?;
+    // The session wrote the answer's JSON text once (rows included): sent as it is.
+    Ok(Response::text(200, answer))
 }
 
 /// One of the three OpenAPI descriptions of this HTTP API (beside the crate's manifest):
