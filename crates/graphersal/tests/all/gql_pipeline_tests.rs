@@ -134,7 +134,7 @@ fn a_materializing_with_labels_its_row_only_when_read_after_leaving_it() {
         [
             "v(labels: [\"person\"])",
             "gql:project(\"n\")",
-            "gql:order(\"n\")",
+            "gql:order(\"n\") [top 3]",
             "limit(3)",
             "gql:filter(\"n <> 'josh'\")",
             "gql:project(\"n\")",
