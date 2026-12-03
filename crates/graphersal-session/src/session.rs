@@ -36,7 +36,7 @@ use crate::storage::{GraphFactory, IntoSessionGraph, SessionGraph, StorageKind};
 
 /// The diagnostic of a script stopped through [`Session::cancel_token`] outside a traversal (a
 /// traversal reports `TraverserError::Cancelled` itself).
-const CANCELLED_DIAGNOSTIC: &str = "Error: Script cancelled\n\
+pub(crate) const CANCELLED_DIAGNOSTIC: &str = "Error: Script cancelled\n\
 Help: The query was stopped on request (the Stop button) and everything it changed was rolled \
 back; nothing of it is kept. Run it again to get its results.";
 
@@ -77,7 +77,7 @@ pub struct RunOptions {
 }
 
 impl RunOptions {
-    fn render_options(&self) -> RenderOptions {
+    pub(crate) fn render_options(&self) -> RenderOptions {
         if self.no_limit {
             return RenderOptions::unlimited().with_spelling(self.spelling);
         }
@@ -199,7 +199,7 @@ impl SessionPresets {
         value
     }
 
-    fn option_slice(&self) -> Vec<(&str, ElementProperty)> {
+    pub(crate) fn option_slice(&self) -> Vec<(&str, ElementProperty)> {
         self.options
             .iter()
             .map(|(key, value)| (key.as_str(), value.clone()))
@@ -222,14 +222,14 @@ pub struct Session {
     /// The host presets every run gets ([`Self::with_presets`]).
     presets: SessionPresets,
     /// When the running [`Self::execute`] started, for the script budget.
-    started: Arc<Mutex<Option<web_time::Instant>>>,
+    pub(crate) started: Arc<Mutex<Option<web_time::Instant>>>,
     /// What the last load skipped (a GraphSON import report), shown in `info().warnings`.
     pub(crate) warnings: Vec<String>,
     /// Cancels the running [`Self::execute`] ([`Self::cancel_token`]).
     cancel: CancelToken,
     /// The token the running script checks in its progress callback: [`Self::cancel`], or the
     /// caller's token of [`Self::execute_with_cancel`].
-    run_cancel: Arc<Mutex<CancelToken>>,
+    pub(crate) run_cancel: Arc<Mutex<CancelToken>>,
     /// The stores the session serves ([`crate::store`]): `None` without a store.
     pub(crate) stores: Option<crate::store::Stores>,
     /// Every loaded graph becomes a store in memory ([`Self::set_memory_stores`]).
@@ -244,7 +244,7 @@ pub struct Session {
     /// The scheduled jobs of the active store and the time zone they run in ([`crate::jobs`]).
     pub(crate) jobs: crate::jobs::SessionJobs,
     /// Runs open no whole-run unit ([`Self::set_read_only_runs`]).
-    read_only_runs: bool,
+    pub(crate) read_only_runs: bool,
     /// The base of the layer [`Self::start_layer`] started (`crate::layer`): what
     /// [`Self::drop_layer`] serves again. `None` otherwise (also for a layer the host gave).
     pub(crate) layer_base: Option<graphersal::storage::LayerBase>,
@@ -2198,7 +2198,7 @@ pub(crate) fn script_error(err: &EvalAltResult, limits: &ScriptLimits) -> Value 
 
 /// Splits a rendered diagnostic (`Error: ...` lines, then `Help: ...` with continuation lines
 /// indented by six spaces) into `{message, help?, diagnostic}`.
-fn error_of_diagnostic(diagnostic: &str) -> Value {
+pub(crate) fn error_of_diagnostic(diagnostic: &str) -> Value {
     let (head, help) = match diagnostic.find("\nHelp: ") {
         Some(idx) => {
             let help = diagnostic[idx + 1..]
@@ -2326,14 +2326,14 @@ fn type_drift(saved: &GraphSchema, loaded: &GraphSchema) -> Vec<String> {
 
 /// Rolls a run's unit back when the run unwinds before closing it
 /// (`Session::execute_in_scope`); disarmed once the run closes the unit itself.
-struct RunUnitGuard {
-    graph: Arc<dyn SessionGraph>,
-    mark: Option<graphersal::storage::UnitMark>,
+pub(crate) struct RunUnitGuard {
+    pub(crate) graph: Arc<dyn SessionGraph>,
+    pub(crate) mark: Option<graphersal::storage::UnitMark>,
 }
 
 impl RunUnitGuard {
     /// The run closes its unit itself from here on.
-    fn disarm(mut self) {
+    pub(crate) fn disarm(mut self) {
         self.mark = None;
     }
 }

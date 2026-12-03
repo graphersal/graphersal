@@ -45,6 +45,7 @@
 #![deny(missing_docs)]
 
 pub mod advisor;
+mod client;
 pub mod compression;
 pub mod create;
 pub mod display;

@@ -202,13 +202,41 @@ fn scope_with_presets<'a>(
     ceilings: bool,
 ) -> Scope<'a> {
     let access = Arc::new(access::ScriptAccess::new(authorizer, options, ceilings));
-    let mut source = ScriptGraphSource::graph(g).with_access(access.clone(), false);
+    let source = host_source_with(g, options, access.clone());
+    scope_with_access(source, access)
+}
+
+/// The session source `g` over `g` with `access` and the preset `options`.
+fn host_source_with(
+    g: impl IntoAnyGraph,
+    options: &[(&str, ElementProperty)],
+    access: Arc<access::ScriptAccess>,
+) -> ScriptGraphTraversalSource {
+    let mut source = ScriptGraphSource::graph(g).with_access(access, false);
     for (key, value) in options {
         source
             .options
             .insert(CompactString::new(key), value.clone());
     }
-    scope_with_access(source, access)
+    source
+}
+
+impl ScriptGraphTraversalSource {
+    /// The source `g` that [`graph_scope_with_options`] (`ceilings`:
+    /// [`graph_scope_with_ceilings`]) puts into a script's scope, without the scope: for a host
+    /// that calls DSL functions directly, without any script text (`gql_from_host`,
+    /// `gql_query_from_host`, feature `gql`). The same graph, access (`authorizer`, the preset
+    /// `options`, as ceilings when `ceilings`) and options, so what it runs is checked and
+    /// limited exactly as the script's `g` would be.
+    pub fn host_source(
+        g: impl IntoAnyGraph,
+        options: &[(&str, ElementProperty)],
+        authorizer: Arc<dyn crate::graph::Authorizer>,
+        ceilings: bool,
+    ) -> Self {
+        let access = Arc::new(access::ScriptAccess::new(authorizer, options, ceilings));
+        host_source_with(g, options, access)
+    }
 }
 
 /// The scope of [`graph_scope_with_options`] around the session source `g` (its graph, access

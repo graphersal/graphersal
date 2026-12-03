@@ -732,7 +732,7 @@ fn returned_write(value: &Dynamic, location: &str, levels: usize) -> Option<Stri
 /// `g.query("add", #{n: "x"}).count()` continues what it wrote like the result of a read-only
 /// query.
 fn run_returned_writes(
-    ctx: &NativeCallContext,
+    site: &access::CallSite<'_>,
     mut value: Dynamic,
     levels: usize,
 ) -> Result<Dynamic, Box<EvalAltResult>> {
@@ -743,7 +743,11 @@ fn run_returned_writes(
         if source.anonymous || !source.plan_writes() {
             return Ok(Dynamic::from(source));
         }
-        let results = value_args(ctx, "query", source.to_list()?)?;
+        let results = source
+            .to_list()?
+            .into_iter()
+            .map(|arg| dynamic_to_element_property("query", arg, site.value_depth))
+            .collect::<Result<Vec<_>, _>>()?;
         let reading = ScriptGraphTraversalSource {
             g: source.g.clone(),
             steps: Vec::new(),
@@ -761,11 +765,11 @@ fn run_returned_writes(
     };
     if let Ok(mut items) = value.as_array_mut() {
         for item in items.iter_mut() {
-            *item = run_returned_writes(ctx, std::mem::take(item), inner)?;
+            *item = run_returned_writes(site, std::mem::take(item), inner)?;
         }
     } else if let Ok(mut map) = value.as_map_mut() {
         for item in map.values_mut() {
-            *item = run_returned_writes(ctx, std::mem::take(item), inner)?;
+            *item = run_returned_writes(site, std::mem::take(item), inner)?;
         }
     }
     Ok(value)
@@ -1108,6 +1112,54 @@ impl<'a> StoredQueries<'a> {
         match self.take_error() {
             Some(err) => Err(graph_fail(err)),
             None => Ok(()),
+        }
+    }
+}
+
+/// The named arguments of a saved-query call: a script's map (`g.query(name, #{..})`), or a
+/// host's values ([`ScriptGraphTraversalSource::gql_query_from_host`]).
+enum CallArgs {
+    Script(rhai::Map),
+    #[cfg(feature = "gql")]
+    Host(Vec<(CompactString, ElementProperty)>),
+}
+
+/// One argument of [`CallArgs`].
+enum CallArg {
+    Script(Dynamic),
+    #[cfg(feature = "gql")]
+    Host(ElementProperty),
+}
+
+impl CallArgs {
+    /// The first argument (in name order, as a script's map holds them) that is none of the
+    /// parameters in `signature`.
+    fn first_unknown(&self, signature: &[String]) -> Option<String> {
+        let unknown = |key: &str| !signature.iter().any(|p| p == key);
+        match self {
+            CallArgs::Script(map) => map
+                .keys()
+                .find(|key| unknown(key.as_str()))
+                .map(ToString::to_string),
+            #[cfg(feature = "gql")]
+            CallArgs::Host(values) => values
+                .iter()
+                .map(|(key, _)| key.as_str())
+                .filter(|key| unknown(key))
+                .min()
+                .map(ToString::to_string),
+        }
+    }
+
+    /// Takes the argument of `parameter` out (`None`: not given).
+    fn take(&mut self, parameter: &str) -> Option<CallArg> {
+        match self {
+            CallArgs::Script(map) => map.remove(parameter).map(CallArg::Script),
+            #[cfg(feature = "gql")]
+            CallArgs::Host(values) => values
+                .iter()
+                .position(|(key, _)| key == parameter)
+                .map(|at| CallArg::Host(values.swap_remove(at).1)),
         }
     }
 }
@@ -1472,7 +1524,8 @@ impl ScriptGraphTraversalSource {
         this: &mut Self,
         name: &str,
     ) -> Result<Dynamic, Box<EvalAltResult>> {
-        this.call_query(&ctx, name, rhai::Map::new())
+        let site = access::CallSite::of_context(&ctx);
+        this.call_query(&site, name, CallArgs::Script(rhai::Map::new()))
     }
 
     /// `g.query(name, #{param: value, ..})`: calls the saved query `name` with named
@@ -1491,19 +1544,73 @@ impl ScriptGraphTraversalSource {
             args,
         )?
         .unwrap_or_default();
-        this.call_query(&ctx, name, args)
+        let site = access::CallSite::of_context(&ctx);
+        this.call_query(&site, name, CallArgs::Script(args))
     }
 
-    /// [`Self::call_query_inner`], counted in the query statistics as `saved:<name>` (the call
+    /// `g.query(name, #{..})` called by a host directly, without any script text (the client
+    /// path of `graphersal-session`'s HTTP API): the saved query `name` with the named
+    /// arguments `args` (values, checked against the parameter schemas like a script's), as a
+    /// call in an evaluation of `engine` (its value-depth limit, its compiled-body cache, its
+    /// `now()` read at the call) would run it, under this source's access (build it with
+    /// [`Self::host_source`]). Only a query written in GQL is called: `Ok(None)` when `name`
+    /// is a query in another language (call it with `g.query(..)` in a script), before
+    /// anything ran. Its result is that of `g.query(..)`: a traversal not run yet (a query that
+    /// writes has run its writes in its own unit and returns a reading traversal over their
+    /// results). The errors are those of `g.query(..)` (a denied call, an unknown query or
+    /// argument, a parameter the schema refuses), counted in the query statistics as
+    /// `saved:<name>` like a script's call.
+    #[cfg(feature = "gql")]
+    pub fn gql_query_from_host(
+        &self,
+        engine: &Engine,
+        name: &str,
+        args: Vec<(CompactString, ElementProperty)>,
+    ) -> Result<Option<Dynamic>, Box<EvalAltResult>> {
+        let site = access::CallSite::of_engine(engine);
+        host_text_within_limits(engine, name)?;
+        for (_, value) in &args {
+            host_value_within_limits(engine, value)?;
+        }
+        let started = web_time::Instant::now();
+        let definition = match self.query_definition(name) {
+            Ok(definition) => definition,
+            Err(err) => {
+                self.record_call(name, started, true);
+                return Err(err);
+            }
+        };
+        let gql = definition
+            .as_query()
+            .is_some_and(|query| is_gql_language(query.dialect()));
+        if !gql {
+            return Ok(None);
+        }
+        let result = self.call_definition(&site, name, &definition, CallArgs::Host(args));
+        self.record_call(name, started, result.is_err());
+        result.map(Some)
+    }
+
+    /// The call of the saved query `name` ([`Self::query_definition`] then
+    /// [`Self::call_definition`]), counted in the query statistics as `saved:<name>` (the call
     /// itself: a returned traversal runs later and counts under its plan's fingerprint).
     fn call_query(
         &self,
-        ctx: &NativeCallContext,
+        site: &access::CallSite<'_>,
         name: &str,
-        args: rhai::Map,
+        args: CallArgs,
     ) -> Result<Dynamic, Box<EvalAltResult>> {
         let started = web_time::Instant::now();
-        let result = self.call_query_inner(ctx, name, args);
+        let result = self
+            .query_definition(name)
+            .and_then(|definition| self.call_definition(site, name, &definition, args));
+        self.record_call(name, started, result.is_err());
+        result
+    }
+
+    /// Records one call of the saved query `name` that started at `started` in the query
+    /// statistics, as `saved:<name>`.
+    fn record_call(&self, name: &str, started: web_time::Instant, failed: bool) {
         // The graph's statistics; inside a whole-script unit the source holds the unit's private
         // graph, and the statistics are those the shared graph's lock guard put on the thread.
         let stats = self
@@ -1516,7 +1623,7 @@ impl ScriptGraphTraversalSource {
             let origin = crate::graph::workload::scope::current();
             if !origin.technical && stats.level() != WorkloadLevel::Off {
                 let mut sample = Sample::new(0, started.elapsed().as_micros() as u64);
-                if result.is_err() {
+                if failed {
                     sample = sample.failed();
                 }
                 let now = web_time::SystemTime::now()
@@ -1529,15 +1636,12 @@ impl ScriptGraphTraversalSource {
                 stats.record(key, now, sample);
             }
         }
-        result
     }
 
-    fn call_query_inner(
-        &self,
-        ctx: &NativeCallContext,
-        name: &str,
-        mut args: rhai::Map,
-    ) -> Result<Dynamic, Box<EvalAltResult>> {
+    /// The checks of a call of the saved query `name` before its definition is read (at the
+    /// start of the root traversal, within the call depth, `Execute` allowed), then its
+    /// definition.
+    fn query_definition(&self, name: &str) -> Result<Definition, Box<EvalAltResult>> {
         let not_at_start = |position: &str| {
             fail(ScriptError::QueryNotAtStart {
                 name: name.to_string(),
@@ -1569,6 +1673,20 @@ impl ScriptGraphTraversalSource {
                     },
                 ))
             })?;
+        Ok(definition)
+    }
+
+    /// Calls the saved query `name` whose definition [`Self::query_definition`] read: binds
+    /// `args`, compiles its body and runs it under the restriction its dialect gives (module
+    /// docs).
+    fn call_definition(
+        &self,
+        site: &access::CallSite<'_>,
+        name: &str,
+        definition: &Definition,
+        mut args: CallArgs,
+    ) -> Result<Dynamic, Box<EvalAltResult>> {
+        let graph = self.catalog_graph("query")?;
         let invalid_body = |reason: String| {
             fail(ScriptError::InvalidQueryBody {
                 query: name.to_string(),
@@ -1583,24 +1701,23 @@ impl ScriptGraphTraversalSource {
         if let Some(reason) = query.unsupported_reason() {
             return Err(invalid_body(reason));
         }
-        let compiled = compile(ctx.engine(), name, query);
+        let compiled = compile(site.engine, name, query);
         let compiled = match compiled.as_ref() {
             Ok(compiled) => compiled,
             Err(reason) => return Err(invalid_body(reason.clone())),
         };
 
         // The arguments, in signature order.
-        if let Some(unknown) = args
-            .keys()
-            .find(|key| !compiled.signature.iter().any(|p| p == key.as_str()))
-        {
+        if let Some(unknown) = args.first_unknown(&compiled.signature) {
             return Err(fail(ScriptError::UnknownQueryArgument {
                 query: name.to_string(),
-                argument: unknown.to_string(),
+                argument: unknown,
                 parameters: compiled.signature.clone(),
             }));
         }
-        let depth = access::value_depth_of(ctx);
+        let depth = site.value_depth;
+        // Only a Rhai body takes its arguments as script values.
+        let rhai_body = matches!(compiled.body, Body::Rhai(_));
         let mut values = Vec::with_capacity(compiled.signature.len());
         let mut bound = Vec::with_capacity(compiled.signature.len());
         for parameter in &compiled.signature {
@@ -1616,14 +1733,25 @@ impl ScriptGraphTraversalSource {
                     reason,
                 })
             };
-            let value = match args.remove(parameter.as_str()) {
-                Some(value) => {
+            let value = match args.take(parameter) {
+                Some(CallArg::Script(value)) => {
                     if let Some(type_name) = non_data(&value, depth) {
                         return Err(invalid(format!(
                             "a {type_name} is not a data value; arguments are values only"
                         )));
                     }
-                    let value = value_arg(ctx, "query", value)?;
+                    let value = dynamic_to_element_property("query", value, depth)?;
+                    param
+                        .check_value(name, parameter, value)
+                        .map_err(|err| invalid(err.to_string()))?
+                }
+                #[cfg(feature = "gql")]
+                Some(CallArg::Host(value)) => {
+                    // A host's value is data already; only its depth is bounded, as the
+                    // conversion of a script value bounds it.
+                    if crate::value::depth::property_exceeds_depth(&value, depth) {
+                        return Err(value_too_deep_error(depth));
+                    }
                     param
                         .check_value(name, parameter, value)
                         .map_err(|err| invalid(err.to_string()))?
@@ -1639,8 +1767,10 @@ impl ScriptGraphTraversalSource {
                     }
                 },
             };
-            bound.push((parameter.clone(), value.clone()));
-            values.push(element_property_to_dynamic(value));
+            if rhai_body {
+                values.push(element_property_to_dynamic(value.clone()));
+            }
+            bound.push((parameter.clone(), value));
         }
 
         // What the call may write: the inferred effects of a query that writes (with those of
@@ -1649,7 +1779,7 @@ impl ScriptGraphTraversalSource {
             Ok(own) if is_writing(query.dialect()) && !self.access.read_only => {
                 let stored = StoredQueries::new(&**graph);
                 let effects =
-                    resolve_effects(ctx.engine(), &|name| stored.lookup(name), name, own).0;
+                    resolve_effects(site.engine, &|name| stored.lookup(name), name, own).0;
                 stored.finish()?;
                 effects
             }
@@ -1672,8 +1802,9 @@ impl ScriptGraphTraversalSource {
             graph: self.access.graph.clone(),
         });
         if effects.is_empty() {
-            let result =
-                self.run_body(ctx, compiled, query, name, graph, read_only, values, &bound)?;
+            let result = self.run_body(
+                site, compiled, query, name, graph, read_only, values, &bound,
+            )?;
             // A GQL query whose plan writes runs now, so its writes meet the read-only
             // authorizer like those of a Rhai body (denied before anything is written). One
             // whose checked plan writes nothing and calls no saved query returns
@@ -1682,7 +1813,7 @@ impl ScriptGraphTraversalSource {
             #[cfg(feature = "gql")]
             let result = match compiled.body {
                 Body::Gql if compiled.gql_reads_only() => return Ok(result),
-                Body::Gql => run_returned_writes(ctx, result, depth)
+                Body::Gql => run_returned_writes(site, result, depth)
                     .map_err(|err| in_saved_query(*err, name))?,
                 Body::Rhai(_) => result,
             };
@@ -1744,7 +1875,7 @@ impl ScriptGraphTraversalSource {
             };
             plan::UnitBody(
                 self.run_body(
-                    ctx,
+                    site,
                     compiled,
                     query,
                     name,
@@ -1754,7 +1885,8 @@ impl ScriptGraphTraversalSource {
                     &bound,
                 )
                 .and_then(|value| {
-                    run_returned_writes(ctx, value, depth).map_err(|err| in_saved_query(*err, name))
+                    run_returned_writes(site, value, depth)
+                        .map_err(|err| in_saved_query(*err, name))
                 })
                 .and_then(|value| match returned_write(&value, "the result", depth) {
                     Some(location) => Err(fail(ScriptError::QueryReturnedWrite {
@@ -1780,7 +1912,7 @@ impl ScriptGraphTraversalSource {
     #[allow(clippy::too_many_arguments)]
     fn run_body(
         &self,
-        ctx: &NativeCallContext,
+        site: &access::CallSite<'_>,
         compiled: &Compiled,
         query: &QueryDefinition,
         name: &str,
@@ -1812,7 +1944,10 @@ impl ScriptGraphTraversalSource {
                 let mut g = g;
                 return g
                     .gql_step(query.source().to_string(), params)
-                    .map(|source| Dynamic::from(source.stamped(ctx)))
+                    .map(|mut source| {
+                        source.now = Some(site.now);
+                        Dynamic::from(source)
+                    })
                     .map_err(|err| in_saved_query(*err, name));
             }
         };
@@ -1820,8 +1955,8 @@ impl ScriptGraphTraversalSource {
         let _ = (query, bound);
         let mut scope = eval::scope_with_access(g, access);
         // The body sees the caller's `now()` (one value per evaluation, `access.rs`).
-        let tag = access::nested_tag(ctx, access::ScriptAccess::of_context(ctx));
-        ctx.engine()
+        let tag = site.nested_tag();
+        site.engine
             .call_fn_with_options::<Dynamic>(
                 rhai::CallFnOptions::new()
                     .eval_ast(false)

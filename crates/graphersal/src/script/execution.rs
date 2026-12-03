@@ -238,6 +238,51 @@ impl ScriptExecution {
         Dynamic::from_map(map)
     }
 
+    /// Writes the results as value JSON (`[..]`) to the end of `out`: exactly the `results` of
+    /// [`Self::to_json`] (a vertex or an edge as its map, a graph value as its listing, a
+    /// non-finite float as `{"@type": "g:Double", "@value": "NaN"}`), written once from the
+    /// values themselves, without copying them. For a host that writes a response body around
+    /// them (`graphersal-session`'s HTTP client path). A failed execution writes `[]`. Fails
+    /// when a graph value among the results cannot be listed (then `out` holds a partial array).
+    pub fn write_results_json(&self, out: &mut String) -> crate::error::TraverserResult<()> {
+        use crate::value::physical::{lower, write_json_typed};
+        let failed = |err: crate::value::physical::PhysicalError| {
+            Box::new(TraverserError::QueryExecution {
+                query: String::new(),
+                reason: format!("the results cannot be written as JSON: {err}"),
+            })
+        };
+        out.push('[');
+        for (index, item) in self.items.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            match item {
+                ListItem::Value(value) => write_json_typed(&lower(value), out).map_err(failed)?,
+                ListItem::Graph(graph) => {
+                    let listing = crate::graph::subgraph::graph_to_property(graph)?;
+                    write_json_typed(&lower(&listing), out).map_err(failed)?;
+                }
+            }
+        }
+        out.push(']');
+        Ok(())
+    }
+
+    /// The error as value JSON (`{message, help?, step_id?, step_path?, diagnostic}`): exactly
+    /// the `error` of [`Self::to_json`]; `None` when the run succeeded.
+    pub fn error_json(&self) -> Option<String> {
+        self.error.as_ref().map(|error| {
+            crate::value::physical::to_json_text(&error.to_property()).unwrap_or_default()
+        })
+    }
+
+    /// The profile as JSON ([`TraversalMetrics::to_json`]): exactly the `profile` of
+    /// [`Self::to_json`]; `None` when none was requested.
+    pub fn profile_json(&self) -> Option<String> {
+        self.profile.as_ref().map(TraversalMetrics::to_json)
+    }
+
     /// `to_json()`: the execution as compact JSON text.
     pub fn to_json(&mut self) -> Result<String, Box<rhai::EvalAltResult>> {
         let value = self.to_property().map_err(super::script_error)?;
