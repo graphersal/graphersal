@@ -401,14 +401,22 @@ limit(2)                                                        1       2       
 gql:project("name")                                             1       2       2
 
 v(labels: ["person"])                                           1       0       4
-gql:project("name")                                             1       4       4
-gql:order("name") [top 2]                                       1       4       2
+gql:order("p.name") [top 2]                                     1       4       2
 limit(2)                                                        1       2       2
+gql:project("name")                                             1       2       2
 ```
 
-With `ORDER BY`, the sort is bounded by the slice ([Top-K Rule](../optimizer/top_k.md)): it keeps
-only the `OFFSET + LIMIT` rows the slice takes, the same rows in the same order as a full sort,
-and is fed page by page from a large scan.
+With `ORDER BY` and a `LIMIT`, the `RETURN` sorts the pattern rows first and projects only the
+rows the slice keeps, when the sort keys read the pattern variables: a key that names no alias
+(`ORDER BY p.age`), or a key that is exactly an alias of a variable or of one of its properties
+(`RETURN p.name AS name ORDER BY name` sorts by `p.name`, shown as `gql:order("p.name")`). The sort
+is bounded by the slice ([Top-K Rule](../optimizer/top_k.md)): it keeps only the `OFFSET + LIMIT`
+rows the slice takes, the same rows in the same order as a full sort, and is fed page by page from
+a large scan. As without `ORDER BY`, a row the slice drops is never projected, so a `RETURN`
+expression that would fail on it does not fail the query; one that fails on a kept row still does,
+and so does a sort key that fails on any row. A key computing over an alias (`ORDER BY name + 'x'`),
+`DISTINCT`, an aggregation, a slice without `LIMIT` and a materializing `WITH .. ORDER BY ..
+LIMIT` keep the projection before the sort.
 
 A row beyond the slice is never projected, so an expression that would fail on it (a division by
 zero) does not fail the query. With `ORDER BY`, `DISTINCT` or an aggregation the slice stays at

@@ -272,32 +272,29 @@ fn the_profile_shows_the_bound_and_keeps_the_slice() {
             r#"g.gql("MATCH (p:person) RETURN p.name ORDER BY p.age DESC LIMIT 2")"#,
             &[
                 r#"v(labels: ["person"])"#,
-                r#"as("p")"#,
-                r#"gql:project("p.name")"#,
                 r#"gql:order("p.age DESC") [top 2]"#,
                 "limit(2)",
+                r#"gql:project("p.name")"#,
             ],
         ),
         (
             r#"g.gql("MATCH (p:person) RETURN p.name ORDER BY p.age SKIP 1 LIMIT 2")"#,
             &[
                 r#"v(labels: ["person"])"#,
-                r#"as("p")"#,
-                r#"gql:project("p.name")"#,
                 r#"gql:order("p.age") [top 3]"#,
                 "skip(1)",
                 "limit(2)",
+                r#"gql:project("p.name")"#,
             ],
         ),
         (
             r#"g.gql("MATCH (p:person) RETURN p.name ORDER BY p.age OFFSET 2 LIMIT 1")"#,
             &[
                 r#"v(labels: ["person"])"#,
-                r#"as("p")"#,
-                r#"gql:project("p.name")"#,
                 r#"gql:order("p.age") [top 3]"#,
                 "skip(2)",
                 "limit(1)",
+                r#"gql:project("p.name")"#,
             ],
         ),
     ];
@@ -543,4 +540,165 @@ fn the_bounded_sort_runs_under_a_limit_the_full_sort_exceeds() {
             r##"[#{"n": "n10321"}, #{"n": "n11321"}, #{"n": "n12321"}]"##
         )
     );
+}
+
+/// The GQL plan of `query` on the modern graph, top-level step names.
+fn gql_plan(graph: &Arc<Graph>, query: &str) -> Vec<String> {
+    plan(graph, &format!(r#"g.gql("{query}")"#))
+}
+
+/// `RETURN .. ORDER BY .. [SKIP n] LIMIT k` whose keys read pattern variables (also through an
+/// alias of a variable or of one of its properties) sorts first and projects only the kept rows
+/// (perf wave 3 E1, provisional decision 2026-12-03); a key computing over an alias, `DISTINCT`,
+/// an aggregation, a slice without `LIMIT` and a materializing `WITH` keep the plan that projects
+/// first.
+#[test]
+fn return_order_by_limit_projects_only_the_kept_rows() {
+    let graph = shared(GraphSource::tinkerpop_modern().into_inner());
+    let sorted_first = [
+        (
+            "MATCH (p:person) RETURN p.name AS n, p.age AS a ORDER BY p.age DESC LIMIT 2",
+            r#"gql:order("p.age DESC") [top 2]"#,
+        ),
+        (
+            "MATCH (p:person) RETURN p.name AS n, p.age AS a ORDER BY a DESC, n SKIP 1 LIMIT 2",
+            // The aliases read as the properties they name.
+            r#"gql:order("p.age DESC", "p.name") [top 3]"#,
+        ),
+        (
+            "MATCH (p:person) RETURN p ORDER BY p.age LIMIT 1",
+            r#"gql:order("p.age") [top 1]"#,
+        ),
+        (
+            "MATCH (p:person) RETURN p.name AS n ORDER BY p.age * 2 + size(p.name) LIMIT 3",
+            r#"gql:order("p.age * 2 + size(p.name)") [top 3]"#,
+        ),
+    ];
+    for (query, order) in sorted_first {
+        let names = gql_plan(&graph, query);
+        let at = |prefix: &str| names.iter().position(|name| name.starts_with(prefix));
+        let (Some(o), Some(l), Some(p)) = (at(order), at("limit("), at("gql:project(")) else {
+            panic!("{query}: {names:?}");
+        };
+        assert!(o < l && l < p, "{query}: {names:?}");
+        assert_eq!(
+            names.last().map(|n| n.starts_with("gql:project(")),
+            Some(true)
+        );
+    }
+    // The projection runs only on the kept rows.
+    let metrics = profile(
+        &graph,
+        r#"g.gql("MATCH (p:person) RETURN p.name AS n ORDER BY p.age DESC LIMIT 2").profile()"#,
+    );
+    let project = metrics
+        .metrics()
+        .iter()
+        .find(|m| m.name().starts_with("gql:project("))
+        .expect("project");
+    assert_eq!(project.count_in(), 2, "{metrics}");
+
+    let projected_first = [
+        "MATCH (p:person) RETURN p.name AS n, p.age AS a ORDER BY a + 1 LIMIT 2",
+        "MATCH (p:person) RETURN p.age + 1 AS a ORDER BY a LIMIT 2",
+        "MATCH (p:person) RETURN DISTINCT p.age AS a ORDER BY a LIMIT 2",
+        "MATCH (p:person) RETURN p.age AS a, count(*) AS c ORDER BY a LIMIT 2",
+        "MATCH (p:person) RETURN p.name AS n ORDER BY p.age SKIP 1",
+        "MATCH (p:person) RETURN p.name AS n ORDER BY p.age",
+        "MATCH (p:person) WITH p.name AS n, p.age AS a ORDER BY a LIMIT 3 RETURN n",
+        "MATCH (p:person) RETURN p.name AS n ORDER BY EXISTS { (p)-[:created]->() }, n LIMIT 2",
+    ];
+    for query in projected_first {
+        let names = gql_plan(&graph, query);
+        let first = |prefix: &str| names.iter().position(|name| name.starts_with(prefix));
+        let projected = first("gql:project(").or(first("gql:aggregate("));
+        let ordered = first("gql:order(");
+        assert!(
+            matches!((projected, ordered), (Some(p), Some(o)) if p < o),
+            "{query}: {names:?}"
+        );
+    }
+}
+
+/// A `RETURN` expression is evaluated only on the kept rows: one that fails on a row outside the
+/// top k no longer fails the query, one that fails on a kept row still does; a failing sort key
+/// fails on any row, as before.
+#[test]
+fn a_return_expression_fails_only_on_a_kept_row() {
+    let graph = shared(GraphSource::tinkerpop_modern().into_inner());
+    // `10 / (p.age - 27)` divides by zero for vadas (27), the youngest person.
+    let outside =
+        "MATCH (p:person) RETURN p.name AS n, 10 / (p.age - 27) AS x ORDER BY p.age DESC LIMIT 2";
+    let rows = run(&graph, &format!(r#"g.gql("{outside}").to_list()"#));
+    assert_eq!(
+        rows,
+        run(
+            &graph,
+            r##"[#{"n": "peter", "x": 1}, #{"n": "josh", "x": 2}]"##
+        )
+    );
+    let inside =
+        "MATCH (p:person) RETURN p.name AS n, 10 / (p.age - 27) AS x ORDER BY p.age LIMIT 2";
+    assert!(eval_value(graph.clone(), &format!(r#"g.gql("{inside}").to_list()"#)).is_err());
+    // Without a LIMIT every row is projected: the division fails.
+    let unlimited =
+        "MATCH (p:person) RETURN p.name AS n, 10 / (p.age - 27) AS x ORDER BY p.age DESC";
+    assert!(eval_value(graph.clone(), &format!(r#"g.gql("{unlimited}").to_list()"#)).is_err());
+    // A failing key fails on any row.
+    let key = "MATCH (p:person) RETURN p.name AS n ORDER BY 10 / (p.age - 27) LIMIT 1";
+    assert!(eval_value(graph.clone(), &format!(r#"g.gql("{key}").to_list()"#)).is_err());
+}
+
+/// The sort-first plans answer what the full sort answers (the rule switched off keeps the
+/// projection after the sort only in its bound; the rows are the same), on the fixture with
+/// ties, missing keys, `NULL` and mixed kinds, also fed page by page.
+#[test]
+fn sort_first_plans_equal_the_full_sort() {
+    let graph = fixture(1_500);
+    let forms = [
+        "MATCH (p:P) RETURN p.name AS n, p.age AS a ORDER BY a DESC, n {s}",
+        "MATCH (p:P) RETURN p.name AS n, p.grp AS gr ORDER BY gr, p.age, n {s}",
+        "MATCH (p:P) RETURN p ORDER BY p.age DESC {s}",
+        "MATCH (p:P)-[:E]->(q) RETURN p.name AS a, q.name AS b ORDER BY q.age, p.age DESC, a, b {s}",
+        "MATCH (p:P) RETURN p.name AS n, {g: p.grp} AS m ORDER BY p.grp DESC {s}",
+    ];
+    for form in forms {
+        for slice in [
+            "LIMIT 0",
+            "LIMIT 1",
+            "LIMIT 9",
+            "SKIP 40 LIMIT 15",
+            "LIMIT 100000",
+        ] {
+            let query = form.replace("{s}", slice);
+            for limit in ["", r#".with("traversal.max_materialized_bytes", 1000000)"#] {
+                let script = format!(r#"{{g}}{limit}.gql("{query}").to_list()"#);
+                let (top, full) = both(&graph, &script);
+                assert_eq!(top, full, "{query} {limit}");
+            }
+        }
+    }
+    // Against the plan that projects first: a materializing `WITH` keeps it, and returns the
+    // same rows.
+    let pairs = [
+        (
+            "MATCH (p:P) RETURN p.name AS n, p.age AS a ORDER BY a DESC, n {s}",
+            "MATCH (p:P) WITH p.name AS n, p.age AS a ORDER BY a DESC, n {s} RETURN n, a",
+        ),
+        (
+            "MATCH (p:P) RETURN p.name AS n, p.grp AS gr ORDER BY gr, p.age, n {s}",
+            "MATCH (p:P) WITH p.name AS n, p.grp AS gr, p.age AS a ORDER BY gr, a, n {s} RETURN n, gr",
+        ),
+    ];
+    for (sorted, projected) in pairs {
+        for slice in ["LIMIT 1", "LIMIT 9", "SKIP 40 LIMIT 15", "LIMIT 100000"] {
+            let sorted = sorted.replace("{s}", slice);
+            let projected = projected.replace("{s}", slice);
+            assert_eq!(
+                run(&graph, &format!(r#"g.gql("{sorted}").to_list()"#)),
+                run(&graph, &format!(r#"g.gql("{projected}").to_list()"#)),
+                "{sorted}"
+            );
+        }
+    }
 }

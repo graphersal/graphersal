@@ -18,7 +18,9 @@ order().skip(3).limit(4)                  →   order() [top 7].skip(3).limit(4)
 
 GQL lowers `ORDER BY` to `gql:order` and `SKIP`/`OFFSET`/`LIMIT` to `skip()`/`limit()`, so
 `MATCH (p:person) RETURN p.name ORDER BY p.age DESC SKIP 1 LIMIT 2` runs as
-`gql:order("p.age DESC") [top 3]` followed by `skip(1)` and `limit(2)`.
+`gql:order("p.age DESC") [top 3]` followed by `skip(1)` and `limit(2)`. A `RETURN` whose sort keys
+read the pattern variables sorts before it projects, so `gql:project` runs only on the kept rows
+([OFFSET and LIMIT](../gql/plans.md#offset-and-limit)).
 
 The bounded sort keeps the best rows seen so far in a heap of `k` rows: a row whose key does not
 beat the worst kept row is dropped as soon as its key is known. The answer is exactly the answer

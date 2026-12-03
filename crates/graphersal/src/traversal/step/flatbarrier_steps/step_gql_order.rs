@@ -175,9 +175,10 @@ impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GqlOrderTopK<'s, 'g, S
             }
         }
         // The kept rows are held until the end: charged, then checked with everything else the
-        // run holds.
-        let row = std::mem::size_of::<(Vec<OrderValue>, u64, Traverser<S>)>()
-            + step.keys.len() * std::mem::size_of::<OrderValue>();
+        // run holds. A row is charged as the stream buffer of the full sort charges it (its
+        // traverser; the keys are not counted there either), so a bounded sort never needs more
+        // of `traversal.max_materialized_bytes` than the full sort of the same rows.
+        let row = std::mem::size_of::<Traverser<S>>();
         let held = (self.top.len() as u64).saturating_mul(row as u64);
         if held > self.charged {
             context.memory.charge(held - self.charged);

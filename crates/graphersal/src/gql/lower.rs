@@ -34,7 +34,7 @@
 //! | several patterns / components | another `v()` per component (a Cartesian product, not optimized yet) |
 //! | `RETURN` / `RETURN *` | `gql:project(columns)` (written order, `NULL` columns kept) |
 //! | `DISTINCT` | `gql:distinct()` after `gql:project` (GQL equality, decision C3: `1` and `1.0` are one value, `NULL`s are equal) |
-//! | `ORDER BY` | `gql:order(keys)` after `gql:project` (and `gql:distinct()`): a returned column is read from the row, any other variable through its path label; an alias is read only where the key names it (a substituted `LET` / `WITH` variable of the same name stays the variable). After `gql:aggregate` (a fresh path, no labels before it) a variable a column holds (`WITH p, count(*) AS c ORDER BY p.name`) is read from that column (`Site::ordered`), and a subquery body in a key reaches it through the row label (`as("#w<k>")`, `as("#r")` for `RETURN`, set before `gql:order` only when read) |
+//! | `ORDER BY` | `RETURN .. ORDER BY .. [OFFSET n] LIMIT k` without an aggregation or `DISTINCT` whose keys read no column (none names an alias, or a key is exactly an alias of a bare variable or of a property of one, read as that expression; `Lowering::sort_first`; perf wave 3 E1, provisional decision 2026-12-03): `gql:order(keys)` at the pipeline's site, then the slice, then `gql:project`, so only the kept rows are projected (the `top_k` rule bounds the sort: `gql:order("p.age DESC") [top 10].limit(10).gql:project(..)`); otherwise `gql:order(keys)` after `gql:project` (and `gql:distinct()`): a returned column is read from the row, any other variable through its path label; an alias is read only where the key names it (a substituted `LET` / `WITH` variable of the same name stays the variable). After `gql:aggregate` (a fresh path, no labels before it) a variable a column holds (`WITH p, count(*) AS c ORDER BY p.name`) is read from that column (`Site::ordered`), and a subquery body in a key reaches it through the row label (`as("#w<k>")`, `as("#r")` for `RETURN`, set before `gql:order` only when read) |
 //! | `OFFSET n` / `LIMIT m` | `skip(n)` / `limit(m)`; a `$param` value must be a non-negative integer (checked before the run); without aggregation, `DISTINCT` and `ORDER BY` they come before `gql:project` (issue #39: one row per row, so the same slice; directly after a node scan they bound it, `v(labels: ["L"]) [stops after m]`, so the scan stops early) |
 //! | `LET x = expr`, a `WITH` that only projects | no step: the binder substitutes the definition, so the query lowers like the same query written without it (pushdown included) |
 //! | `FILTER cond`, the `WHERE` of a projecting `WITH` | conjuncts like `WHERE`: `has()` / `gql:filter` where their bindings are bound |
@@ -59,7 +59,7 @@
 //! | path variable `p = (a)-[e]->(b)` (plan mechanism 6, decision C11) | no step of its own: every node and edge of the pattern of a read path variable gets `as()` (a `WITH` column node after its `gql:bind` or join), a quantified edge also `as("#gv<id>")` on the vertex each iteration reaches (after `in_v()` / `out_v()` in the `repeat()` body); the slot reads `Binding::Path`, which assembles the path value in text order from those labels (a group reversed when walked from its far end), whichever node the planner starts at. Never `path()` (it needs full paths on every step). In an `OPTIONAL MATCH` part the path is anchored like a group variable, so a part not matched reads `NULL` |
 //! | `q1 UNION [DISTINCT] q2`, `q1 UNION ALL q2` (stage 2d, design E15) | `union(__.<q1>, __.<q2>)`, each operand lowered onto its child like a query of its own (its own root scan, so its leading `v()` keeps the source pushdown and the property index; a unit operand `__.inject(0)`; its own `ORDER BY` / `OFFSET` / `LIMIT`; columns of a later operand projected in the first operand's order by the binder), the start step `g.union(..)` at the start of the query; then `gql:distinct()` for `UNION` / `UNION DISTINCT` (GQL equality, decision C3), nothing for `UNION ALL`. Each operand's `RETURN` row is a result pipeline of its own (`segments.len() + p`, row label `#r` for the first linear query, `#r<p>` for the others) |
 //! | `q1 NEXT q2` (stage 2d, design E19) | after a linear query: the `WITH` it desugars to (the binder makes one pipeline). After a `UNION` block, or a `UNION` block after `NEXT`: each operand starts from the records ([`Stage::Rows`], read like the row of a materializing `WITH`: `Binding::Column` on the row, `RowColumn` through `as("#n<k>")` only when read after leaving it, `gql:bind` to continue a pattern from an element column); several operands are a mid-traversal `union()`, whose children each see every record (an aggregation in an operand reads the whole table) |
-//! | `CALL (a) { body }`, `CALL (*) { .. }`, `CALL { .. }`, Cypher `CALL { WITH a .. }` (stage 2d, design mechanism 6, E16) | `flat_map(__.<body>)`: the body (a whole query: stages, `UNION`, `NEXT`) lowered onto the child from the site of the `CALL`, so it starts on the incoming row (no unit row): an import that is the current element needs no step (`Op::Resume` from it), another import is read where it is (`select("a")`, `gql:bind` from a `WITH` column, `Binding::Label` / `RowColumn` in expressions), an unanchored first component is a child-leading `v()` with its pushdown and index, or `gql:lookup` when its equality reads an import; the body's aggregation, `DISTINCT`, `ORDER BY`, `OFFSET` / `LIMIT` and `UNION` run per incoming row (`flat_map` runs the child once per traverser and multiplies its records by the bulk); an uncorrelated body runs per row too (E16). Its records continue the incoming path (outer labels stay readable); its `RETURN` row is the current object after it (`Binding::Column`), labelled `as("#c<k>")` only when a later step reads a column after leaving it; no `Binding::Current` of an outer binding after it. `MATCH (p:person) CALL (p) { MATCH (p)-->(f) RETURN f ORDER BY f.age DESC LIMIT 2 } RETURN p.name, f.name` is `v(labels: ["person"]).as("p").flat_map(__.out().as("f").gql:project("f").gql:order("f.age DESC").limit(2)).gql:project(..)` |
+//! | `CALL (a) { body }`, `CALL (*) { .. }`, `CALL { .. }`, Cypher `CALL { WITH a .. }` (stage 2d, design mechanism 6, E16) | `flat_map(__.<body>)`: the body (a whole query: stages, `UNION`, `NEXT`) lowered onto the child from the site of the `CALL`, so it starts on the incoming row (no unit row): an import that is the current element needs no step (`Op::Resume` from it), another import is read where it is (`select("a")`, `gql:bind` from a `WITH` column, `Binding::Label` / `RowColumn` in expressions), an unanchored first component is a child-leading `v()` with its pushdown and index, or `gql:lookup` when its equality reads an import; the body's aggregation, `DISTINCT`, `ORDER BY`, `OFFSET` / `LIMIT` and `UNION` run per incoming row (`flat_map` runs the child once per traverser and multiplies its records by the bulk); an uncorrelated body runs per row too (E16). Its records continue the incoming path (outer labels stay readable); its `RETURN` row is the current object after it (`Binding::Column`), labelled `as("#c<k>")` only when a later step reads a column after leaving it; no `Binding::Current` of an outer binding after it. `MATCH (p:person) CALL (p) { MATCH (p)-->(f) RETURN f ORDER BY f.age DESC LIMIT 2 } RETURN p.name, f.name` is `v(labels: ["person"]).as("p").flat_map(__.out().gql:order("f.age DESC").limit(2).gql:project("f")).gql:project(..)` (the body's `RETURN` sorts before it projects; the `top_k` rule does not bound a sort inside a child) |
 //! | `OPTIONAL CALL (a) { body }` | `optional(__.flat_map(__.<body>).as("#c<k>"))`: the row label inside, so a row the body gives no record continues unchanged and reads the returned names `NULL` (absent label); every later read of a returned name goes through `#c<k>` |
 //! | `CALL folder.name(args) [YIELD ..]`, a call of a saved query (stage 3h, 3h.P0 D7) | `gql:call_query("folder/name", __.<body>)`: the saved query lowered on its own (its own text, labels and parameters, the argument values) onto the child from one fresh row (`Start::At` the default site: no `inject(0)`, the step's seed is the unit row), per incoming row its records under the yielded names (`Binding::Column` on the row, `as("#c<k>")` only when read after leaving it), as for a `CALL { }`; `OPTIONAL CALL` inside `optional(..)` with the row label; a saved query without `RETURN` (VOID) `optional(__.gql:call_query(..))`, the step emitting nothing, so each row passes on once. The resolution replaced the call by a `CALL () { RETURN NULL AS <name>, .. }` that only gives the binder and the planner its shape; its body is never lowered |
 //! | parenthesized path pattern `(a) ((x)-[e:T]->(y)-[f]->(z) WHERE cond){m,n} (b)` (stage 2e, design item 9 and M5; also `*`, `+`, `?`, no quantifier) | `repeat(B)` with the modulators of a quantified edge (`?` is `{0,1}`: `emit().repeat(B).times(1)`; `{0}` no step, `b` is `a`; without a quantifier `B` inline, once). `B` is one iteration in walk order from the current element, which is the node the iteration before ended on (the merge rule: `a` for the first): `x`'s label factors, filters and `as("x")` (when read), then per body edge its 1a hop with `gql:trail([e, f, ..])` before `as("e")` (its own earlier iterations, every other body edge, the clause's other edges; without a repeating body a single edge is compared by `where(P.neq(..))`, a `?` edge always by `gql:trail`, which an absent edge passes), the node reached with its filters and `as()`, and the body conditions over several body elements as `gql:filter` right after the last of them, reading this iteration's elements (the latest occurrence of each label). Walked from `b` the body runs from its last node, hop by hop reversed. After the loop `b`'s filters and `as("b")`, or a join when `b` was bound earlier (`(a) ((x)-->(y))+ (a)`). No merge point of the lowering (every iteration labels its edges). A body variable read outside the body is a group list (`Binding::Group`, reversed when walked from `b`); with `?` a singleton, `NULL` after zero iterations; a path variable assembles the iterations from the body labels (`PathPart::Body`) |
@@ -4500,10 +4500,32 @@ impl<'q> Lowering<'q> {
             )
         });
         let is_slice = |op: &&ResultOp| matches!(op, ResultOp::Offset(_) | ResultOp::Limit(_));
+        // Perf wave 3 E1 (provisional decision 2026-12-03): `ORDER BY .. [OFFSET n] LIMIT k`
+        // without an aggregation or `DISTINCT` sorts the pattern rows, keys read from the
+        // pattern variables, and projects only the rows the slice keeps (the sort is a bounded
+        // top-k, the `top_k` rule), as the slice above does without `ORDER BY`.
+        // Only the `RETURN` (`result` past the segments): a materializing `WITH` keeps its plan.
+        // A key holding a subquery keeps the plan that projects first (its body is lowered for
+        // the row map there).
+        let sort_first = (result >= self.bound.segments.len())
+            .then(|| self.sort_first(ops, order_by, columns))
+            .flatten()
+            .filter(|exprs| {
+                let hooks = Hooks::default();
+                exprs.iter().all(|expr| {
+                    self.compile_in::<S>(expr, None, &[], Some(&hooks)).is_ok()
+                        && hooks.borrow().is_empty()
+                })
+            });
         let ordered: Vec<&ResultOp> = if slice_first {
             ops.iter()
                 .filter(is_slice)
                 .chain(ops.iter().filter(|op| !is_slice(op)))
+                .collect()
+        } else if sort_first.is_some() {
+            ops.iter()
+                .filter(|op| !matches!(op, ResultOp::Project))
+                .chain(ops.iter().filter(|op| matches!(op, ResultOp::Project)))
                 .collect()
         } else {
             ops.iter().collect()
@@ -4573,6 +4595,24 @@ impl<'q> Lowering<'q> {
                     });
                 }
                 ResultOp::Distinct => instrs.push(Instr::Distinct),
+                ResultOp::Order if sort_first.is_some() => {
+                    // Before the projection: the keys read the pattern variables at the
+                    // pipeline's site, as its columns do.
+                    let hooks = Hooks::default();
+                    let mut keys = Vec::with_capacity(order_by.len());
+                    for (key, expr) in order_by.iter().zip(sort_first.iter().flatten()) {
+                        keys.push(GqlSortKey {
+                            expr: self.compile_in(expr, None, &[], Some(&hooks))?,
+                            descending: key.direction == SortDirection::Desc,
+                        });
+                    }
+                    instrs.push(Instr::Order {
+                        keys,
+                        columns: 0,
+                        site,
+                        subqueries: self.bodies(hooks, site)?,
+                    });
+                }
                 ResultOp::Order => {
                     let hooks = Hooks::default();
                     let mut keys = Vec::with_capacity(order_by.len());
@@ -4622,6 +4662,47 @@ impl<'q> Lowering<'q> {
             }
         }
         Ok(row_labelled)
+    }
+
+    /// The sort keys of a `RETURN` pipeline that sorts before its projection (see
+    /// [`Self::pipeline`]), as expressions over the pattern variables; `None` when it projects
+    /// first. It sorts first when its operations are the projection, `ORDER BY`, then only
+    /// `OFFSET` / `LIMIT` with at least one `LIMIT` (no aggregation, no `DISTINCT`), and every
+    /// key reads no column: a key naming no alias as written, or a key that is exactly an alias
+    /// of a bare variable or of a property of one (`RETURN p.age AS age ORDER BY age`: the
+    /// key reads `p.age`, the same value, never failing). A key computing over an alias
+    /// (`ORDER BY age + 1`) reads the column after the projection, as before.
+    fn sort_first<'k>(
+        &self,
+        ops: &[ResultOp],
+        order_by: &'k [SortKey],
+        columns: &'k [Column],
+    ) -> Option<Vec<&'k Expr>> {
+        let project = ops.iter().position(|op| matches!(op, ResultOp::Project))?;
+        let order = ops.iter().position(|op| matches!(op, ResultOp::Order))?;
+        let tail = ops.get(order + 1..)?;
+        let slices_only = tail
+            .iter()
+            .all(|op| matches!(op, ResultOp::Offset(_) | ResultOp::Limit(_)));
+        let limited = tail.iter().any(|op| matches!(op, ResultOp::Limit(_)));
+        if project + 1 != order || project != 0 || !slices_only || !limited {
+            return None;
+        }
+        order_by
+            .iter()
+            .map(|key| {
+                if key.aliases.is_empty() {
+                    return Some(&key.expr);
+                }
+                match (key.column, key.aliases.as_slice()) {
+                    (Some(column), [alias]) if *alias == column => columns
+                        .get(column)
+                        .filter(|c| !c.aggregate && reads_one_value(&c.expr))
+                        .map(|c| &c.expr),
+                    _ => None,
+                }
+            })
+            .collect()
     }
 
     /// Marks every site of `body` (a subquery body an `ORDER BY` key of the aggregating result
@@ -5184,6 +5265,16 @@ impl<'q> Lowering<'q> {
 /// then those of each `CALL` body and `MERGE` match child (every `Segment::Call`, nested ones
 /// included, since their segments are in the one table), then those of whole-query subquery
 /// bodies.
+/// Whether `expr` reads one stored value as it is: a bare variable or a property of one (an
+/// `ORDER BY` alias of it can be read before the projection, [`Lowering::sort_first`]).
+fn reads_one_value(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Variable(_) => true,
+        ExprKind::Property { target, .. } => matches!(target.kind, ExprKind::Variable(_)),
+        _ => false,
+    }
+}
+
 fn linears(bound: &BoundQuery) -> Vec<&BoundLinear> {
     let calls = bound.segments.iter().filter_map(|segment| match segment {
         Segment::Call(call) => Some(&*call.body),

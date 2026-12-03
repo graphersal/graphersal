@@ -65,11 +65,11 @@ impl<'s, 'g, S: GraphStorage + 'g> OrderTopK<'s, 'g, S> {
         }
     }
 
-    /// The estimated bytes one kept row holds: its entry and its keys.
+    /// The estimated bytes one kept row holds: its traverser, as the stream buffer of the full
+    /// sort charges it (whose keys are not counted either), so a bounded sort never needs more
+    /// of `traversal.max_materialized_bytes` than the full sort of the same rows.
     fn row_bytes(&self) -> u64 {
-        let entry = std::mem::size_of::<(Vec<ElementProperty>, u64, Traverser<S>)>();
-        let keys = self.step.clauses.width() * std::mem::size_of::<ElementProperty>();
-        (entry + keys) as u64
+        std::mem::size_of::<Traverser<S>>() as u64
     }
 }
 
