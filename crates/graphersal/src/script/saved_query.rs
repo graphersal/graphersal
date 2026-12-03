@@ -698,6 +698,38 @@ fn non_data(value: &Dynamic, levels: usize) -> Option<String> {
     Some(type_name_of(value))
 }
 
+/// The display name of the first element (vertex or edge) in a host's argument `value` (also
+/// inside lists and maps; iterative), or `None` when it holds only data: the counterpart of
+/// [`non_data`] for a value a host hands over directly.
+fn host_non_data(value: &ElementProperty) -> Option<&'static str> {
+    let mut stack = vec![value];
+    while let Some(current) = stack.pop() {
+        match current {
+            ElementProperty::Vertex(_) => return Some("Vertex"),
+            ElementProperty::Edge(_) => return Some("Edge"),
+            ElementProperty::Array(items) => stack.extend(items.iter()),
+            ElementProperty::Object(map) => stack.extend(map.values()),
+            ElementProperty::Map(map) => {
+                for (key, item) in map.iter() {
+                    stack.push(key);
+                    stack.push(item);
+                }
+            }
+            ElementProperty::Null
+            | ElementProperty::String(_)
+            | ElementProperty::Number(_)
+            | ElementProperty::Boolean(_)
+            | ElementProperty::Uuid(_)
+            | ElementProperty::Temporal(_)
+            | ElementProperty::Vector(_)
+            | ElementProperty::Blob(_)
+            | ElementProperty::Compressed(_)
+            | ElementProperty::Deduped(_) => {}
+        }
+    }
+    None
+}
+
 /// Where `value` holds a traversal whose plan writes (also inside arrays and maps, bounded by
 /// `levels`): `location` extended by the index or key path, or `None`.
 fn returned_write(value: &Dynamic, location: &str, levels: usize) -> Option<String> {
@@ -1117,17 +1149,16 @@ impl<'a> StoredQueries<'a> {
 }
 
 /// The named arguments of a saved-query call: a script's map (`g.query(name, #{..})`), or a
-/// host's values ([`ScriptGraphTraversalSource::gql_query_from_host`]).
+/// host's values ([`ScriptGraphTraversalSource::query_from_host`],
+/// [`ScriptGraphTraversalSource::gql_query_from_host`]).
 enum CallArgs {
     Script(rhai::Map),
-    #[cfg(feature = "gql")]
     Host(Vec<(CompactString, ElementProperty)>),
 }
 
 /// One argument of [`CallArgs`].
 enum CallArg {
     Script(Dynamic),
-    #[cfg(feature = "gql")]
     Host(ElementProperty),
 }
 
@@ -1141,7 +1172,6 @@ impl CallArgs {
                 .keys()
                 .find(|key| unknown(key.as_str()))
                 .map(ToString::to_string),
-            #[cfg(feature = "gql")]
             CallArgs::Host(values) => values
                 .iter()
                 .map(|(key, _)| key.as_str())
@@ -1155,7 +1185,6 @@ impl CallArgs {
     fn take(&mut self, parameter: &str) -> Option<CallArg> {
         match self {
             CallArgs::Script(map) => map.remove(parameter).map(CallArg::Script),
-            #[cfg(feature = "gql")]
             CallArgs::Host(values) => values
                 .iter()
                 .position(|(key, _)| key == parameter)
@@ -1548,6 +1577,58 @@ impl ScriptGraphTraversalSource {
         this.call_query(&site, name, CallArgs::Script(args))
     }
 
+    /// `g.query(name, #{..})` called by a host directly, without any script text and without
+    /// converting the arguments to script values or text (a language binding calling a saved
+    /// query by name: the Python binding's `Graph.run_saved_query`): the saved query `name`, in
+    /// any language, with the named arguments `args` (values, checked against the parameter
+    /// schemas like a script's; defaults fill the omitted ones), as a call in an evaluation of
+    /// `engine` (its value-depth and size limits, its compiled-body cache, its `now()` read at
+    /// the call) would run it, under this source's access (build it with
+    /// [`Self::host_source`]). Its result is that of `g.query(..)`: a traversal not run yet (run
+    /// it with a terminal or [`materialize_traversals`]) or a value; a query that writes has run
+    /// its writes in its own unit. The errors are those of `g.query(..)` (a denied call, an
+    /// unknown query or argument, a missing argument, a parameter the schema refuses, a body
+    /// error with its `in saved query` line, an element (vertex or edge) anywhere in an
+    /// argument), counted in the query statistics as `saved:<name>` like a script's call. A
+    /// date or time value is an argument like any other value (book page "Saved Queries").
+    ///
+    /// ```rust
+    /// # use std::sync::Arc;
+    /// # use graphersal::prelude::*;
+    /// # use graphersal::auth::AllowAll;
+    /// use graphersal::script::{
+    ///     ScriptGraphTraversalSource, engine_with_options, eval_value, materialize_traversals,
+    /// };
+    /// let graph = Arc::new(GraphSource::tinkerpop_modern());
+    /// eval_value(
+    ///     graph.clone(),
+    ///     r#"g.define_query(#{name: "age_of",
+    ///         body: "fn age_of(who) { g.v().has(\"name\", who).values(\"age\") }",
+    ///         params: #{who: "string"}})"#,
+    /// )
+    /// .unwrap();
+    /// let engine = engine_with_options(&Default::default(), Arc::new(AllowAll), &[]);
+    /// let g = ScriptGraphTraversalSource::host_source(graph, &[], Arc::new(AllowAll), false);
+    /// let result = g
+    ///     .query_from_host(&engine, "age_of", vec![("who".into(), ElementProperty::from("josh"))])
+    ///     .unwrap();
+    /// let ages = materialize_traversals(result, 0).unwrap().into_array().unwrap();
+    /// assert_eq!(ages[0].as_int().unwrap(), 32);
+    /// ```
+    pub fn query_from_host(
+        &self,
+        engine: &Engine,
+        name: &str,
+        args: Vec<(CompactString, ElementProperty)>,
+    ) -> Result<Dynamic, Box<EvalAltResult>> {
+        let site = access::CallSite::of_engine(engine);
+        host_text_within_limits(engine, name)?;
+        for (_, value) in &args {
+            host_value_within_limits(engine, value)?;
+        }
+        self.call_query(&site, name, CallArgs::Host(args))
+    }
+
     /// `g.query(name, #{..})` called by a host directly, without any script text (the client
     /// path of `graphersal-session`'s HTTP API): the saved query `name` with the named
     /// arguments `args` (values, checked against the parameter schemas like a script's), as a
@@ -1745,12 +1826,17 @@ impl ScriptGraphTraversalSource {
                         .check_value(name, parameter, value)
                         .map_err(|err| invalid(err.to_string()))?
                 }
-                #[cfg(feature = "gql")]
                 Some(CallArg::Host(value)) => {
-                    // A host's value is data already; only its depth is bounded, as the
-                    // conversion of a script value bounds it.
+                    // A host's value is converted already; its depth is bounded, as the
+                    // conversion of a script value bounds it, and an element in it is refused
+                    // as a script's argument is (arguments are values only).
                     if crate::value::depth::property_exceeds_depth(&value, depth) {
                         return Err(value_too_deep_error(depth));
+                    }
+                    if let Some(type_name) = host_non_data(&value) {
+                        return Err(invalid(format!(
+                            "a {type_name} is not a data value; arguments are values only"
+                        )));
                     }
                     param
                         .check_value(name, parameter, value)

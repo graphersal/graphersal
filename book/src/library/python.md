@@ -55,13 +55,51 @@ one parameter, for GQL's `UNWIND` as for a Rhai loop:
 
 ```python
 rows = [{"name": "ann", "age": 31}, {"name": "bob", "age": 42}]
-graph.execute('g.gql("UNWIND $rows AS r INSERT (:person {name: r.name, age: r.age})", '
-              '#{rows: rows}).iterate()', params={"rows": rows})
+graph.gql("UNWIND $rows AS r INSERT (:person {name: r.name, age: r.age})", {"rows": rows})
 ```
 
 Anything else (a `set`, `bytes`, a `dict` key that is not a `str`, another object) raises
 `GraphersalError` naming where it is, such as `params['rows'][3]['x']: unsupported parameter type
-'set'; ...`. `graph.call_query(name, params)` takes a saved query's arguments by the same rules.
+'set'; ...`.
+
+A parameter is data, never code: no script or query text is built from it, so a value holding
+quotes, Rhai or GQL syntax (`"x') RETURN 1 //"`) is only a value. Never paste a value into the
+query text with an f-string or `%`: that is an injection risk, and every distinct text is parsed
+again, while a repeated text with new parameter values is parsed once per thread (scripts and GQL
+queries alike).
+
+## GQL and saved queries
+
+`graph.gql(query, params=None, *, policy=None)` runs a [GQL](../gql/index.md) query with `params`
+bound to its `$name` references and returns its rows as a `list` of `dict`s (column name ->
+value):
+
+```python
+graph.gql("MATCH (p:person) WHERE p.age > $min RETURN p.name AS name ORDER BY name",
+          {"min": 30})
+# [{'name': 'josh'}, {'name': 'peter'}]
+```
+
+`graph.run_saved_query(name, params=None, *, policy=None)` calls a
+[saved query](../users_guide/saved_queries.md), Rhai or GQL, by name with typed named arguments,
+without any script text; its result is what `execute` would return for `g.query(name, #{..})`:
+
+```python
+graph.define_query({"name": "older_than", "params": {"age": "integer"},
+                    "body": 'fn older_than(age) { g.v().has("age", P.gt(age)).values("name") }'})
+graph.run_saved_query("older_than", {"age": 30})
+# ['josh', 'peter']
+```
+
+The arguments keep their Python types (a `uuid.UUID`, a `date`, a `Vector` arrive as such) and are
+checked against the parameter schemas; defaults fill the omitted ones. An unknown query, an
+unknown or missing argument, or a value the schema refuses raises `GraphersalError`; so does a
+`Vertex`/`Edge` argument (arguments are values only). A query that writes changes only its inferred
+effects, as one transaction. `policy=AccessPolicy.read_only()` refuses a writing query before it
+writes; a policy must allow `("execute", "definition")` to call a saved query at all. The older
+`graph.call_query(name, params)` sends the arguments as JSON text (a `uuid.UUID`, a date or a
+`Vector` arrives as its text or list, which a declared parameter schema turns back); prefer
+`run_saved_query`.
 
 ## Write
 

@@ -702,9 +702,11 @@ saved queries, like they carry no schema. The byte layout is in the
   listed nor run. The **AI Chat** runs a query that writes only after the user confirmed it in the
   chat.
 - **Python**: `graph.queries(folder)`, `graph.get_query(name)`, `graph.define_query(spec)`,
-  `graph.drop_query(name)` and `graph.call_query(name, params)` (`graph.query` stays the alias of
-  `execute`); `graph.define_query({"name": .., "language": "gql", "body": "MATCH ..", "params":
-  {..}})` stores a GQL query, whose call returns its rows as `dict`s.
+  `graph.drop_query(name)` and `graph.run_saved_query(name, params)`, which calls the query with
+  its arguments as typed values, without any script text (the older `graph.call_query(name,
+  params)` sends them as JSON text; `graph.query` stays the alias of `execute`);
+  `graph.define_query({"name": .., "language": "gql", "body": "MATCH ..", "params": {..}})` stores
+  a GQL query, whose call returns its rows as `dict`s ([Python Quick Start](../library/python.md)).
 - **CLI**: the DSL calls (`graphersal -e 'g.queries()'`, `g.define_query(#{.., language:
   "gql", ..})`); `graphersal store info <dir>` prints how many definitions a Store's catalog
   holds.

@@ -145,6 +145,7 @@ mod tokens;
 mod types;
 
 pub(crate) use registry::Registry;
+pub(crate) use registry::global_module_variables;
 pub(super) use registry::new_engine;
 pub(crate) use registry::registration_memory;
 // Read only by `surface_tests` (which needs `io` and `serde`).

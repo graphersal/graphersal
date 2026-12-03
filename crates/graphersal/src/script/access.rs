@@ -230,7 +230,6 @@ impl<'a> CallSite<'a> {
         }
     }
 
-    #[cfg(feature = "gql")]
     /// The call site of a host calling a DSL function directly on `engine`: what an evaluation
     /// of `engine` starting now reads (its tag's access and value-depth limit, its clock read
     /// now, as Rhai reads it at the start of every evaluation; see [`ScriptClock`]).
