@@ -24,3 +24,6 @@ web-time = { workspace = true }
 # `TraversalGraph` (no cycle: the storage tests do not depend on the session); `persist` for its
 # `PersistentStorage` (the session's `.gsnap` loads and stores over it).
 graphersal-storage-tests = { workspace = true, features = ["persist"] }
+# The cache of compiled scripts reports its lookups as `trace` events: the tests of the Gremlin
+# client path count them with a subscriber of their own (thread-local, `with_default`).
+tracing = { workspace = true }

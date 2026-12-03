@@ -51,8 +51,8 @@ impl ApiClass {
 pub(crate) fn class_of(endpoint: &str) -> Option<ApiClass> {
     use ApiClass::{Admin, Data, Ui};
     let class = match endpoint {
-        "info" | "changes" | "cancel" | "graph" | "execute" | "query" | "gql" | "statistics"
-        | "schema" | "schema/stored" | "element" | "queries" | "queries/get" => Data,
+        "info" | "changes" | "cancel" | "graph" | "execute" | "query" | "gql" | "gremlin"
+        | "statistics" | "schema" | "schema/stored" | "element" | "queries" | "queries/get" => Data,
         "graph-view" | "graph-filter-query" | "neighbourhood" | "sample" | "meta-graph"
         | "layout" | "layout/step" | "layout/cancel" | "completions" | "token-values"
         | "element/edit" | "element/update" | "element/labels" | "element/create"

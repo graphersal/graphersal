@@ -60,6 +60,8 @@ mod client_path_tests;
 #[cfg(test)]
 mod gql_tests;
 #[cfg(test)]
+mod gremlin_tests;
+#[cfg(test)]
 mod saved_rhai_path_tests;
 #[cfg(test)]
 mod version_tests;
@@ -242,6 +244,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         (Method::Get, "graph") => value(context.call_fallible(|s| s.info())?),
         (Method::Post, "query") => run_saved_query(context, request),
         (Method::Post, "gql") => run_gql(context, request),
+        (Method::Post, "gremlin") => run_gremlin(context, request),
         (Method::Post, "execute") => {
             let body = request.json_body()?;
             let script = body
@@ -684,6 +687,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             | "graph"
             | "query"
             | "gql"
+            | "gremlin"
             | "execute"
             | "schema"
             | "schema/stored"
@@ -832,12 +836,12 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
     )?;
     let answer = context.call(move |s| -> Result<String, HttpError> {
         if let Some(allow) = &allow_list {
-            let entry = s
-                .get_query(&name)
+            let offered = s
+                .offers_saved_query(&name, &allow.selection)
                 .map_err(|err| HttpError(500, err.to_string()))?;
             // An unknown query is refused like an unselected one: the answer does not tell
             // which saved queries exist.
-            if entry.is_null() || !allow.selection.selects(&name, entry["folder"].as_str()) {
+            if !offered {
                 return Err(HttpError(
                     403,
                     format!("the saved query \"{name}\" is not offered by this server"),
@@ -903,6 +907,58 @@ fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, Ht
     let authorizer = authorizer_for(request.is_read_only(), None);
     let answer =
         context.call(move |s| s.run_gql_text(&query, &params, &options, authorizer, &cancel))?;
+    // The session wrote the answer's JSON text once (rows included): sent as it is.
+    Ok(Response::text(200, answer))
+}
+
+/// `POST /api/gremlin` `{query, params?, options?, runId?}`: one run of the Gremlin text
+/// `query` (a script of the Rhai DSL) with the parameters `params` (an object: each entry is a
+/// script variable of its name, all of them the map `params`; absent or `null`: none), answered
+/// like `POST /api/gql`: `{ok, results | error, mutated, changes}` with status 200 for a failing
+/// query, plus `profile` when `options.profile` is set. A value is never spliced into the text,
+/// and the text is parsed once per session thread (`Session::run_gremlin_text`: the client path,
+/// the answer written once, rows included). Same access as `POST /api/gql`: ONE unit under the
+/// playground's authorizer (a request the host marked read-only: the reading one), not offered
+/// in allow-list mode (`ALLOW_LISTED`); a run of kind `query` in the run registry, named by the
+/// text itself (the parameters are not part of it).
+fn run_gremlin(context: &Arc<Context>, request: &mut Request) -> Result<Response, HttpError> {
+    let body = request.json_body()?;
+    let query = body
+        .get("query")
+        .and_then(Value::as_str)
+        .filter(|query| !query.trim().is_empty())
+        .ok_or_else(|| {
+            HttpError::bad_request(
+                "expected {\"query\": \"<Gremlin text>\", \"params\": {...}, \"options\": {...}}",
+            )
+        })?
+        .to_string();
+    let params = match body.get("params") {
+        None => Value::Null,
+        Some(params @ (Value::Null | Value::Object(_))) => params.clone(),
+        Some(_) => {
+            return Err(HttpError::bad_request(
+                "\"params\" is a JSON object (parameter name -> value)",
+            ));
+        }
+    };
+    let options: RunOptions = match body.get("options") {
+        None | Some(Value::Null) => RunOptions::default(),
+        Some(options) => serde_json::from_value(options.clone())
+            .map_err(|err| HttpError::bad_request(format!("invalid options: {err}")))?,
+    };
+    let run_id = run_id_of(&body)?;
+    let cancel = CancelToken::new();
+    let _run = context.register_run(
+        run_id.as_deref(),
+        cancel.clone(),
+        RunKind::Query,
+        Some(&query),
+    )?;
+    // A request marked read-only reads only (`Request::mark_read_only`).
+    let authorizer = authorizer_for(request.is_read_only(), None);
+    let answer = context
+        .call(move |s| s.run_gremlin_text(&query, &params, &options, authorizer, &cancel))?;
     // The session wrote the answer's JSON text once (rows included): sent as it is.
     Ok(Response::text(200, answer))
 }

@@ -135,6 +135,7 @@ mod has_label_key_value_tests;
 mod has_label_no_args_tests;
 mod has_traversal_tests;
 mod host_query_call_tests;
+mod host_script_eval_tests;
 mod id_arguments_tests;
 mod id_lookup_tests;
 mod import_shape_tests;

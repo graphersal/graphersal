@@ -27,7 +27,8 @@
 //! compiling again) and a text longer than [`MAX_CACHED_TEXT`]. One cache per thread (Rhai's
 //! AST is not `Send`), like the compiled saved-query bodies and the GQL plan cache: no lock, each
 //! worker thread warms its own entries. It holds at most [`CACHE_CAPACITY`] texts and starts
-//! over when full; a text compiled under other settings replaces its entry.
+//! over when full; a text compiled under other settings replaces its entry. Every lookup of a
+//! cacheable text emits a `trace` event (target `graphersal::script::ast_cache`, field `hit`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -149,6 +150,9 @@ fn compiled(
     } else {
         stats::Event::Miss
     });
+    // A host's own diagnostics (and the tests of the crates above this one) see the cache work
+    // through this event; without a subscriber that wants it, it costs a cached level check.
+    tracing::trace!(hit = hit.is_some(), "compiled script cache");
     if let Some(ast) = hit {
         return Ok(ast);
     }

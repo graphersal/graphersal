@@ -276,6 +276,9 @@ const SAVED_QUERY_ARGUMENTS: &str = "the arguments of a saved query";
 /// What the parameters of a GQL query are called in the error of a non-object.
 const GQL_PARAMETERS: &str = "the parameters of a GQL query";
 
+/// What the parameters of a Gremlin text are called in the error of a non-object.
+const GREMLIN_PARAMETERS: &str = "the parameters of a Gremlin query";
+
 /// The call text of the GQL query `query` with the parameters `params` (a JSON object, `$name`
 /// in the query reads the entry `name`; `null` or `{}`: none): `g.gql("MATCH ..", #{min: 30})`.
 /// The query is written as one Rhai string literal and the parameters as Rhai literals, so
@@ -444,6 +447,21 @@ impl Session {
             Some(query) => self.query_entry(name, &query, true),
             None => Ok(Value::Null),
         }
+    }
+
+    /// Whether the graph holds the saved query `name` and `selection` selects it (by its name
+    /// and folder): the check of `graphersal-serve`'s allow-list mode before a call, a lookup
+    /// of the definition only (no listing entry, no compile, no effect analysis). Fails like
+    /// [`Self::list_queries`].
+    pub fn offers_saved_query(
+        &self,
+        name: &str,
+        selection: &SavedQuerySelection,
+    ) -> Result<bool, SessionError> {
+        Ok(self
+            .graph
+            .query(name)?
+            .is_some_and(|query| selection.selects(name, query.folder())))
     }
 
     /// How many saved queries the graph holds. Fails like [`Self::list_queries`].
@@ -899,6 +917,50 @@ impl Session {
         )
     }
 
+    /// Runs the Gremlin text `query` (a script of the Rhai DSL, as `POST /api/execute` takes it)
+    /// with the parameters `params` (a JSON object; `null` or `{}`: none) under `authorizer`,
+    /// stopped by `cancel`, answered as JSON text: the body `POST /api/v1/gremlin` sends. Each
+    /// parameter is a script variable of its name, and all of them the map `params`, typed from
+    /// JSON as [`Self::run_gql`] types its parameters (an integer that fits an `i64` stays an
+    /// integer, any other number is a float, a string stays a string, an array is a list, an
+    /// object a map); a value is never spliced into the text. A name must be an identifier and
+    /// not a global of the DSL (`g`, `P`, `params`, ...). The text is parsed once per thread:
+    /// sent again with other values, its compiled form is reused
+    /// ([`graphersal::script::ScriptGraphTraversalSource::eval_from_host`]).
+    ///
+    /// ONE run like [`Self::execute_with_cancel`] on the client path (`client.rs`): every write of
+    /// the text commits when the run succeeds and is rolled back completely when it fails;
+    /// journaled, in the change feed. The answer is that of [`Self::run_gql`], `{ok: true,
+    /// results, mutated, changes}` or `{ok: false, error: {message, help?, ...}, mutated,
+    /// changes}`, plus `profile` with `options.profile`: a text whose value is a traversal not run
+    /// yet (`g.V().has("name", who).values("age")`) runs it, its rows written once straight from
+    /// the execution (and profiled when asked); a value the text computed (`.to_list()`, a map,
+    /// a number) is written as it is (`profile` null). Of `options` only `profile`,
+    /// `profile_types` and `spelling` matter.
+    pub fn run_gremlin_text(
+        &mut self,
+        query: &str,
+        params: &Value,
+        options: &crate::RunOptions,
+        authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
+        cancel: &graphersal::exec::CancelToken,
+    ) -> String {
+        let params = match crate::client::json_params(params, GREMLIN_PARAMETERS) {
+            Ok(params) => params,
+            Err(err) => return api_failure(err.to_string()).to_string(),
+        };
+        self.run_client(
+            crate::client::ClientCall::Script {
+                text: query,
+                params,
+            },
+            options,
+            authorizer,
+            cancel,
+            || "the Gremlin query failed".to_string(),
+        )
+    }
+
     /// One run of `script` for an API caller, the path [`Self::run_saved_query`] and
     /// [`Self::run_gql`] took before the client path (`client.rs`), kept as the oracle of its
     /// differential tests (`client_tests.rs`):
@@ -1185,6 +1247,10 @@ mod client_tests;
 #[cfg(test)]
 #[path = "client_saved_tests.rs"]
 mod client_saved_tests;
+
+#[cfg(test)]
+#[path = "client_gremlin_tests.rs"]
+mod client_gremlin_tests;
 
 #[cfg(test)]
 mod tests {
