@@ -21,6 +21,7 @@ pub(crate) use rules::group_count_pushdown::GroupCountPushdownRule;
 pub(crate) use rules::has_id_pushdown::HasIdPushdownRule;
 pub(crate) use rules::lazy_barrier::LazyBarrierRule;
 pub(crate) use rules::property_index::PropertyIndexRule;
+pub(crate) use rules::top_k::TopKRule;
 pub(crate) use rules::where_unnest::WhereUnnestRule;
 
 /// The stable, user-facing name of every optimizer rule this crate knows, and whether it runs by
@@ -28,7 +29,7 @@ pub(crate) use rules::where_unnest::WhereUnnestRule;
 /// line, and the strings `g.with("optimizer.disabled", [...])`/`g.with("optimizer.enabled", [...])`
 /// accept — `ExecutionOptions::parse` (`traversal/context.rs`) validates against this list.
 /// Independent of the storage type parameter `S`, since a rule's name never depends on it;
-/// [`TraversalOptimizer::registry`] pairs each of these names with the per-`S` constructor. All 10
+/// [`TraversalOptimizer::registry`] pairs each of these names with the per-`S` constructor. All 11
 /// rules that exist today default to on: nothing in this crate ships off-by-default yet, but the
 /// mechanism is ready for a future rule that should (per the spec motivating this list, a
 /// cardinality-aware hop-direction rewrite is expected to be the first).
@@ -42,6 +43,7 @@ pub(crate) const KNOWN_RULES: &[(&str, bool)] = &[
     ("barrier_pushdown", true),
     ("group_count_pushdown", true),
     ("count_pushdown", true),
+    ("top_k", true),
     ("lazy_barrier", true),
 ];
 
@@ -75,6 +77,9 @@ fn new_lazy_barrier<'g, S: GraphStorage + 'g>() -> Box<dyn OptimizationRule<'g, 
 fn new_count_pushdown<'g, S: GraphStorage + 'g>() -> Box<dyn OptimizationRule<'g, S> + 'g> {
     Box::new(CountPushdownRule::new())
 }
+fn new_top_k<'g, S: GraphStorage + 'g>() -> Box<dyn OptimizationRule<'g, S> + 'g> {
+    Box::new(TopKRule::new())
+}
 
 /// One [`TraversalOptimizer::registry`] entry: a rule's name, whether it defaults to on, and its
 /// constructor.
@@ -102,6 +107,9 @@ pub(crate) struct TraversalOptimizer<'g, S: GraphStorage + 'g> {
     indexes: Vec<crate::graph::PropertyIndexInfo>,
     /// See [`OptimizerContext::exact_lookups`].
     exact_lookups: bool,
+    /// How many levels [`Self::apply`] is nested in (0: the query's top level), for
+    /// [`Plan::nested`].
+    depth: std::cell::Cell<usize>,
 }
 
 /// What a rule may know about the run beyond the plan ([`OptimizationRule::apply_in`]).
@@ -122,6 +130,7 @@ impl<'g, S: GraphStorage + 'g> Default for TraversalOptimizer<'g, S> {
             fired: RefCell::new(Vec::new()),
             indexes: Vec::new(),
             exact_lookups: false,
+            depth: std::cell::Cell::new(0),
         }
     }
 }
@@ -163,6 +172,7 @@ impl<'g, S: GraphStorage + 'g> TraversalOptimizer<'g, S> {
                 new_group_count_pushdown::<'g, S>,
             ),
             ("count_pushdown", true, new_count_pushdown::<'g, S>),
+            ("top_k", true, new_top_k::<'g, S>),
             ("lazy_barrier", true, new_lazy_barrier::<'g, S>),
         ]
     }
@@ -243,10 +253,14 @@ impl<'g, S: GraphStorage + 'g> TraversalOptimizer<'g, S> {
     /// Returns the rewritten level, so a failure can be reported against the query as the user
     /// wrote it. `None` when no rule changed anything and the executed plan still is that query.
     pub fn apply(&self, steps: &mut Vec<GraphStep<'g, S>>) -> Option<LevelPlan<'g, S>> {
-        let mut plan = Plan::from_steps(std::mem::take(steps), self.diagnostics);
+        let depth = self.depth.get();
+        let mut plan =
+            Plan::from_steps(std::mem::take(steps), self.diagnostics).with_nested(depth > 0);
+        self.depth.set(depth + 1);
         for step in plan.steps_mut() {
             step.optimize_nested(self);
         }
+        self.depth.set(depth);
         let context = OptimizerContext {
             indexes: &self.indexes,
             exact_lookups: self.exact_lookups,

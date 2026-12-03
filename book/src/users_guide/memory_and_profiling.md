@@ -524,14 +524,16 @@ the default `traversal.max_materialized_bytes` on 10 million edges (issue #37). 
 reading query runs **page by page** instead when it is a source step (`v()`, `e()`) followed only
 by steps that treat each traverser on its own (filters such as `has()`, `has_label()`,
 `where()`, `is()`; maps; `as()`; expansions such as `out()`, `in_e()`, `in_v()`; GQL's
-`gql:filter`), and that run ends in a `count()` or in a GQL aggregation (`gql:aggregate`). The
+`gql:filter`), and that run ends in a `count()`, in a GQL aggregation (`gql:aggregate`) or in a
+sort bounded by the slice after it (`order().limit(k)`, GQL `ORDER BY .. LIMIT k`, see the
+[Top-K Rule](../optimizer/top_k.md)). The
 storage hands the scan out a page at a time, each page runs through those steps, and only the
-count (or the aggregation's groups) is kept between pages. A page holds a 256th of
+count (or the aggregation's groups, or the `k` rows the bounded sort keeps) is kept between pages. A page holds a 256th of
 `traversal.max_materialized_bytes` in traversers, at least 256 and at most 16 384 elements
 (16 384 under the default 1 GiB, 256 under 1 MB): a smaller limit gets smaller pages, a larger one
 fewer page boundaries. A step with a write or a side effect (`aggregate()`, `side_effect()`, a
-mutation), a barrier (`dedup()`, `order()`, `limit()`, `fold()`, a lazy merge point between two
-expansions) or a branching step that reads the whole stream ends the paged start; then the query
+mutation), a barrier (`dedup()`, an unbounded `order()`, `limit()`, `fold()`, a lazy merge point
+between two expansions) or a branching step that reads the whole stream ends the paged start; then the query
 runs as before.
 
 ```rhai,graph=modern

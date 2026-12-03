@@ -402,9 +402,13 @@ gql:project("name")                                             1       2       
 
 v(labels: ["person"])                                           1       0       4
 gql:project("name")                                             1       4       4
-gql:order("name")                                               1       4       4
-limit(2)                                                        1       4       2
+gql:order("name") [top 2]                                       1       4       2
+limit(2)                                                        1       2       2
 ```
+
+With `ORDER BY`, the sort is bounded by the slice ([Top-K Rule](../optimizer/top_k.md)): it keeps
+only the `OFFSET + LIMIT` rows the slice takes, the same rows in the same order as a full sort,
+and is fed page by page from a large scan.
 
 A row beyond the slice is never projected, so an expression that would fail on it (a division by
 zero) does not fail the query. With `ORDER BY`, `DISTINCT` or an aggregation the slice stays at

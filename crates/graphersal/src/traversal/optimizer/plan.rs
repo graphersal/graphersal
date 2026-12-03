@@ -157,6 +157,9 @@ pub(crate) struct Plan<'g, S: GraphStorage + 'g> {
     rewrite: Option<LevelPlan<'g, S>>,
     /// Whether rewrites are recorded at all; off makes every rewrite free of bookkeeping.
     tracking: bool,
+    /// Whether this level is a child traversal (`local()`, `by(__..)`, a `repeat()` body, ...),
+    /// not the query's top level.
+    nested: bool,
 }
 
 impl<'g, S: GraphStorage + 'g> Deref for Plan<'g, S> {
@@ -174,7 +177,19 @@ impl<'g, S: GraphStorage + 'g> Plan<'g, S> {
             steps,
             rewrite: None,
             tracking,
+            nested: false,
         }
+    }
+
+    /// Marks the level as a child traversal ([`Self::nested`]).
+    pub(crate) fn with_nested(mut self, nested: bool) -> Self {
+        self.nested = nested;
+        self
+    }
+
+    /// Whether this level is a child traversal, not the query's top level.
+    pub(crate) fn nested(&self) -> bool {
+        self.nested
     }
 
     /// Splits the optimized plan into its steps and the provenance of the rewrites, which is

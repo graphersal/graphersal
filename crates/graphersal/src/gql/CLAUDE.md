@@ -129,7 +129,9 @@ Files appear as their stage lands; this table is the target layout.
   `map_steps/step_gql_project.rs`, in `MAP_PRODUCING_KINDS`), `gql:value` (Map,
   `map_steps/step_gql_value.rs`, in `MAP_PRODUCING_KINDS`: the `|` part of a pattern
   comprehension, the last step of its child, stage 2c), `gql:order` (FlatBarrier,
-  `flatbarrier_steps/step_gql_order.rs`), `gql:not_self_loop` (Filter, the incoming branch of an
+  `flatbarrier_steps/step_gql_order.rs`; at the top level the `top_k` optimizer rule bounds it by
+  the `skip()`/`limit()` of `SKIP`/`OFFSET`/`LIMIT` after it: `[top k]`, a heap of `k` rows fed
+  page by page, see `traversal/CLAUDE.md`), `gql:not_self_loop` (Filter, the incoming branch of an
   either-direction edge, `filter_steps/step_gql_not_self_loop.rs`), the `gql:error` marker
   (Filter, `plan_check`, `filter_steps/step_gql_error.rs`); stage 1b: `gql:aggregate`
   (FlatBarrier, `flatbarrier_steps/step_gql_aggregate.rs`, in `MAP_PRODUCING_KINDS`, generated

@@ -1,18 +1,26 @@
 use crate::graph::GraphStorage;
 use crate::traversal::step::order_clauses::OrderClauses;
+use crate::traversal::step::top_k::TopK;
+use crate::traversal::step::{BarrierFeed, TopKBound};
 use crate::*;
 
 /// `order()`: sorts the whole stream by its [`OrderClauses`] (see that type for how multiple
 /// `.by()` calls accumulate as tiebreakers). The clause list, key resolution and the stable
 /// comparator are shared with `order(Scope.local)` (`map_steps/step_order_local.rs`).
+///
+/// Bounded by the slice after it (the `top_k` optimizer rule, `top`), it keeps only the rows
+/// that slice can take ([`TopK`]) instead of sorting the whole stream, and it then takes its input
+/// in pieces ([`GraphStepFlatBarrier::feed`]), so a paged start never holds every row.
 struct StepOrder<'g, S: GraphStorage + 'g> {
     clauses: OrderClauses<'g, S>,
+    top: Option<TopKBound>,
 }
 
 impl<'g, S: GraphStorage + 'g> Default for StepOrder<'g, S> {
     fn default() -> Self {
         Self {
             clauses: OrderClauses::default(),
+            top: None,
         }
     }
 }
@@ -21,6 +29,7 @@ impl<'g, S: GraphStorage + 'g> Clone for StepOrder<'g, S> {
     fn clone(&self) -> Self {
         Self {
             clauses: self.clauses.clone(),
+            top: self.top,
         }
     }
 }
@@ -28,7 +37,82 @@ impl<'g, S: GraphStorage + 'g> Clone for StepOrder<'g, S> {
 impl<'g, S: GraphStorage + 'g> fmt::Display for StepOrder<'g, S> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "order()")?;
-        self.clauses.fmt_clauses(f)
+        self.clauses.fmt_clauses(f)?;
+        match &self.top {
+            Some(top) => f.write_str(&top.render()),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The bounded `order()` fed in pieces: the best rows so far ([`TopK`]) and one reused key
+/// buffer, so a row that does not enter keeps nothing.
+struct OrderTopK<'s, 'g, S: GraphStorage + 'g> {
+    step: &'s StepOrder<'g, S>,
+    top: TopK<Vec<ElementProperty>, S>,
+    keys: Vec<ElementProperty>,
+    /// What the kept rows charged to the run's estimated memory (released by `finish`).
+    charged: u64,
+}
+
+impl<'s, 'g, S: GraphStorage + 'g> OrderTopK<'s, 'g, S> {
+    fn new(step: &'s StepOrder<'g, S>, keep: u64) -> Self {
+        Self {
+            step,
+            top: TopK::new(keep),
+            keys: Vec::with_capacity(step.clauses.width()),
+            charged: 0,
+        }
+    }
+
+    /// The estimated bytes one kept row holds: its entry and its keys.
+    fn row_bytes(&self) -> u64 {
+        let entry = std::mem::size_of::<(Vec<ElementProperty>, u64, Traverser<S>)>();
+        let keys = self.step.clauses.width() * std::mem::size_of::<ElementProperty>();
+        (entry + keys) as u64
+    }
+}
+
+impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for OrderTopK<'s, 'g, S> {
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        let clauses = &self.step.clauses;
+        clauses.check("order")?;
+        let compare = |a: &Vec<ElementProperty>, b: &Vec<ElementProperty>| clauses.compare(a, b);
+        for traverser in source {
+            context.tick()?;
+            // An unproductive `by()` filters the traverser out, as in the full sort.
+            if !clauses.keys_into(context, &traverser, &mut self.keys)? {
+                continue;
+            }
+            if self.top.admits(&self.keys, &compare) {
+                let keys = std::mem::replace(&mut self.keys, Vec::with_capacity(clauses.width()));
+                self.top.push(keys, traverser, &compare);
+            }
+        }
+        // The kept rows are held until the end: charged, then checked with everything else the
+        // run holds.
+        let held = (self.top.len() as u64).saturating_mul(self.row_bytes());
+        if held > self.charged {
+            context.memory.charge(held - self.charged);
+            self.charged = held;
+        }
+        context.check_memory_boundary()
+    }
+
+    fn finish(
+        self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        let clauses = &self.step.clauses;
+        let compare = |a: &Vec<ElementProperty>, b: &Vec<ElementProperty>| clauses.compare(a, b);
+        context.memory.release(self.charged);
+        let sorted = self.top.into_sorted(&compare);
+        context.check_deadline()?;
+        Ok(Some(sorted))
     }
 }
 
@@ -59,6 +143,10 @@ impl<'g, S: GraphStorage + 'g> GraphTraversalSource<'g, S> {
     /// (`Vec::sort_by`, never `sort_unstable_by`): traversers whose sort keys compare equal on
     /// every clause keep their relative input order, matching TinkerPop's own `order()`
     /// contract.
+    ///
+    /// Followed by `limit(k)` or `range(low, high)` (GQL `ORDER BY .. LIMIT`), the sort keeps
+    /// only the rows that slice takes (the `top_k` optimizer rule, `.profile()` shows
+    /// `order() [top k]`): same rows, same order, same ties, without sorting the whole stream.
     pub fn order(self) -> Self {
         self.push_step(GraphStep::FlatBarrier(
             "order",
@@ -103,6 +191,10 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepOrder<'g, S> 
         context: &mut TraverserContext<'_, S>,
         source: Vec<Traverser<S>>,
     ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        if let Some(mut feed) = self.feed() {
+            feed.add(context, source)?;
+            return feed.finish(context);
+        }
         self.clauses.check("order")?;
         // Resolve every clause's sort key for every traverser once up front (not repeatedly
         // inside the comparator, which would re-run property/traversal resolution O(n log n)
@@ -121,6 +213,25 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepOrder<'g, S> 
         Ok(Some(
             keyed.into_iter().map(|(_, traverser)| traverser).collect(),
         ))
+    }
+
+    /// Bounded by the slice after it, the step takes its input in pieces: it holds only the
+    /// rows it keeps.
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
+        let top = self.top?;
+        Some(Box::new(OrderTopK::new(self, top.keep)))
+    }
+
+    fn set_top_k(&mut self, bound: TopKBound) -> bool {
+        let changes = self.accepts_top_k(bound);
+        if changes {
+            self.top = Some(bound);
+        }
+        changes
+    }
+
+    fn accepts_top_k(&self, bound: TopKBound) -> bool {
+        !self.clauses.shuffles() && self.top != Some(bound)
     }
 
     /// Merges a `.by()` modulator into the clause list (see [`OrderClauses::push_by`]).
