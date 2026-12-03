@@ -50,6 +50,60 @@ impl ScriptGraphTraversalSource {
             .map(|source| source.stamped(&ctx))
     }
 
+    /// `g.gql(query, params)` called by a host directly, without any script text (the client
+    /// path of `graphersal-session`'s HTTP API): the same traversal, not run yet, that the call
+    /// in an evaluation of `engine` builds (parameters bounded by its value-depth and size
+    /// limits, its `now()` read at the call for the query's clocks and creating steps), under
+    /// this source's access (build it with [`Self::host_source`]). Run it with
+    /// [`Self::execute_dynamic`] or another terminal. The errors are those of the script call
+    /// (`gql()` not at the start of the root traversal, a parameter past a limit); the query
+    /// itself is checked when the traversal runs, as in a script.
+    ///
+    /// ```rust
+    /// # use std::sync::Arc;
+    /// # use graphersal::prelude::*;
+    /// # use graphersal::auth::AllowAll;
+    /// use graphersal::script::{ScriptGraphTraversalSource, engine_with_options};
+    /// let graph = Arc::new(GraphSource::tinkerpop_modern());
+    /// let engine = engine_with_options(&Default::default(), Arc::new(AllowAll), &[]);
+    /// let mut g = ScriptGraphTraversalSource::host_source(graph, &[], Arc::new(AllowAll), false);
+    /// let mut run = g
+    ///     .gql_from_host(
+    ///         &engine,
+    ///         "MATCH (p:person {name: $name}) RETURN p.age AS age",
+    ///         vec![("name".into(), ElementProperty::from("marko"))],
+    ///     )
+    ///     .unwrap()
+    ///     .execute();
+    /// let mut json = String::new();
+    /// run.write_results_json(&mut json).unwrap();
+    /// assert_eq!(json, r#"[{"age":29}]"#);
+    /// ```
+    pub fn gql_from_host(
+        &mut self,
+        engine: &Engine,
+        query: &str,
+        mut params: Vec<(CompactString, ElementProperty)>,
+    ) -> Result<Self, Box<rhai::EvalAltResult>> {
+        let site = access::CallSite::of_engine(engine);
+        host_text_within_limits(engine, query)?;
+        for (_, value) in &params {
+            host_value_within_limits(engine, value)?;
+        }
+        // Bounded like the conversion of a script map's values.
+        for (_, value) in &params {
+            if crate::value::depth::property_exceeds_depth(value, site.value_depth) {
+                return Err(value_too_deep_error(site.value_depth));
+            }
+        }
+        // In the order a script's map holds them.
+        params.sort_by(|a, b| a.0.cmp(&b.0));
+        self.gql_step(query.to_string(), params).map(|mut source| {
+            source.now = Some(site.now);
+            source
+        })
+    }
+
     pub(crate) fn gql_step(
         &mut self,
         query: String,

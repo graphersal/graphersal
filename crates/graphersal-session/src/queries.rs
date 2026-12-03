@@ -267,15 +267,24 @@ pub(crate) fn rhai_literal(
 /// written as Rhai literals (strings escaped, nothing cut), so the text runs exactly that call;
 /// the engine checks them against the parameter schemas when it runs.
 pub fn query_call_text(name: &str, args: &Value) -> Result<String, SessionError> {
-    call_text("g.query", name, args, "the arguments of a saved query")
+    call_text("g.query", name, args, SAVED_QUERY_ARGUMENTS)
 }
+
+/// What the arguments of a saved query are called in the error of a non-object.
+const SAVED_QUERY_ARGUMENTS: &str = "the arguments of a saved query";
+
+/// What the parameters of a GQL query are called in the error of a non-object.
+const GQL_PARAMETERS: &str = "the parameters of a GQL query";
+
+/// The dialects of a saved query written in GQL (`graphersal-gql/<version>`).
+const GQL_DIALECT_PREFIX: &str = "graphersal-gql/";
 
 /// The call text of the GQL query `query` with the parameters `params` (a JSON object, `$name`
 /// in the query reads the entry `name`; `null` or `{}`: none): `g.gql("MATCH ..", #{min: 30})`.
 /// The query is written as one Rhai string literal and the parameters as Rhai literals, so
 /// parameter values are never spliced into the query text.
 pub fn gql_call_text(query: &str, params: &Value) -> Result<String, SessionError> {
-    call_text("g.gql", query, params, "the parameters of a GQL query")
+    call_text("g.gql", query, params, GQL_PARAMETERS)
 }
 
 /// Which saved queries a client may call by name: folders (each with its subfolders), names,
@@ -811,14 +820,49 @@ impl Session {
         authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
         cancel: &graphersal::exec::CancelToken,
     ) -> Value {
+        answer_value(&self.run_saved_query_text(name, params, authorizer, cancel))
+    }
+
+    /// [`Self::run_saved_query`] answered as JSON text, the body `POST /api/v1/query` sends. A
+    /// query written in GQL takes the client path: its arguments become values directly and
+    /// the answer is written once, rows included, with no Rhai text and no playground response
+    /// (`client.rs`); a query in Rhai runs its call text ([`query_call_text`]). Both answer the
+    /// same values.
+    pub fn run_saved_query_text(
+        &mut self,
+        name: &str,
+        params: &Value,
+        authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
+        cancel: &graphersal::exec::CancelToken,
+    ) -> String {
+        let failed = || format!("the saved query \"{name}\" failed");
+        // Only to choose the path: the call reads the definition again under its checks, and
+        // anything else (no such query, a catalog that cannot be read) is the call text's
+        // answer.
+        let gql = matches!(
+            self.graph.query(name),
+            Ok(Some(query)) if query.dialect().starts_with(GQL_DIALECT_PREFIX)
+        );
+        if gql {
+            let args = match crate::client::json_params(params, SAVED_QUERY_ARGUMENTS) {
+                Ok(args) => args,
+                Err(err) => return api_failure(err.to_string()).to_string(),
+            };
+            return self.run_client(
+                crate::client::ClientCall::SavedGql { name, args },
+                &crate::RunOptions::default(),
+                authorizer,
+                cancel,
+                failed,
+            );
+        }
         let script = match query_call_text(name, params) {
             Ok(script) => script,
-            Err(err) => return api_failure(err.to_string()),
+            Err(err) => return api_failure(err.to_string()).to_string(),
         };
         let options = crate::RunOptions::default();
-        self.run_for_api(&script, &options, authorizer, cancel, || {
-            format!("the saved query \"{name}\" failed")
-        })
+        self.run_for_api(&script, &options, authorizer, cancel, failed)
+            .to_string()
     }
 
     /// Runs the GQL query `query` with the parameters `params` (a JSON object, `$name` in the
@@ -846,13 +890,33 @@ impl Session {
         authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
         cancel: &graphersal::exec::CancelToken,
     ) -> Value {
-        let script = match gql_call_text(query, params) {
-            Ok(script) => script,
-            Err(err) => return api_failure(err.to_string()),
+        answer_value(&self.run_gql_text(query, params, options, authorizer, cancel))
+    }
+
+    /// [`Self::run_gql`] answered as JSON text, the body `POST /api/v1/gql` sends: the client
+    /// path (`client.rs`). The parameters become values directly, typed as [`gql_call_text`]
+    /// types them, and the query runs as that call text would, with no Rhai text parsed; the
+    /// answer is written once, the rows straight from the execution, without the display, the
+    /// graph info or the drawn subgraph. Same values as the call text's answer.
+    pub fn run_gql_text(
+        &mut self,
+        query: &str,
+        params: &Value,
+        options: &crate::RunOptions,
+        authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
+        cancel: &graphersal::exec::CancelToken,
+    ) -> String {
+        let params = match crate::client::json_params(params, GQL_PARAMETERS) {
+            Ok(params) => params,
+            Err(err) => return api_failure(err.to_string()).to_string(),
         };
-        self.run_for_api(&script, options, authorizer, cancel, || {
-            "the GQL query failed".to_string()
-        })
+        self.run_client(
+            crate::client::ClientCall::Gql { query, params },
+            options,
+            authorizer,
+            cancel,
+            || "the GQL query failed".to_string(),
+        )
     }
 
     /// One run of `script` for an API caller ([`Self::run_saved_query`], [`Self::run_gql`]):
@@ -942,6 +1006,13 @@ impl Session {
         self.graph.load_catalog(definitions, replace)?;
         Ok(json!({"loaded": loaded, "graph": self.info()?}))
     }
+}
+
+/// The JSON answer of an API run's text ([`Session::run_gql_text`],
+/// [`Session::run_saved_query_text`]).
+fn answer_value(text: &str) -> Value {
+    serde_json::from_str(text)
+        .unwrap_or_else(|err| api_failure(format!("malformed engine answer: {err}")))
 }
 
 /// The answer of an API run ([`Session::run_saved_query`], [`Session::run_gql`]) refused before
@@ -1123,6 +1194,10 @@ pub(crate) fn carry_catalog<S: GraphStorage>(
     .map_err(|err| format_diagnostic(&err))
     .map_err(SessionError::from)
 }
+
+#[cfg(test)]
+#[path = "client_tests.rs"]
+mod client_tests;
 
 #[cfg(test)]
 mod tests {
