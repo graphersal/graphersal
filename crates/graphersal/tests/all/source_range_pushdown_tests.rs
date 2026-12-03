@@ -492,16 +492,22 @@ mod gql {
     #[test]
     fn order_by_distinct_and_aggregates_keep_their_slice_at_the_end() {
         let graph = fixture();
+        // `ORDER BY` an alias of a property, with a `LIMIT`: the sort (bounded by the slice,
+        // `top_k`) and the slice come before the projection (perf wave 3 E1).
         let plan = steps(
             &graph,
             "MATCH (p:A) RETURN p.name AS name ORDER BY name LIMIT 3",
         );
         assert_eq!(
-            plan.last().map(String::as_str),
-            Some("limit(3)"),
+            plan,
+            vec![
+                r#"v(labels: ["A"])"#,
+                r#"gql:order("p.name") [top 3]"#,
+                "limit(3)",
+                r#"gql:project("name")"#
+            ],
             "{plan:?}"
         );
-        assert_eq!(plan[0], r#"v(labels: ["A"])"#, "{plan:?}");
         let plan = steps(&graph, "MATCH (p:A) RETURN DISTINCT p.i % 2 AS odd LIMIT 1");
         assert_eq!(
             plan.last().map(String::as_str),
