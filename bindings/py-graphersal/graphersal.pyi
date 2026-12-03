@@ -636,6 +636,33 @@ class Graph:
     ) -> Any:
         """Identical to ``execute``; a read-oriented alias (it does not restrict the script by
         itself: pass ``policy=AccessPolicy.read_only()`` for that)."""
+    def gql(
+        self,
+        query: str,
+        params: Optional[Mapping[str, _ParamValue]] = None,
+        *,
+        policy: Optional[AccessPolicy] = None,
+    ) -> List[Dict[str, Any]]:
+        """Runs the GQL query ``query`` with ``params`` bound to its ``$name`` references and
+        returns its rows as a list of dicts (column name -> value), like
+        ``execute('g.gql(query, #{..}).to_list()')``. The values are data, never query text: no
+        script or GQL text is built from them. ``params`` follows ``execute``'s parameter rules.
+        A writing query is one unit; ``policy=AccessPolicy.read_only()`` refuses a write before
+        anything is written. The parse and plan are cached per thread by the query text."""
+    def run_saved_query(
+        self,
+        name: str,
+        params: Optional[Mapping[str, _ParamValue]] = None,
+        *,
+        policy: Optional[AccessPolicy] = None,
+    ) -> Any:
+        """Calls the saved query ``name`` (Rhai or GQL) with ``params`` as typed named
+        arguments, without building any script text, and returns its result like ``execute``
+        (a GQL query's rows as dicts). The arguments are checked against the parameter schemas
+        (defaults fill the omitted ones); an unknown query, an unknown or missing argument or a
+        refused value raises ``GraphersalError``. A query that writes data changes only its
+        inferred ``effects``, as one transaction; ``policy`` must allow ``("execute",
+        "definition")`` and every effect."""
     def dry_run(
         self,
         script: str,

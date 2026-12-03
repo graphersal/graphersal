@@ -619,7 +619,7 @@ graph.define_query({
     },
     "body": 'fn semantic_search(q, k) { g.v().has_label("chunk").nearest("emb", q, k).values("text") }',
 })
-graph.call_query("semantic_search", {"q": graphersal.Vector(q), "k": 2})
+graph.run_saved_query("semantic_search", {"q": graphersal.Vector(q), "k": 2})
 ```
 
 With a Model2Vec model imported into a store and declared in the schema for the documents'

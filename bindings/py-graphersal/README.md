@@ -251,14 +251,26 @@ graph.define_query({
     "params": {"age": {"schema": {"type": "integer", "minimum": 0}, "default": 30}},
     "body": 'fn older_than(age) { g.v().has_label("person").has("age", P.gt(age)).values("name") }',
 })
-graph.call_query("older_than", {"age": 29})   # ["josh", "peter"]; graph.query stays execute's alias
+graph.run_saved_query("older_than", {"age": 29})   # ["josh", "peter"]
 graph.queries("people")                        # [{"name", "folder", "description", "params", "status", "writes", "effects", ...}]
 graph.get_query("older_than")["body"]
 graph.drop_query("older_than")                 # True
 ```
 
-Each wraps the DSL call (`g.define_query`, `g.query`, `g.queries`, `g.get_query`,
-`g.drop_query`) and takes `policy=` like `execute()`.
+Each takes `policy=` like `execute()`. `define_query`, `queries`, `get_query` and `drop_query`
+wrap the DSL call (`g.define_query`, `g.queries`, `g.get_query`, `g.drop_query`).
+
+`run_saved_query(name, params=None, *, policy=None)` calls the query by name (Rhai or GQL; a GQL
+query's rows come back as dicts) with its arguments as typed values: no script text is built, so a
+value holding quotes or query syntax is only data. The arguments keep their Python types (a
+`uuid.UUID`, a date, a `Vector` arrive as such) and are checked against the parameter schemas
+(defaults fill the omitted ones); an unknown query, an unknown or missing argument, a value the
+schema refuses and a `Vertex`/`Edge` argument (arguments are values only) raise
+`GraphersalError`. `policy=AccessPolicy.read_only()` refuses a query that writes before it writes;
+a policy must allow `("execute", "definition")` for any call. The older `call_query(name, params)`
+(the DSL's `g.query(name, #{..})` with the arguments sent as JSON text: a `uuid.UUID`, a date or a
+`Vector` travels as its text or list, which a declared parameter schema turns back) stays;
+`graph.query` is `execute`'s alias.
 
 ## Creating vertices and edges
 
@@ -307,6 +319,13 @@ who_marko_knows = graph.query(
     'g.V().has("name", "marko").out("knows").values("name").to_list()'
 )
 # ['josh', 'vadas']
+
+# GQL with bound parameters: rows as dicts.
+rows = graph.gql(
+    "MATCH (p:person)-[:knows]->(f) WHERE p.name = $name RETURN f.name AS friend ORDER BY friend",
+    {"name": "marko"},
+)
+# [{'friend': 'josh'}, {'friend': 'vadas'}]
 ```
 
 ## Parameterized queries
@@ -334,8 +353,7 @@ inside follow the same rules. A batch of rows is one parameter:
 
 ```python
 rows = [{"name": "ann", "age": 31}, {"name": "bob", "age": 42}]
-graph.execute('g.gql("UNWIND $rows AS r INSERT (:person {name: r.name, age: r.age})", #{rows: rows}).iterate()',
-              params={"rows": rows})
+graph.gql("UNWIND $rows AS r INSERT (:person {name: r.name, age: r.age})", {"rows": rows})
 graph.execute('for r in rows { g.add_v("person").property("name", r.name).iterate(); }',
               params={"rows": rows})
 ```
@@ -344,7 +362,14 @@ Anything else (a `set`, `frozenset`, `bytes`, a `dict` key that is not a `str`, 
 raises `GraphersalError` naming its full path, such as
 `params['rows'][3]['x']: unsupported parameter type 'set'; ...`, as does an `int` outside the int64
 range (it is never widened to a float). A top-level key that is not a `str` raises `TypeError`.
-`graph.call_query` takes its arguments by the same rules.
+`graph.gql(query, params)` (the `$name` values of a GQL query), `graph.run_saved_query(name,
+params)` and `graph.call_query` take their values by the same rules.
+
+Never splice a value into the text (an f-string, `%`, `+`): a value holding quotes or query syntax
+would become code, and every distinct text is parsed again. A parameter is only ever data, and a
+repeated text with new parameter values is parsed once per thread: `execute`/`query`/`dry_run`
+keep the compiled script per text (256 texts per thread, texts up to 16 KiB), `gql` its prepared
+query.
 
 ## Dates and times
 
@@ -410,8 +435,9 @@ graph.query('duration("P1Y2M")')
   keeps its name like a `ZoneInfo`; `pandas.NaT` is refused (pass `None`).
 - Python's `datetime` holds the years 1 to 9999; a Graphersal date before year 1 raises
   `GraphersalError` when it is returned (read it as text with `as_string()`).
-- Saved queries (`call_query`) take the same values; they travel as their ISO 8601 text, and the
-  parameter's schema (`#{type: "string", format: "date-time"}`, ...) reads them back.
+- Saved queries take the same values: `run_saved_query` hands them over as they are, `call_query`
+  as their ISO 8601 text; a parameter's schema (`#{type: "string", format: "date-time"}`, ...)
+  reads a text back.
 
 ## Vectors
 
@@ -441,7 +467,8 @@ back = np.array(v.tolist(), dtype=np.float32)
 - A vector is immutable, hashable and equal when element, dimension and components are equal.
 - A schema property `{"type": "array", "format": "vector", "element": "i8", "dimension": 384}`
   turns a written list (or a vector of another element) into the declared vector in mode
-  `open` or `closed`; saved queries (`call_query`) take a `Vector` argument the same way.
+  `open` or `closed`; saved queries (`run_saved_query`, `call_query`) take a `Vector` argument for such a
+  parameter.
 - A parameter may also be a one-dimensional `float32`/`float64` numpy array: it arrives as an
   f32 vector, so a query embedding goes straight into an exact search:
 

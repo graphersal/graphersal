@@ -492,8 +492,7 @@ pub fn eval_value_with_limits(
 ) -> Result<Dynamic, Box<rhai::EvalAltResult>> {
     let (engine, mut scope) = engine_and_scope(graph, limits, authorizer);
     push_named_params(&mut scope, params, limits.effective_max_value_depth())?;
-    engine
-        .eval_with_scope::<Dynamic>(&mut scope, script)
+    ast_cache::eval_with_scope(&engine, &mut scope, script)
         .map_err(|err| map_eval_error(err, limits))
 }
 
@@ -707,8 +706,7 @@ fn eval_in_unit(
     let (engine, mut scope) = engine_and_scope(graph.clone(), limits, authorizer);
     let max_depth = limits.effective_max_value_depth();
     let evaluated = push_named_params(&mut scope, params, max_depth).and_then(|()| {
-        engine
-            .eval_with_scope::<Dynamic>(&mut scope, script)
+        ast_cache::eval_with_scope(&engine, &mut scope, script)
             .map_err(|err| map_eval_error(err, limits))
     })?;
     // The result is walked recursively below (closures, materializing).
@@ -915,8 +913,7 @@ pub fn eval_value_with_positional_params(
     crate::script::set_engine_graph(&mut engine, graph.clone());
     let mut scope = graph_scope(graph);
     push_positional_params(&mut scope, params, limits.effective_max_value_depth())?;
-    engine
-        .eval_with_scope::<Dynamic>(&mut scope, &script)
+    ast_cache::eval_with_scope(&engine, &mut scope, &script)
         .map_err(|err| map_eval_error(err, &limits))
 }
 

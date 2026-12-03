@@ -12,8 +12,9 @@ use graphersal::persist;
 use graphersal::prelude::ElementProperty;
 use graphersal::schema::{GraphSchema, SchemaMode, SchemaPatch};
 use graphersal::script::{
-    ScriptLimits, eval_value_atomic, eval_value_dry_run, eval_value_with_limits,
-    materialize_traversals, with_traversal_presets,
+    ScriptGraphTraversalSource, ScriptLimits, engine_with_options, eval_value_atomic,
+    eval_value_dry_run, eval_value_with_limits, materialize_traversals, set_engine_graph,
+    with_traversal_presets,
 };
 use graphersal::{GraphSource, prelude::Graph as EngineGraph};
 use graphersal::{auth::Authorizer, storage::GraphStorage};
@@ -1753,6 +1754,62 @@ impl Graph {
         )
     }
 
+    /// ``graph.gql(query, params=None, *, policy=None)``: runs the GQL query ``query`` (book
+    /// part "GQL") with ``params`` bound to its ``$name`` references and returns its rows as a
+    /// ``list`` of ``dict`` (column name -> value), the rows ``g.gql(query, #{..}).to_list()``
+    /// returns from ``execute``.
+    ///
+    /// The parameter values are data, never query text: no script and no GQL text is built from
+    /// them, so a value holding quotes or GQL syntax is only a value. ``params`` takes what
+    /// ``execute`` takes (the scalars, ``Vector``, ``Vertex``/``Edge``, and lists, tuples and
+    /// dicts of them; a refusal names its path, ``params['rows'][3]['x']``); a ``$name`` the
+    /// query reads but ``params`` lacks is an error. A query that writes (``INSERT``, ``SET``,
+    /// ``MERGE``, ``DELETE``, ...) is one unit. ``policy``: an ``AccessPolicy`` limiting what
+    /// the query may do (``AccessPolicy.read_only()`` refuses a write before anything is
+    /// written); ``None`` allows everything. The limits of ``set_limits`` apply as to a script.
+    /// The query's parse and plan are cached per thread by its text, so a repeated query with
+    /// new values is parsed once.
+    ///
+    /// Raises ``GraphersalError`` (or a subclass) when the query fails. The GIL is released
+    /// while it runs.
+    #[pyo3(signature = (query, params=None, *, policy=None))]
+    fn gql(
+        &self,
+        py: Python<'_>,
+        query: &str,
+        params: Option<&Bound<'_, PyDict>>,
+        policy: Option<PyRef<'_, AccessPolicy>>,
+    ) -> PyResult<Py<PyAny>> {
+        let request = self.request(query, params, policy.as_deref())?;
+        self.run_host_call(py, request, HostCall::Gql)
+    }
+
+    /// ``graph.run_saved_query(name, params=None, *, policy=None)``: calls the saved query
+    /// ``name`` (book page "Saved Queries"; Rhai or GQL) with ``params`` as its named
+    /// arguments and returns its result like ``execute`` (a traversal's results as a ``list``,
+    /// a value as it is; a GQL query's rows as ``dict``s).
+    ///
+    /// The arguments are handed to the query as typed values, never as text: no script is
+    /// built, so a value holding quotes, Rhai or GQL syntax is only a value. They are checked
+    /// against the parameter schemas (defaults fill the omitted ones): an unknown query, an
+    /// unknown or missing argument or a value the schema refuses raises ``GraphersalError``.
+    /// ``params`` takes what ``execute`` takes. A query that writes data (``writes`` in
+    /// ``queries()``) changes only its inferred ``effects``, as one transaction. ``policy``:
+    /// an ``AccessPolicy`` that must allow ``("execute", "definition")`` for the call and every
+    /// effect of a writing query; ``None`` allows everything. The GIL is released while it
+    /// runs.
+    #[pyo3(signature = (name, params=None, *, policy=None))]
+    fn run_saved_query(
+        &self,
+        py: Python<'_>,
+        name: &str,
+        params: Option<&Bound<'_, PyDict>>,
+        policy: Option<PyRef<'_, AccessPolicy>>,
+    ) -> PyResult<Py<PyAny>> {
+        let request = self.request(name, params, policy.as_deref())?;
+        self.run_host_call(py, request, HostCall::SavedQuery)
+    }
+
     // The embedders (book pages "Vectors", "Embedding Models in a Store"): the built-in
     // `hash-ngram/1` plus the models of the graph's database (a Store's, a `.gsnap`'s).
 
@@ -1921,6 +1978,64 @@ impl Graph {
                     eval(graph, &script, params, &limits, authorizer)
                         .and_then(|value| materialize_traversals(value, limits.max_value_depth))
                 }))
+            })
+        });
+        match result {
+            Ok(dynamic) => dynamic_to_pyobject(py, dynamic),
+            Err(err) => Err(map_eval_error(py, &err)),
+        }
+    }
+}
+
+/// What [`Graph::run_host_call`] calls: the request's text is a GQL query or a saved query's
+/// name.
+#[derive(Clone, Copy)]
+enum HostCall {
+    Gql,
+    SavedQuery,
+}
+
+impl Graph {
+    /// Calls `g.gql(text, #{..})` or `g.query(text, #{..})` directly, without any script text:
+    /// the parameters travel as values (`ScriptGraphTraversalSource::gql_from_host` /
+    /// `query_from_host`), on an engine and a source with the request's limits, presets and
+    /// authorizer, as `run` evaluates a script; a returned traversal runs as with `.to_list()`.
+    fn run_host_call(
+        &self,
+        py: Python<'_>,
+        request: ScriptRequest,
+        call: HostCall,
+    ) -> PyResult<Py<PyAny>> {
+        let graph = Arc::clone(&self.inner);
+        let AssertUngil(result) = py.detach(move || {
+            on_script_thread(move || {
+                let ScriptRequest {
+                    script: text,
+                    params,
+                    limits,
+                    presets,
+                    authorizer,
+                } = request;
+                let mut engine = engine_with_options(&limits, authorizer.clone(), &presets);
+                set_engine_graph(&mut engine, graph.clone());
+                let mut source =
+                    ScriptGraphTraversalSource::host_source(graph, &presets, authorizer, false);
+                let mut args: Vec<(graphersal::CompactString, ElementProperty)> = params
+                    .into_iter()
+                    .map(|(name, value)| (graphersal::CompactString::from(name), value))
+                    .collect();
+                args.sort_by(|a, b| a.0.cmp(&b.0));
+                let value = match call {
+                    HostCall::Gql => source
+                        .gql_from_host(&engine, &text, args)
+                        .map(graphersal::script::rhai::Dynamic::from),
+                    HostCall::SavedQuery => source.query_from_host(&engine, &text, args),
+                };
+                AssertUngil(
+                    value
+                        .and_then(|value| materialize_traversals(value, limits.max_value_depth))
+                        .map_err(|err| graphersal::script::map_eval_error(err, &limits)),
+                )
             })
         });
         match result {
