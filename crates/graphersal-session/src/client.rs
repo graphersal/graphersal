@@ -1,5 +1,6 @@
-//! The client path of the HTTP API: `POST /api/v1/gql` ([`Session::run_gql_text`]) and a saved
+//! The client path of the HTTP API: `POST /api/v1/gql` ([`Session::run_gql_text`]), a saved
 //! query of any language called through `POST /api/v1/query` ([`Session::run_saved_query_text`])
+//! and a Gremlin text with parameters, `POST /api/v1/gremlin` ([`Session::run_gremlin_text`]),
 //! run without any Rhai call text and without the playground's response.
 //!
 //! The JSON parameters become engine values directly ([`json_params`], typed exactly as the call
@@ -7,7 +8,10 @@
 //! query runs as the call in a script would ([`ScriptGraphTraversalSource::gql_from_host`],
 //! [`ScriptGraphTraversalSource::query_from_host`] on the session source `g` of
 //! [`ScriptGraphTraversalSource::host_source`], with the session's presets, authorizer, script
-//! limits and `now()`), as ONE run like [`Session::execute_with_cancel`]: the same whole-run
+//! limits and `now()`); a Gremlin text runs in the scope of that `g` with each parameter bound as
+//! a script variable (and all as `params`), its compiled form taken from the thread's cache of
+//! compiled scripts ([`ScriptGraphTraversalSource::eval_from_host`]). Each is ONE run like
+//! [`Session::execute_with_cancel`]: the same whole-run
 //! unit, commit and rollback, cancellation, workload channel and automatic checkpoint. A saved
 //! query's definition is read once, by the call itself. The answer `{ok, results | error,
 //! mutated, changes}` (plus `profile` when asked) is written as JSON text once: the rows of a
@@ -50,6 +54,11 @@ pub(crate) enum ClientCall<'a> {
     Saved {
         name: &'a str,
         args: Vec<(CompactString, ElementProperty)>,
+    },
+    /// A script text (Gremlin in Rhai) with its named parameters bound as script variables.
+    Script {
+        text: &'a str,
+        params: Vec<(CompactString, ElementProperty)>,
     },
 }
 
@@ -256,7 +265,7 @@ impl Session {
         graphersal::script::set_engine_graph(&mut self.engine, any.clone());
         let mut scope_options = self.presets().option_slice();
         scope_options.extend(render_scope_options(&render));
-        let mut g = ScriptGraphTraversalSource::host_source(
+        let g = ScriptGraphTraversalSource::host_source(
             any,
             &scope_options,
             authorizer,
@@ -290,13 +299,17 @@ impl Session {
             graph: self.graph.clone(),
             mark,
         };
-        let value: Result<Dynamic, Box<EvalAltResult>> = match call {
-            ClientCall::Gql { query, params } => g
-                .gql_from_host(&self.engine, query, params)
-                .map(Dynamic::from),
-            ClientCall::Saved { name, args } => g.query_from_host(&self.engine, name, args),
+        // The source ends with the call (a script's scope takes it as `g`).
+        let value: Result<Dynamic, Box<EvalAltResult>> = {
+            let mut g = g;
+            match call {
+                ClientCall::Gql { query, params } => g
+                    .gql_from_host(&self.engine, query, params)
+                    .map(Dynamic::from),
+                ClientCall::Saved { name, args } => g.query_from_host(&self.engine, name, args),
+                ClientCall::Script { text, params } => g.eval_from_host(&self.engine, text, params),
+            }
         };
-        drop(g);
         let limits = &self.presets().limits;
         let mut out = match value {
             Ok(value) => self.outcome_of(value, options, &render, failed),

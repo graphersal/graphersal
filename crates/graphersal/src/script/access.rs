@@ -202,7 +202,7 @@ pub(crate) fn now_of(context: &NativeCallContext) -> crate::value::temporal::Dat
 /// Where a DSL function that needs its evaluation is called from: inside a script evaluation
 /// ([`CallSite::of_context`]) or by a host directly, without any script text
 /// ([`CallSite::of_engine`]: `g.gql(..)` and `g.query(..)` on a host's client path,
-/// `ScriptGraphTraversalSource::gql_from_host`/`gql_query_from_host`). It carries what such a
+/// `ScriptGraphTraversalSource::gql_from_host`/`query_from_host`). It carries what such a
 /// function reads from the evaluation: the engine (to compile saved-query bodies), the
 /// value-depth limit, the evaluation's `now()` and the engine's access (for the tag of a saved
 /// query's body).

@@ -1213,8 +1213,7 @@ impl<'a> StoredQueries<'a> {
 }
 
 /// The named arguments of a saved-query call: a script's map (`g.query(name, #{..})`), or a
-/// host's values ([`ScriptGraphTraversalSource::query_from_host`],
-/// [`ScriptGraphTraversalSource::gql_query_from_host`]).
+/// host's values ([`ScriptGraphTraversalSource::query_from_host`]).
 enum CallArgs {
     Script(rhai::Map),
     Host(Vec<(CompactString, ElementProperty)>),
@@ -1712,49 +1711,6 @@ impl ScriptGraphTraversalSource {
             host_value_within_limits(engine, value)?;
         }
         self.call_query(&site, name, CallArgs::Host(args))
-    }
-
-    /// `g.query(name, #{..})` called by a host directly, without any script text (the client
-    /// path of `graphersal-session`'s HTTP API): the saved query `name` with the named
-    /// arguments `args` (values, checked against the parameter schemas like a script's), as a
-    /// call in an evaluation of `engine` (its value-depth limit, its compiled-body cache, its
-    /// `now()` read at the call) would run it, under this source's access (build it with
-    /// [`Self::host_source`]). Only a query written in GQL is called: `Ok(None)` when `name`
-    /// is a query in another language (call it with `g.query(..)` in a script), before
-    /// anything ran. Its result is that of `g.query(..)`: a traversal not run yet (a query that
-    /// writes has run its writes in its own unit and returns a reading traversal over their
-    /// results). The errors are those of `g.query(..)` (a denied call, an unknown query or
-    /// argument, a parameter the schema refuses), counted in the query statistics as
-    /// `saved:<name>` like a script's call.
-    #[cfg(feature = "gql")]
-    pub fn gql_query_from_host(
-        &self,
-        engine: &Engine,
-        name: &str,
-        args: Vec<(CompactString, ElementProperty)>,
-    ) -> Result<Option<Dynamic>, Box<EvalAltResult>> {
-        let site = access::CallSite::of_engine(engine);
-        host_text_within_limits(engine, name)?;
-        for (_, value) in &args {
-            host_value_within_limits(engine, value)?;
-        }
-        let started = web_time::Instant::now();
-        let found = match self.query_definition(name) {
-            Ok(found) => found,
-            Err(err) => {
-                self.record_call(name, started, true);
-                return Err(err);
-            }
-        };
-        let gql = found
-            .query()
-            .is_some_and(|query| is_gql_language(query.dialect()));
-        if !gql {
-            return Ok(None);
-        }
-        let result = self.call_definition(&site, name, found, CallArgs::Host(args));
-        self.record_call(name, started, result.is_err());
-        result.map(Some)
     }
 
     /// The call of the saved query `name` ([`Self::query_definition`] then

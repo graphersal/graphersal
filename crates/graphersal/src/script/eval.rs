@@ -225,7 +225,8 @@ impl ScriptGraphTraversalSource {
     /// The source `g` that [`graph_scope_with_options`] (`ceilings`:
     /// [`graph_scope_with_ceilings`]) puts into a script's scope, without the scope: for a host
     /// that calls DSL functions directly, without any script text (`gql_from_host`,
-    /// `gql_query_from_host`, feature `gql`). The same graph, access (`authorizer`, the preset
+    /// `query_from_host`), or evaluates a script text with bound parameters
+    /// ([`Self::eval_from_host`]). The same graph, access (`authorizer`, the preset
     /// `options`, as ceilings when `ceilings`) and options, so what it runs is checked and
     /// limited exactly as the script's `g` would be.
     pub fn host_source(
@@ -236,6 +237,60 @@ impl ScriptGraphTraversalSource {
     ) -> Self {
         let access = Arc::new(access::ScriptAccess::new(authorizer, options, ceilings));
         host_source_with(g, options, access)
+    }
+
+    /// A script text with named parameters, evaluated by a host (the client path of
+    /// `graphersal-session`'s HTTP API, `POST /api/v1/gremlin`): `script` runs on `engine` in
+    /// the scope [`graph_scope_with_options`] would build around this source as `g` (build it
+    /// with [`Self::host_source`]; the scratch sources `__` and `_g` get its access and preset
+    /// options), each parameter bound as a script variable of its name and all of them as the
+    /// `params` map, exactly as [`eval_value_with_params`] binds them: a value is data, never
+    /// spliced into the text. The parameters are checked first, in name order: a name must be
+    /// an identifier and not a DSL global (`g`, `P`, `params`, ...: the names a saved query's
+    /// parameters may not take either), a value is bounded by `engine`'s value-depth limit and
+    /// by its string, array and map sizes (as the same value written as a literal would be).
+    /// The compiled form of `script` comes from this thread's cache of compiled scripts (the one
+    /// the `eval_*` entries use) when the same text was compiled under the same engine settings
+    /// before, so a text sent again with other values is parsed once per thread. The result is
+    /// the script's value as it is (a traversal not run yet included); the errors are the
+    /// evaluation's, not yet mapped by [`map_eval_error`].
+    ///
+    /// ```rust
+    /// # use std::sync::Arc;
+    /// # use graphersal::prelude::*;
+    /// # use graphersal::auth::AllowAll;
+    /// use graphersal::script::{ScriptGraphTraversalSource, engine_with_options};
+    /// let graph = Arc::new(GraphSource::tinkerpop_modern());
+    /// let engine = engine_with_options(&Default::default(), Arc::new(AllowAll), &[]);
+    /// let g = ScriptGraphTraversalSource::host_source(graph, &[], Arc::new(AllowAll), false);
+    /// let ages = g
+    ///     .eval_from_host(
+    ///         &engine,
+    ///         r#"g.v().has("name", who).values("age").to_list()"#,
+    ///         vec![("who".into(), ElementProperty::from("marko"))],
+    ///     )
+    ///     .unwrap()
+    ///     .into_array()
+    ///     .unwrap();
+    /// assert_eq!(ages[0].as_int().unwrap(), 29);
+    /// ```
+    pub fn eval_from_host(
+        self,
+        engine: &Engine,
+        script: &str,
+        mut params: Vec<(CompactString, ElementProperty)>,
+    ) -> Result<Dynamic, Box<rhai::EvalAltResult>> {
+        let value_depth = access::CallSite::of_engine(engine).value_depth;
+        params.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, value) in &params {
+            validate_param_name(name)?;
+            check_param_depth(value, value_depth)?;
+            host_value_within_limits(engine, value)?;
+        }
+        let access = self.access.clone();
+        let mut scope = scope_with_access(self, access);
+        bind_named_params(&mut scope, params);
+        ast_cache::eval_with_scope(engine, &mut scope, script)
     }
 }
 
@@ -943,6 +998,19 @@ fn push_named_params(
     scope.push_dynamic("params", Dynamic::from_map(map));
 
     Ok(())
+}
+
+/// Binds parameters [`ScriptGraphTraversalSource::eval_from_host`] checked (in name order, each
+/// name valid, each value within the limits) as [`push_named_params`] binds them: each as a
+/// script variable and all of them as the `params` map.
+fn bind_named_params(scope: &mut Scope<'_>, params: Vec<(CompactString, ElementProperty)>) {
+    let mut map = rhai::Map::new();
+    for (name, value) in params {
+        let value = element_property_to_dynamic(value);
+        map.insert(name.as_str().into(), value.clone());
+        scope.push_dynamic(name.as_str(), value);
+    }
+    scope.push_dynamic("params", Dynamic::from_map(map));
 }
 
 /// Binds each positional parameter under its placeholder variable and collects them into the

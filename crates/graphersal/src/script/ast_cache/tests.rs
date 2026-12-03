@@ -238,3 +238,42 @@ fn positional_and_atomic_entries_use_the_cache() {
     assert_eq!(delta(before), [1, 0, 0]);
     assert_eq!(graph.read().vertex_count(), 8);
 }
+
+#[test]
+fn a_host_evaluation_with_parameters_is_parsed_once() {
+    clear();
+    let graph = Arc::new(GraphSource::tinkerpop_modern());
+    let engine = crate::script::engine_with_options(
+        &ScriptLimits::default(),
+        Arc::new(crate::graph::AllowAll),
+        &[],
+    );
+    let script = r#"g.v().has("name", who).values("age").to_list()"#;
+    let eval = |who: &str| {
+        crate::script::ScriptGraphTraversalSource::host_source(
+            graph.clone(),
+            &[],
+            Arc::new(crate::graph::AllowAll),
+            false,
+        )
+        .eval_from_host(&engine, script, vec![("who".into(), who.into())])
+        .map(|value| value.to_string())
+    };
+    let before = counts();
+    assert_eq!(eval("marko").ok().as_deref(), Some("[29]"));
+    assert_eq!(delta(before), [0, 1, 1], "the first call compiles");
+    let before = counts();
+    assert_eq!(eval("josh").ok().as_deref(), Some("[32]"));
+    assert_eq!(delta(before), [1, 0, 0], "the second call skips the parse");
+    // The same text through the eval entries finds the same entry.
+    let before = counts();
+    let third = run(
+        &graph,
+        script,
+        &[("who", "peter".into())],
+        &ScriptLimits::default(),
+    );
+    assert_eq!(third, "[35]");
+    assert_eq!(delta(before), [1, 0, 0]);
+    assert_eq!(len(), 1);
+}

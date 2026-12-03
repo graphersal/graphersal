@@ -59,7 +59,7 @@ pub const RUN_TEXT_HEAD_CHARS: usize = 200;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RunKind {
-    /// A query of the HTTP API (`POST /api/execute`, `POST /api/query`).
+    /// A query of the HTTP API (`POST /api/execute`, `POST /api/query`, `POST /api/gremlin`).
     Query,
     /// A GQL query of the HTTP API (`POST /api/gql`).
     Gql,

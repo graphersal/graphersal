@@ -320,15 +320,9 @@ fn the_host_calls_on_a_store_reuse_the_template_and_the_key() {
     };
     let params = |id: i64| vec![(CompactString::from("id"), ElementProperty::from(id))];
     let text = "MATCH (p:Person {id: $id}) RETURN p.name AS name";
-    let calls: [(&str, &dyn Fn(i64) -> rhai::Dynamic); 3] = [
+    let calls: [(&str, &dyn Fn(i64) -> rhai::Dynamic); 2] = [
         ("gql_from_host", &|id| {
             rhai::Dynamic::from(source().gql_from_host(&engine, text, params(id)).unwrap())
-        }),
-        ("gql_query_from_host", &|id| {
-            source()
-                .gql_query_from_host(&engine, "lookup", params(id))
-                .unwrap()
-                .expect("a GQL saved query")
         }),
         ("query_from_host", &|id| {
             source()
@@ -360,7 +354,7 @@ fn the_host_calls_on_a_store_reuse_the_template_and_the_key() {
         );
     }
     // Debug builds check each kept key against the rendered one; the counts are per call:
-    // the twelve runs above under their plan's key, the eight saved-query calls as such.
+    // the eight runs above under their plan's key, the four saved-query calls as such.
     let report = graph
         .workload_stats()
         .unwrap()
@@ -378,9 +372,9 @@ fn the_host_calls_on_a_store_reuse_the_template_and_the_key() {
     };
     assert_eq!(
         count("v(labels: [?]) [index: vertex Person.id].has(?, P.eq(?)).gql:project(?)"),
-        12,
+        8,
         "{:?}",
         report.series
     );
-    assert_eq!(count("saved:lookup"), 8, "{:?}", report.series);
+    assert_eq!(count("saved:lookup"), 4, "{:?}", report.series);
 }

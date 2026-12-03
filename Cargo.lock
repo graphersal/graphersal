@@ -699,6 +699,7 @@ dependencies = [
  "graphersal-storage-tests",
  "serde",
  "serde_json",
+ "tracing",
  "web-time",
 ]
 

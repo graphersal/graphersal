@@ -1,6 +1,6 @@
 //! A host calling `g.gql(..)` and `g.query(..)` directly, without any script text (features
 //! `script` + `gql`): `ScriptGraphTraversalSource::host_source`, `gql_from_host`,
-//! `gql_query_from_host` and the JSON writers of `ScriptExecution`. Every call answers what the
+//! `query_from_host` (for a saved query written in GQL) and the JSON writers of `ScriptExecution`. Every call answers what the
 //! same call written in a script answers (the script's `g` from `graph_scope_with_options` on an
 //! engine with the same authorizer and presets): rows, errors, the evaluation's `now()`, the
 //! authorizer's decisions, presets and ceilings, the script limits on the parameters.
@@ -337,7 +337,7 @@ fn with_saved_queries(host: &Host) {
 }
 
 #[test]
-fn gql_query_from_host_answers_what_the_script_call_answers() {
+fn a_gql_saved_query_called_from_the_host_answers_what_the_script_call_answers() {
     let host = Host::new(allow_all());
     with_saved_queries(&host);
     for (name, args, script_args) in [
@@ -373,10 +373,7 @@ fn gql_query_from_host_answers_what_the_script_call_answers() {
             .map(|(name, value)| (CompactString::new(name), value))
             .collect();
         let before = host.graph.read().vertex_count();
-        let direct = host
-            .source()
-            .gql_query_from_host(&host.engine, name, args)
-            .map(|value| value.expect("a query written in GQL"));
+        let direct = host.source().query_from_host(&host.engine, name, args);
         let direct = host_result(direct);
         let after_direct = host.graph.read().vertex_count();
         let script = host.script(&format!("g.query({name:?}, {script_args})"));
@@ -385,16 +382,10 @@ fn gql_query_from_host_answers_what_the_script_call_answers() {
         // Both wrote the same: as much the first time as the second.
         assert_eq!(after_direct - before, after_script - after_direct, "{name}");
     }
-    // A query in Rhai is the script's to call; nothing ran.
-    let rhai = host
-        .source()
-        .gql_query_from_host(&host.engine, "names", Vec::new())
-        .expect("no error");
-    assert!(rhai.is_none());
 }
 
 #[test]
-fn gql_query_from_host_meets_the_authorizer_like_the_script_call() {
+fn a_gql_saved_query_called_from_the_host_meets_the_authorizer_like_the_script_call() {
     let open = Host::new(allow_all());
     with_saved_queries(&open);
     let reading = Host {
@@ -423,8 +414,7 @@ fn gql_query_from_host_meets_the_authorizer_like_the_script_call() {
         let direct = host_result(
             reading
                 .source()
-                .gql_query_from_host(&reading.engine, name, args)
-                .map(|value| value.expect("a query written in GQL")),
+                .query_from_host(&reading.engine, name, args),
         );
         assert_eq!(
             direct,
