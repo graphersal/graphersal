@@ -272,3 +272,115 @@ fn a_large_value_read_by_the_lowering_is_not_kept() {
         "the plan refuses templates from now on"
     );
 }
+
+/// The host calls of `graphersal-session`'s HTTP API (`POST /api/v1/gql`, `POST /api/v1/query`)
+/// on a Store with query statistics: after the first call of each text, every call is an
+/// instantiated template and runs with its kept query-statistics key, as the script loop does.
+#[cfg(all(feature = "script", feature = "persist"))]
+#[test]
+fn the_host_calls_on_a_store_reuse_the_template_and_the_key() {
+    use crate::script::ScriptGraphTraversalSource;
+    use std::sync::Arc;
+    clear();
+    let store = crate::persist::Store::create(
+        crate::persist::MemDir::new(),
+        crate::persist::StoreOptions::new(),
+    )
+    .unwrap();
+    let graph = Arc::clone(store.graph());
+    assert!(
+        graph.workload_stats().is_some(),
+        "a Store keeps query statistics"
+    );
+    let _defined = crate::script::eval_value(
+        Arc::clone(&graph),
+        r#"g.create_index(#{label: "Person", key: "id"});
+        g.gql("UNWIND range(0, 49) AS i CREATE (:Person {id: i, name: 'n' + toString(i)})").iterate();
+        g.define_query(#{name: "lookup", language: "gql", params: #{id: "integer"},
+            body: "MATCH (p:Person {id: $id}) RETURN p.name AS name"});"#,
+    )
+    .unwrap();
+    let allow: Arc<dyn crate::graph::Authorizer> = Arc::new(crate::auth::AllowAll);
+    let engine = crate::script::engine_with_options(
+        &crate::script::ScriptLimits::default(),
+        allow.clone(),
+        &[],
+    );
+    let source =
+        || ScriptGraphTraversalSource::host_source(Arc::clone(&graph), &[], allow.clone(), false);
+    let run = |value: rhai::Dynamic| -> String {
+        let mut traversal = value
+            .try_cast::<ScriptGraphTraversalSource>()
+            .expect("a traversal");
+        let mut exec = traversal.execute_dynamic(rhai::Dynamic::from_map(rhai::Map::new()));
+        assert!(exec.is_ok(), "{:?}", exec.error_json());
+        let mut rows = String::new();
+        exec.write_results_json(&mut rows).unwrap();
+        rows
+    };
+    let params = |id: i64| vec![(CompactString::from("id"), ElementProperty::from(id))];
+    let text = "MATCH (p:Person {id: $id}) RETURN p.name AS name";
+    let calls: [(&str, &dyn Fn(i64) -> rhai::Dynamic); 3] = [
+        ("gql_from_host", &|id| {
+            rhai::Dynamic::from(source().gql_from_host(&engine, text, params(id)).unwrap())
+        }),
+        ("gql_query_from_host", &|id| {
+            source()
+                .gql_query_from_host(&engine, "lookup", params(id))
+                .unwrap()
+                .expect("a GQL saved query")
+        }),
+        ("query_from_host", &|id| {
+            source()
+                .query_from_host(&engine, "lookup", params(id))
+                .unwrap()
+        }),
+    ];
+    for (name, call) in calls {
+        // The first call may lower (a text, a plan or a call path seen for the first time).
+        assert_eq!(run(call(7)), "[{\"name\":\"n7\"}]", "{name}");
+        let [lowered, hits] = lowering();
+        let known = crate::traversal::workload_key::known();
+        for id in [3, 11, 42] {
+            assert_eq!(run(call(id)), format!("[{{\"name\":\"n{id}\"}}]"), "{name}");
+        }
+        let [lowered_after, hits_after] = lowering();
+        assert_eq!(
+            lowered_after, lowered,
+            "{name}: no lowering after the first call"
+        );
+        assert!(
+            hits_after >= hits + 3,
+            "{name}: every call an instantiated template"
+        );
+        assert_eq!(
+            crate::traversal::workload_key::known(),
+            known + 3,
+            "{name}: every run with its kept query-statistics key"
+        );
+    }
+    // Debug builds check each kept key against the rendered one; the counts are per call:
+    // the twelve runs above under their plan's key, the eight saved-query calls as such.
+    let report = graph
+        .workload_stats()
+        .unwrap()
+        .report(crate::graph::undo::now_micros());
+    let count = |wanted: &str| -> u64 {
+        report
+            .series
+            .iter()
+            .filter(|series| {
+                matches!(&series.key.kind,
+                    crate::graph::workload::SeriesKind::Query(key) if key.as_str() == wanted)
+            })
+            .map(|series| series.last_hour.count)
+            .sum()
+    };
+    assert_eq!(
+        count("v(labels: [?]) [index: vertex Person.id].has(?, P.eq(?)).gql:project(?)"),
+        12,
+        "{:?}",
+        report.series
+    );
+    assert_eq!(count("saved:lookup"), 8, "{:?}", report.series);
+}
