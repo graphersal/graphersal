@@ -103,6 +103,11 @@ pub(crate) struct TraverserContext<'a, S: GraphStorage> {
     /// optimized plan; `Some` only when the run records workload statistics (the property
     /// statistics' item counts).
     pub(crate) step_inputs: Option<Vec<u64>>,
+    /// The query-statistics key memo of the GQL template the run's plan was emitted from
+    /// (`traversal::workload_key`), taken by `execute_steps` once the optimizer ran.
+    pub(crate) workload_key: Option<crate::traversal::workload_key::WorkloadKey>,
+    /// What the run knows of its query-statistics key, set from [`Self::workload_key`].
+    pub(crate) plan_key: crate::traversal::workload_key::PlanKey,
     /// One frame per `repeat()` being executed, innermost last. `loops()` reads the counters
     /// here, so traversers carry no loop state.
     pub(crate) loop_stack: Vec<LoopFrame<S>>,
@@ -249,6 +254,8 @@ impl<'a, S: GraphStorage> TraverserContext<'a, S> {
             options: ExecutionOptions::default(),
             deadline: None,
             step_inputs: None,
+            workload_key: None,
+            plan_key: Default::default(),
             loop_stack: Vec::new(),
             loop_persist: false,
             bulk_merge: false,

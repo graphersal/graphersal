@@ -176,6 +176,7 @@ mod tests;
 mod local_tests;
 
 mod kinds;
+mod template;
 
 pub(crate) use kinds::{Kind, check_condition};
 
@@ -723,6 +724,12 @@ pub(crate) struct Compiled<E> {
 #[derive(Debug, Clone)]
 enum Node<E> {
     Const(Value<E>),
+    /// `$name` in a template lowering (perf wave 3 E3, [`super::template`]): a slot holding
+    /// the value it was lowered with, filled with each call's value when the template is
+    /// instantiated ([`Compiled::instantiate`] makes it a [`Node::Const`]). It reads like the
+    /// constant it holds; whoever reads the value at lowering time notes it
+    /// ([`Compiled::as_const`]).
+    Param(Box<ParamSlot<E>>),
     Variable(usize),
     List(Vec<Compiled<E>>),
     Map(Vec<(CompactString, Compiled<E>)>),
@@ -748,6 +755,17 @@ enum Node<E> {
     Projection(Box<Projection<E>>),
     /// A list comprehension `[x IN list WHERE cond | expr]`.
     Comprehension(Box<Comprehension<E>>),
+}
+
+/// A parameter slot of a template ([`Node::Param`]).
+#[derive(Debug, Clone)]
+struct ParamSlot<E> {
+    /// The parameter.
+    name: CompactString,
+    /// The value the template was lowered with.
+    value: Value<E>,
+    /// The value as given (what a test of it compares, [`super::template::exact`]).
+    given: ElementProperty,
 }
 
 /// A compiled map projection.
@@ -1042,12 +1060,12 @@ fn compile_rare_link<E: Clone>(link: &Expr, scope: &impl Scope) -> Result<LinkOp
 #[inline(never)]
 fn compile_regex<E: Clone>(pattern: &Expr, scope: &impl Scope) -> Result<LinkOp<E>, EvalError> {
     let pattern = compile_expr(pattern, scope)?;
-    let fixed = match &pattern.node {
-        Node::Const(value) => match value.as_str() {
+    let fixed = match pattern.as_const() {
+        Some(value) => match value.as_str() {
             Some(source) => Some(whole_regex(source, pattern.span)?),
             None => None,
         },
-        _ => None,
+        None => None,
     };
     Ok(LinkOp::Regex(Box::new(RegexLink {
         pattern,
@@ -1087,6 +1105,11 @@ fn compile_other<E: Clone>(expr: &Expr, scope: &impl Scope) -> Result<Node<E>, E
     Ok(match &expr.kind {
         ExprKind::Literal(literal) => Node::Const(literal_value(literal)),
         ExprKind::Parameter(name) => match scope.parameter(name) {
+            Some(value) if super::template::recording() => Node::Param(Box::new(ParamSlot {
+                name: CompactString::from(name.as_str()),
+                value: Value::from_property(value.clone()),
+                given: value,
+            })),
             Some(value) => Node::Const(Value::from_property(value)),
             None => {
                 return Err(EvalError::new(
@@ -1438,15 +1461,19 @@ fn literal_value<E>(literal: &Literal) -> Value<E> {
 }
 
 impl<E> Compiled<E> {
-    /// Whether it is a constant.
+    /// Whether it is a constant (a template's parameter slot is one; whatever then reads its
+    /// value notes it, [`Self::as_const`]).
     pub(crate) fn is_const(&self) -> bool {
-        matches!(self.node, Node::Const(_))
+        matches!(self.node, Node::Const(_) | Node::Param(_))
     }
 
-    /// The constant, when it is one.
+    /// The constant, when it is one. A template's parameter slot ([`Node::Param`]) answers
+    /// the value it was lowered with and notes that the lowering used it
+    /// ([`super::template::exact`]): the template then holds only for that value.
     pub(crate) fn as_const(&self) -> Option<&Value<E>> {
         match &self.node {
             Node::Const(value) => Some(value),
+            Node::Param(slot) => Some(slot.noted()),
             _ => None,
         }
     }
@@ -1454,6 +1481,10 @@ impl<E> Compiled<E> {
     fn into_const(self) -> Value<E> {
         match self.node {
             Node::Const(value) => value,
+            Node::Param(slot) => {
+                slot.noted();
+                slot.value
+            }
             _ => Value::Null,
         }
     }
@@ -1480,7 +1511,11 @@ impl<E> Compiled<E> {
             // An aggregate's argument is compiled apart (`aggregate::AggregateCall`).
             // A subquery's body declares its own reads (the host's child traversal).
             // A comprehension variable is no slot of the row.
-            Node::Const(_) | Node::Aggregate(_) | Node::Subquery(_) | Node::Local(_) => {}
+            Node::Const(_)
+            | Node::Param(_)
+            | Node::Aggregate(_)
+            | Node::Subquery(_)
+            | Node::Local(_) => {}
             Node::Variable(slot) => slots.push(*slot),
             Node::Projection(projection) => {
                 projection.target.variables(slots);
@@ -1574,6 +1609,7 @@ impl<E: Clone + PartialEq> Compiled<E> {
     ) -> Result<Cow<'a, Value<E>>, EvalError> {
         match &self.node {
             Node::Const(value) => Ok(Cow::Borrowed(value)),
+            Node::Param(slot) => Ok(Cow::Borrowed(slot.noted())),
             Node::Chain(first, links) => eval_chain(first, links, env),
             Node::Case(case) => case.eval(env),
             _ => self.eval_other(env).map(Cow::Owned),
@@ -1626,6 +1662,7 @@ impl<E: Clone + PartialEq> Compiled<E> {
             Node::Projection(projection) => projection.eval(env)?,
             Node::Comprehension(comprehension) => comprehension.eval(env)?,
             Node::Const(value) => value.clone(),
+            Node::Param(slot) => slot.noted().clone(),
             Node::Case(case) => case.eval(env)?.into_owned(),
             Node::Chain(first, links) => eval_chain(first, links, env)?.into_owned(),
         })

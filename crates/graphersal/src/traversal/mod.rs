@@ -37,6 +37,7 @@ mod bulk_tests;
 pub(crate) mod test_utils;
 #[cfg(test)]
 pub(crate) mod unwind_probe;
+pub(crate) mod workload_key;
 
 pub use cancel::CancelToken;
 pub use context::*;
@@ -97,6 +98,10 @@ pub struct GraphTraversalSource<'g, S: GraphStorage + 'g> {
     /// Set by [`Self::with_now`] (and the script DSL's creating steps carry the evaluation's
     /// `now()`): the time of `defaultFunction` `now`/`today`. `None`: the unit's start.
     pub(crate) create_time: Option<crate::value::temporal::DateTime>,
+    /// The query-statistics key memo of the GQL template this traversal was emitted from
+    /// (perf wave 3 E3, [`workload_key`]): dropped by any step pushed after it and taken by the
+    /// first run.
+    pub(crate) workload_key: Option<workload_key::WorkloadKey>,
 }
 
 /// Anonymous-traversal token (`__`): starts a child traversal inside a step argument (e.g.
@@ -838,6 +843,8 @@ impl<'g, S: GraphStorage + 'g> GraphTraversalSource<'g, S> {
     #[cfg_attr(not(feature = "script"), allow(dead_code))]
     pub(crate) fn adopt_lowered(mut self, body: AnonymousTraversal<'g, S>) -> Self {
         self.steps = body.steps;
+        // Another plan than the one a GQL template's key was kept for.
+        self.workload_key = None;
         for step in &mut self.steps {
             if let GraphStep::Modulator(_, modulator) = step {
                 modulator.rename_root("g");

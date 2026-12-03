@@ -13,9 +13,18 @@
 //! only when every answer is the same, so it is always the plan a fresh call would make (the
 //! planner asks for label counts only when they decide, `Planner::cmp_rank`, so a plan whose
 //! start the levels decide survives writes). Any graph and storage type may ask: the check is
-//! against the facts of the graph at hand. The lowering, which inlines the parameter values,
-//! runs on every call; so do the optimizer and everything at run time (options, limits, the
-//! schema, clocks, permissions).
+//! against the facts of the graph at hand.
+//!
+//! Each plan keeps its lowering too (perf wave 3 E3): up to [`TEMPLATES_KEPT`] templates
+//! (`lower/template.rs`), lowered with every `$name` a slot and the tests of the values the
+//! lowering read itself ([`super::template`]); a call whose values pass a template's tests only
+//! instantiates it, with its values in the slots. A template is part of its plan, so whatever
+//! replans (a fact that changed) lowers again; nothing else the lowering reads can change (it
+//! reads the bound query, the plan and the values, never the graph, the options or the
+//! clock). A plan whose lowering cannot be kept (it read a value too large to keep) is lowered
+//! on every call. The template also keeps the query-statistics key of its runs
+//! (`traversal::workload_key`). The optimizer and everything at run time (options, limits, the
+//! schema, clocks, permissions) run on every call.
 //!
 //! Not cached: a query that calls a saved query (`CALL folder.name(..)`, resolved against the
 //! catalog with the parameter values), a query that fails to parse or bind, and a text longer
@@ -36,8 +45,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::bind::BoundQuery;
+use super::lower::template::Template;
 use super::plan::LogicalPlan;
 use super::planner::PlannerFacts;
+use crate::{CompactString, ElementProperty};
 
 /// How many prepared queries one thread keeps before it starts over.
 pub(crate) const CACHE_CAPACITY: usize = 256;
@@ -62,12 +73,76 @@ pub(crate) struct Prepared {
 }
 
 /// A plan and the facts it was planned from.
-#[derive(Debug)]
 pub(crate) struct Planned {
     /// The plan.
     pub(crate) plan: LogicalPlan,
     /// Every question the planner asked, with its answer.
     facts: Vec<Fact>,
+    /// The lowerings of the plan kept as templates (perf wave 3 E3, [`Template`]), the most
+    /// recently used first, at most [`TEMPLATES_KEPT`]: each holds for the calls whose values
+    /// pass its conditions.
+    templates: RefCell<Vec<Rc<Template>>>,
+    /// A lowering of the plan could not be kept (it read a value too large to keep, or holds
+    /// what a template cannot instantiate): every call lowers the plan afresh.
+    refused: std::cell::Cell<bool>,
+}
+
+impl std::fmt::Debug for Planned {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Planned")
+            .field("plan", &self.plan)
+            .field("facts", &self.facts)
+            .field("templates", &self.templates.borrow().len())
+            .finish()
+    }
+}
+
+/// How many templates one plan keeps: the lowerings for values that differ in what the
+/// lowering reads of them (a value that fits a pushed comparison and one that does not, a
+/// pattern compiled once, ..).
+const TEMPLATES_KEPT: usize = 4;
+
+impl Planned {
+    /// The kept template whose conditions the call's `params` pass (now the most recently
+    /// used one).
+    pub(crate) fn template(
+        &self,
+        params: &[(CompactString, ElementProperty)],
+    ) -> Option<Rc<Template>> {
+        let mut kept = self.templates.borrow_mut();
+        let at = kept.iter().position(|template| template.holds(params))?;
+        let template = kept.remove(at);
+        kept.insert(0, Rc::clone(&template));
+        #[cfg(test)]
+        stats::count(stats::Event::TemplateHit);
+        Some(template)
+    }
+
+    /// Keeps `template` (in place of the least recently used one).
+    pub(crate) fn keep(&self, template: Template) -> Rc<Template> {
+        let template = Rc::new(template);
+        let mut kept = self.templates.borrow_mut();
+        kept.truncate(TEMPLATES_KEPT - 1);
+        kept.insert(0, Rc::clone(&template));
+        template
+    }
+
+    /// Whether every call lowers the plan afresh ([`Self::refuse`]).
+    pub(crate) fn refused(&self) -> bool {
+        self.refused.get()
+    }
+
+    /// No lowering of the plan is kept from now on.
+    pub(crate) fn refuse(&self) {
+        self.refused.set(true);
+        self.templates.borrow_mut().clear();
+    }
+
+    /// The conditions of the most recently used template, as text (tests).
+    #[cfg(test)]
+    pub(crate) fn template_conditions(&self) -> Option<Vec<String>> {
+        self.templates.borrow().first().map(|t| t.conditions())
+    }
 }
 
 /// One question the planner asked about the graph, with its answer.
@@ -180,6 +255,8 @@ impl Prepared {
         let planned = Rc::new(Planned {
             plan,
             facts: recording.asked.into_inner(),
+            templates: RefCell::new(Vec::new()),
+            refused: std::cell::Cell::new(false),
         });
         let mut kept = self.planned.borrow_mut();
         kept.truncate(PLANS_KEPT - 1);
@@ -271,10 +348,14 @@ pub(crate) mod stats {
         Miss,
         /// A query planned (no plan yet, or a fact it was planned from changed).
         Plan,
+        /// A plan lowered (no template of it held for the call's values).
+        Lower,
+        /// A kept template held for the call's values (no lowering).
+        TemplateHit,
     }
 
     thread_local! {
-        static COUNTS: Cell<[u64; 3]> = const { Cell::new([0; 3]) };
+        static COUNTS: Cell<[u64; 5]> = const { Cell::new([0; 5]) };
     }
 
     pub(crate) fn count(event: Event) {
@@ -287,9 +368,19 @@ pub(crate) mod stats {
 
     /// The events of this thread so far: `[hits, misses, plans]`.
     pub(crate) fn get() -> [u64; 3] {
-        COUNTS.with(Cell::get)
+        let [hits, misses, plans, ..] = COUNTS.with(Cell::get);
+        [hits, misses, plans]
+    }
+
+    /// The lowering events of this thread so far: `[lowerings, template hits]`.
+    pub(crate) fn lowering() -> [u64; 2] {
+        let [.., lowerings, template_hits] = COUNTS.with(Cell::get);
+        [lowerings, template_hits]
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod template_tests;

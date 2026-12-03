@@ -275,6 +275,11 @@ impl<'g, S: GraphStorage + 'g> TraversalOptimizer<'g, S> {
         level
     }
 
+    /// The property indexes this run's optimizer was given ([`Self::for_run`]).
+    pub(crate) fn indexes(&self) -> &[crate::graph::PropertyIndexInfo] {
+        &self.indexes
+    }
+
     /// Deduplicated names of every rule that fired (modified the plan) anywhere in this query —
     /// the union of the top level and every nested level optimized through this same instance
     /// (D1), in pipeline order. Collected unconditionally during `apply()`, regardless of whether
