@@ -506,8 +506,8 @@ gql:project("p.age")
 === MATCH (p:person) CALL (p) { MATCH (p)-[:created]->(s) RETURN count(s) AS c } RETURN p.name, c
 v(labels: ["person"])
 as("p") [path: labels(p)]
-flat_map(__.out("created").gql:aggregate([], ["count(s)"], ["c"])) [path: labels(p)]
-  out("created")
+flat_map(__.out("created") [degree].gql:aggregate([], ["count(s)"], ["c"])) [path: labels(p)]
+  out("created") [degree]
   gql:aggregate([], ["count(s)"], ["c"])
 gql:project("p.name", "c")
 
