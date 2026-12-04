@@ -43,6 +43,20 @@ use crate::{RunOptions, Session};
 /// ([`crate::queries::gql_call_text`]), so both paths refuse the same requests.
 const MAX_PARAM_DEPTH: usize = 128;
 
+/// Where a call of the client path runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Lane {
+    /// The session that writes (a host's one session thread): every call, in a whole-run unit.
+    Session,
+    /// A reader beside it (a host's pool of reader sessions over the same graph): only a call
+    /// that reads, decided before anything runs (a GQL plan that writes nothing, a saved query
+    /// written in GQL that reads only); no whole-run unit (it would hold the graph's lock
+    /// upgradable, one thread at a time), no commit position read (a write of another thread
+    /// is not this call's), never an automatic checkpoint. Any other call answers `None`:
+    /// nothing ran, the host runs it on the session.
+    Reader,
+}
+
 /// A call of the client path.
 pub(crate) enum ClientCall<'a> {
     /// `g.gql(query, params)`.
@@ -211,14 +225,42 @@ impl Session {
         cancel: &CancelToken,
         failed: impl FnOnce() -> String,
     ) -> String {
+        let profile = options.profile;
+        match self.run_client_on(Lane::Session, call, options, authorizer, cancel, failed) {
+            Some(answer) => answer,
+            // Not reached: only a reader hands a call back.
+            None => answer_text(
+                Outcome::failed_with("the call was not run"),
+                false,
+                Changes::default(),
+                profile,
+            ),
+        }
+    }
+
+    /// [`Self::run_client`] on `lane`: `None` only on [`Lane::Reader`], for a call that may
+    /// write (nothing ran).
+    pub(crate) fn run_client_on(
+        &mut self,
+        lane: Lane,
+        call: ClientCall<'_>,
+        options: &RunOptions,
+        authorizer: Arc<dyn Authorizer>,
+        cancel: &CancelToken,
+        failed: impl FnOnce() -> String,
+    ) -> Option<String> {
+        // A reader never runs a script text: whether it writes is not decided here.
+        if lane == Lane::Reader && matches!(call, ClientCall::Script { .. }) {
+            return None;
+        }
         // Like `execute_with_cancel`: a call cancelled while it waited runs nothing.
         if cancel.is_cancelled() {
-            return answer_text(
+            return Some(answer_text(
                 Outcome::failed_with(CANCELLED_DIAGNOSTIC),
                 false,
                 Changes::default(),
                 options.profile,
-            );
+            ));
         }
         let previous = std::mem::replace(
             &mut *self
@@ -229,23 +271,26 @@ impl Session {
         );
         let answer =
             graphersal::workload::scope(graphersal::workload::current_channel(), false, || {
-                cancel.scope(|| self.client_in_scope(call, options, authorizer, failed))
+                cancel.scope(|| self.client_in_scope(lane, call, options, authorizer, failed))
             });
         *self
             .run_cancel
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = previous;
-        self.run_due_checkpoint();
+        if lane == Lane::Session {
+            self.run_due_checkpoint();
+        }
         answer
     }
 
     fn client_in_scope(
         &mut self,
+        lane: Lane,
         call: ClientCall<'_>,
         options: &RunOptions,
         authorizer: Arc<dyn Authorizer>,
         failed: impl FnOnce() -> String,
-    ) -> String {
+    ) -> Option<String> {
         let started = web_time::Instant::now();
         *self
             .started
@@ -274,20 +319,25 @@ impl Session {
         drop(scope_options);
         let refused = |err: GraphError| {
             let diagnostic = format_diagnostic(&TraverserError::from(err));
-            answer_text(
+            Some(answer_text(
                 Outcome::failed_with(&diagnostic),
                 false,
                 Changes::default(),
                 options.profile,
-            )
+            ))
         };
-        // Read before the run: a graph that cannot be read runs nothing.
-        let seq_before = match self.graph.last_commit_seq() {
-            Ok(seq) => seq,
-            Err(err) => return refused(err),
+        let session = lane == Lane::Session;
+        // Read before the run: a graph that cannot be read runs nothing. A reader reads no
+        // position: another thread's write would move it.
+        let seq_before = match session {
+            false => 0,
+            true => match self.graph.last_commit_seq() {
+                Ok(seq) => seq,
+                Err(err) => return refused(err),
+            },
         };
-        // The whole run is one unit, as for `execute_in_scope`.
-        let mark = if self.read_only_runs {
+        // The whole run is one unit, as for `execute_in_scope` (never on a reader).
+        let mark = if self.read_only_runs || !session {
             None
         } else {
             match self.graph.begin_run() {
@@ -306,13 +356,23 @@ impl Session {
                 ClientCall::Gql { query, params } => g
                     .gql_from_host(&self.engine, query, params)
                     .map(Dynamic::from),
-                ClientCall::Saved { name, args } => g.query_from_host(&self.engine, name, args),
+                ClientCall::Saved { name, args } if session => {
+                    g.query_from_host(&self.engine, name, args)
+                }
+                ClientCall::Saved { name, args } => {
+                    match g.query_from_host_reading(&self.engine, name, args) {
+                        Ok(Some(value)) => Ok(value),
+                        // A query that may write: only its definition was read.
+                        Ok(None) => return None,
+                        Err(err) => Err(err),
+                    }
+                }
                 ClientCall::Script { text, params } => g.eval_from_host(&self.engine, text, params),
             }
         };
         let limits = &self.presets().limits;
         let mut out = match value {
-            Ok(value) => self.outcome_of(value, options, &render, failed),
+            Ok(value) => self.outcome_of(lane, value, options, &render, failed)?,
             Err(err) => Outcome::failed(&script_error(
                 &graphersal::script::map_eval_error(err, limits),
                 limits,
@@ -325,6 +385,7 @@ impl Session {
         let mut read_error: Option<GraphError> = None;
         let ok = matches!(out, Outcome::Ok { .. });
         match (ok, mark) {
+            (true, None) if !session => {}
             (true, None) => {
                 // No run unit: every traversal was a unit of its own.
                 if self.graph.last_commit_seq().ok() != Some(seq_before) {
@@ -356,17 +417,22 @@ impl Session {
             }
             (false, None) => {}
         }
-        let mutated = match self.graph.last_commit_seq() {
-            Ok(seq) => seq > seq_before,
-            Err(err) => {
-                read_error.get_or_insert(err);
-                false
-            }
+        // A reader changed nothing (its call reads only); the position may have moved by
+        // another thread's write.
+        let mutated = match session {
+            false => false,
+            true => match self.graph.last_commit_seq() {
+                Ok(seq) => seq > seq_before,
+                Err(err) => {
+                    read_error.get_or_insert(err);
+                    false
+                }
+            },
         };
         if let Some(err) = read_error {
             out = Outcome::failed_with(&format_diagnostic(&TraverserError::from(err)));
         }
-        answer_text(out, mutated, changes, options.profile)
+        Some(answer_text(out, mutated, changes, options.profile))
     }
 
     /// The outcome of the value a call answered, as the playground classifies the value of a
@@ -375,14 +441,16 @@ impl Session {
     /// execution's rows the same way; data (what a Rhai body computes: a list, a map, a scalar,
     /// elements, nothing) is written from the script value straight to JSON; the rest (the
     /// graph `g` itself, a profile, a schema, a visualizer's text, none of which a GQL call
-    /// answers) is classified by the playground's code and its results taken from there.
+    /// answers) is classified by the playground's code and its results taken from there. On
+    /// [`Lane::Reader`] a traversal that may write runs nowhere: `None`.
     fn outcome_of(
         &self,
+        lane: Lane,
         value: Dynamic,
         options: &RunOptions,
         render: &graphersal::exec::RenderOptions,
         failed: impl FnOnce() -> String,
-    ) -> Outcome {
+    ) -> Option<Outcome> {
         let graph_value = value
             .read_lock::<ScriptGraphTraversalSource>()
             .is_some_and(|source| source.is_graph_value());
@@ -391,7 +459,7 @@ impl Session {
             || value.is::<RenderedText>()
             || (value.is_map() && schema_of_value(&value).is_some())
         {
-            return self.classified(value, options, render, failed);
+            return Some(self.classified(value, options, render, failed));
         }
         let value = match value.try_cast_result::<ScriptGraphTraversalSource>() {
             Ok(mut traversal) => {
@@ -405,23 +473,32 @@ impl Session {
                         .collect();
                     opts.insert("profile_types".into(), Dynamic::from_array(types));
                 }
-                let exec = traversal.execute_dynamic(Dynamic::from_map(opts));
-                return execution_outcome(exec, failed);
+                let exec = match lane {
+                    Lane::Session => traversal.execute_dynamic(Dynamic::from_map(opts)),
+                    Lane::Reader => traversal.execute_dynamic_reading(Dynamic::from_map(opts))?,
+                };
+                return Some(execution_outcome(exec, failed));
             }
             Err(value) => value,
         };
         let value = match value.try_cast_result::<ScriptExecution>() {
-            Ok(exec) => return execution_outcome(exec, failed),
+            Ok(exec) => return Some(execution_outcome(exec, failed)),
             Err(value) => value,
         };
         let mut body = String::from("{\"ok\":true,\"results\":");
-        match write_script_results_json(&value, self.presets().limits.max_value_depth, &mut body) {
-            Ok(()) => Outcome::Ok {
-                body,
-                profile: None,
+        Some(
+            match write_script_results_json(
+                &value,
+                self.presets().limits.max_value_depth,
+                &mut body,
+            ) {
+                Ok(()) => Outcome::Ok {
+                    body,
+                    profile: None,
+                },
+                Err(err) => Outcome::failed_with(&format_diagnostic(&err)),
             },
-            Err(err) => Outcome::failed_with(&format_diagnostic(&err)),
-        }
+        )
     }
 
     /// The outcome of a value only the playground's classification knows (`outcome_of`): its

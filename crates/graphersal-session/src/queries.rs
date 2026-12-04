@@ -863,6 +863,69 @@ impl Session {
         )
     }
 
+    /// [`Self::run_saved_query_text`] on a READER: a session of [`Self::template`] on another
+    /// thread, beside the one session that writes (graphersal-serve's reader pool). The query
+    /// runs only when it is written in GQL and reads only (dialect `graphersal-gql/1`): one GQL
+    /// query, which reads one committed state of the graph under one read lock, so no whole-run
+    /// unit is opened (it would hold the graph's lock upgradable, one thread at a time) and the
+    /// answer is that of [`Self::run_saved_query_text`] with `mutated: false` and no
+    /// `changes`. `None` for any other query (one that may write, one written in Rhai, whose
+    /// several statements the one session runs as one unit, one kept opaque): only its
+    /// definition was read, nothing ran and nothing was counted; the host runs
+    /// [`Self::run_saved_query_text`] on the session that writes. An unknown query, a refused
+    /// argument and a denied call are answered here. Pass a reading authorizer
+    /// ([`crate::authorizer_for`] with `read_only`): no write is ever attempted, it is the
+    /// safety net.
+    pub fn run_saved_query_text_reading(
+        &mut self,
+        name: &str,
+        params: &Value,
+        authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
+        cancel: &graphersal::exec::CancelToken,
+    ) -> Option<String> {
+        let args = match crate::client::json_params(params, SAVED_QUERY_ARGUMENTS) {
+            Ok(args) => args,
+            Err(err) => return Some(api_failure(err.to_string()).to_string()),
+        };
+        self.run_client_on(
+            crate::client::Lane::Reader,
+            crate::client::ClientCall::Saved { name, args },
+            &crate::RunOptions::default(),
+            authorizer,
+            cancel,
+            || format!("the saved query \"{name}\" failed"),
+        )
+    }
+
+    /// [`Self::run_gql_text`] on a READER (see [`Self::run_saved_query_text_reading`]): the
+    /// query runs only when its plan writes nothing, decided from the plan before anything runs
+    /// (`ScriptGraphTraversalSource::execute_dynamic_reading`); one GQL query reads one
+    /// committed state under one read lock. `None` for a query whose plan may write: nothing
+    /// ran, the host runs [`Self::run_gql_text`] on the session that writes. A syntax error or a
+    /// refused parameter is answered here (as the session would answer it). Pass a reading
+    /// authorizer.
+    pub fn run_gql_text_reading(
+        &mut self,
+        query: &str,
+        params: &Value,
+        options: &crate::RunOptions,
+        authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
+        cancel: &graphersal::exec::CancelToken,
+    ) -> Option<String> {
+        let params = match crate::client::json_params(params, GQL_PARAMETERS) {
+            Ok(params) => params,
+            Err(err) => return Some(api_failure(err.to_string()).to_string()),
+        };
+        self.run_client_on(
+            crate::client::Lane::Reader,
+            crate::client::ClientCall::Gql { query, params },
+            options,
+            authorizer,
+            cancel,
+            || "the GQL query failed".to_string(),
+        )
+    }
+
     /// Runs the GQL query `query` with the parameters `params` (a JSON object, `$name` in the
     /// query reads the entry `name`; `null` or `{}`: none) under `authorizer`, stopped by
     /// `cancel`: the call behind `POST /api/gql` of the dev server. The query runs as
@@ -1251,6 +1314,10 @@ mod client_saved_tests;
 #[cfg(test)]
 #[path = "client_gremlin_tests.rs"]
 mod client_gremlin_tests;
+
+#[cfg(test)]
+#[path = "client_reader_tests.rs"]
+mod client_reader_tests;
 
 #[cfg(test)]
 mod tests {

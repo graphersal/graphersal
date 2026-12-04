@@ -65,9 +65,14 @@ impl ScriptGraphTraversalSource {
     /// lock for a mutating plan, else the read lock), or on a scratch graph when the source has
     /// none ([`plan::scratch_graph`]).
     fn run(&self, terminal: TerminalKind) -> plan::TerminalOutput {
+        self.run_planned(terminal, self.is_mutating())
+    }
+
+    /// [`Self::run`] with the plan's classification ([`Self::is_mutating`]) decided already.
+    fn run_planned(&self, terminal: TerminalKind, mutating: bool) -> plan::TerminalOutput {
         let plan = plan::ScriptPlan {
             source: self,
-            mutating: self.is_mutating(),
+            mutating,
         };
         let terminal = plan::Terminal(terminal);
         match &self.g {
@@ -97,8 +102,55 @@ impl ScriptGraphTraversalSource {
         }
     }
 
+    /// [`Self::execute_dynamic`] for a host that runs only traversals which read on some of its
+    /// threads (a pool of readers beside the one thread that writes): `None` when the plan may
+    /// write ([`Self::is_mutating`], decided from the plan before anything runs: nothing ran,
+    /// and the caller runs the traversal where writes run), else the execution, the plan's
+    /// classification decided once. A malformed options map is the execution's error, as for
+    /// [`Self::execute_dynamic`].
+    ///
+    /// ```rust
+    /// # use std::sync::Arc;
+    /// # use graphersal::prelude::*;
+    /// # use graphersal::auth::AllowAll;
+    /// use graphersal::script::rhai::{Dynamic, Map};
+    /// use graphersal::script::{ScriptGraphTraversalSource, engine_with_options};
+    /// let graph = Arc::new(GraphSource::tinkerpop_modern());
+    /// let engine = engine_with_options(&Default::default(), Arc::new(AllowAll), &[]);
+    /// let mut g = ScriptGraphTraversalSource::host_source(graph, &[], Arc::new(AllowAll), false);
+    /// let mut read = g.gql_from_host(&engine, "MATCH (p:person) RETURN p.name", vec![]).unwrap();
+    /// let mut run = read.execute_dynamic_reading(Dynamic::from_map(Map::new())).unwrap();
+    /// let mut json = String::new();
+    /// run.write_results_json(&mut json).unwrap();
+    /// assert!(json.contains("marko"));
+    /// let mut write = g.gql_from_host(&engine, "INSERT (:person {name: 'x'})", vec![]).unwrap();
+    /// assert!(write.execute_dynamic_reading(Dynamic::from_map(Map::new())).is_none());
+    /// ```
+    pub fn execute_dynamic_reading(&mut self, options: Dynamic) -> Option<ScriptExecution> {
+        if self.is_mutating() {
+            return None;
+        }
+        Some(match execution::parse_execute_options(options) {
+            Ok(options) => self.execute_planned(options, false),
+            Err(err) => ScriptExecution::new(
+                Vec::new(),
+                Some(err),
+                None,
+                self.options.clone(),
+                self.graph_origin(),
+            ),
+        })
+    }
+
     fn execute_with_options(&mut self, options: crate::ExecOptions) -> ScriptExecution {
-        let run = self.run(TerminalKind::Execute(options)).into_executed();
+        let mutating = self.is_mutating();
+        self.execute_planned(options, mutating)
+    }
+
+    fn execute_planned(&mut self, options: crate::ExecOptions, mutating: bool) -> ScriptExecution {
+        let run = self
+            .run_planned(TerminalKind::Execute(options), mutating)
+            .into_executed();
         ScriptExecution::new(
             run.items,
             run.error,
