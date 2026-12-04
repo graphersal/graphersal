@@ -1,4 +1,4 @@
-use super::step_values::emit_matching_property_refs;
+use super::step_values::{PropertyKeyArgs, emit_matching_property_refs};
 use crate::graph::GraphStorage;
 use crate::*;
 
@@ -99,8 +99,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatMap<'g, S> for StepProperties {
                 if let Some(node) = context.storage.vertex_properties(node_index)? {
                     emit_matching_property_refs(
                         node,
-                        &self.args,
-                        &[],
+                        PropertyKeyArgs::uncached(&self.args),
                         source.path,
                         source.bulk,
                         source.sack,
@@ -122,8 +121,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatMap<'g, S> for StepProperties {
                     Some(edge) => {
                         emit_matching_property_refs(
                             edge,
-                            &self.args,
-                            &[],
+                            PropertyKeyArgs::uncached(&self.args),
                             source.path,
                             source.bulk,
                             source.sack,
