@@ -1736,12 +1736,27 @@ impl PropertyFilter {
     /// Whether the property map `properties` satisfies the condition.
     #[inline(always)]
     fn holds(&self, properties: &crate::value::PropertyMap) -> bool {
+        match &self.compared {
+            None => properties
+                .get_cached(&self.key, &self.cache)
+                .is_some_and(|stored| stored.eq(&self.value)),
+            Some(operand) => self.holds_compared(properties, operand),
+        }
+    }
+
+    /// [`Self::holds`] of a condition with the equality of `P.eq` ([`Self::compared`]). Kept
+    /// out of line: inlined into every scan of `execute_init_step` it changed that function's
+    /// code enough to slow its unfiltered scans by 7 % (`v().aggregate("all").cap("all")`,
+    /// perf wave 3 F).
+    #[inline(never)]
+    fn holds_compared(
+        &self,
+        properties: &crate::value::PropertyMap,
+        operand: &crate::value::PValue,
+    ) -> bool {
         properties
             .get_cached(&self.key, &self.cache)
-            .is_some_and(|stored| match &self.compared {
-                None => stored.eq(&self.value),
-                Some(operand) => crate::value::predicate::stored_equals(stored, operand),
-            })
+            .is_some_and(|stored| crate::value::predicate::stored_equals(stored, operand))
     }
 
     /// Whether vertex `node` satisfies every condition of `filters` (stops at the first miss);
