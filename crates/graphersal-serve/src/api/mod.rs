@@ -834,13 +834,17 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
         RunKind::Query,
         Some(&script),
     )?;
-    let answer = context.call(move |s| -> Result<String, HttpError> {
-        if let Some(allow) = &allow_list {
+    // An unknown query is refused like an unselected one: the answer does not tell which saved
+    // queries exist.
+    fn offered(
+        s: &graphersal_session::Session,
+        allow_list: &Option<Arc<crate::context::AllowList>>,
+        name: &str,
+    ) -> Result<(), HttpError> {
+        if let Some(allow) = allow_list {
             let offered = s
-                .offers_saved_query(&name, &allow.selection)
+                .offers_saved_query(name, &allow.selection)
                 .map_err(|err| HttpError(500, err.to_string()))?;
-            // An unknown query is refused like an unselected one: the answer does not tell
-            // which saved queries exist.
             if !offered {
                 return Err(HttpError(
                     403,
@@ -848,8 +852,39 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
                 ));
             }
         }
-        Ok(s.run_saved_query_text(&name, &params, authorizer, &cancel))
-    })??;
+        Ok(())
+    }
+    let answer = if context.has_readers() {
+        // A reader runs a GQL query that reads (`Context::call_reading`), under the reading
+        // authorizer: the request's own authorizer for every read.
+        let reading = match &allow_list {
+            Some(allow) => authorizer_for(true, Some(&allow.policy)),
+            None => authorizer_for(true, None),
+        };
+        let input = Arc::new((name, params, allow_list));
+        let read_input = input.clone();
+        let read_cancel = cancel.clone();
+        context.call_reading(
+            move |s| {
+                let (name, params, allow_list) = &*read_input;
+                if let Err(err) = offered(s, allow_list, name) {
+                    return Some(Err(err));
+                }
+                s.run_saved_query_text_reading(name, params, reading, &read_cancel)
+                    .map(Ok)
+            },
+            move |s| {
+                let (name, params, allow_list) = &*input;
+                offered(s, allow_list, name)?;
+                Ok(s.run_saved_query_text(name, params, authorizer, &cancel))
+            },
+        )??
+    } else {
+        context.call(move |s| -> Result<String, HttpError> {
+            offered(s, &allow_list, &name)?;
+            Ok(s.run_saved_query_text(&name, &params, authorizer, &cancel))
+        })??
+    };
     // The session wrote the answer's JSON text once (rows included): sent as it is.
     Ok(Response::text(200, answer))
 }
@@ -905,8 +940,26 @@ fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, Ht
     )?;
     // A request marked read-only reads only (`Request::mark_read_only`).
     let authorizer = authorizer_for(request.is_read_only(), None);
-    let answer =
-        context.call(move |s| s.run_gql_text(&query, &params, &options, authorizer, &cancel))?;
+    let answer = if context.has_readers() && !crate::readers::gql_may_write(&query) {
+        // A reader runs it when its plan reads (`Context::call_reading`), under the reading
+        // authorizer: the request's own authorizer for every read.
+        let reading = authorizer_for(true, None);
+        let input = Arc::new((query, params, options));
+        let read_input = input.clone();
+        let read_cancel = cancel.clone();
+        context.call_reading(
+            move |s| {
+                let (query, params, options) = &*read_input;
+                s.run_gql_text_reading(query, params, options, reading, &read_cancel)
+            },
+            move |s| {
+                let (query, params, options) = &*input;
+                s.run_gql_text(query, params, options, authorizer, &cancel)
+            },
+        )?
+    } else {
+        context.call(move |s| s.run_gql_text(&query, &params, &options, authorizer, &cancel))?
+    };
     // The session wrote the answer's JSON text once (rows included): sent as it is.
     Ok(Response::text(200, answer))
 }
