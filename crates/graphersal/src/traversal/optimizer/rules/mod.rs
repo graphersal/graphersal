@@ -1,6 +1,7 @@
 pub(crate) mod add_property_fold;
 pub(crate) mod barrier_pushdown;
 pub(crate) mod count_pushdown;
+pub(crate) mod degree_count;
 pub(crate) mod filter_pushdown;
 pub(crate) mod filter_reorder;
 pub(crate) mod group_count_pushdown;

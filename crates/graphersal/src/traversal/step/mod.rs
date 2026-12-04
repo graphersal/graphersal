@@ -2568,6 +2568,17 @@ pub(crate) trait GraphStepFlatBarrier<'g, S: GraphStorage + 'g>:
     fn accepts_top_k(&self, _bound: TopKBound) -> bool {
         false
     }
+    /// Whether this step reads nothing of an incoming traverser but its path labels and its
+    /// bulk, and treats a traverser of bulk `n` exactly as `n` equal traversers of bulk 1 (no
+    /// limit that only a bulk above 1 triggers). The `degree_count` optimizer rule then hands
+    /// it, instead of one traverser per edge of an adjacency step before it, the step's input
+    /// traverser with the edge count as its bulk (`flatmap_steps/step_degree.rs`). `false` (the
+    /// default); only `gql:aggregate` answers `true`, when its expressions read only path labels
+    /// (no current object, no row column), hold no subquery and no bulk-repeating
+    /// `collect_list`.
+    fn ignores_current_object(&self) -> bool {
+        false
+    }
     /// The data a GQL `DELETE` step (`gql:delete`) removes, from its own static target facts,
     /// never from the flow (the current object is not the target): one `(element kind,
     /// label)` per request, in target order ([`GraphStep::for_each_access_in`]). Empty by

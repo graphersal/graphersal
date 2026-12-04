@@ -72,6 +72,9 @@ struct StepGqlAggregate<'g, S: GraphStorage + 'g> {
     history: Arc<[CompactString]>,
     /// The subqueries the keys, the arguments and the outputs hold.
     host: SubqueryHost<'g, S>,
+    /// Whether a key, an argument or an output reads a variable from the incoming traverser
+    /// itself (its current object or a column of its row) rather than from its path labels.
+    reads_row: bool,
     /// The `RETURN` that ends the query (not a `WITH`, not a subquery body's): a column holding
     /// an element a `DELETE` removed earlier is the W28 error (`runtime::check_returned`).
     returning: bool,
@@ -89,6 +92,7 @@ impl<'g, S: GraphStorage + 'g> Clone for StepGqlAggregate<'g, S> {
             labels: Arc::clone(&self.labels),
             history: Arc::clone(&self.history),
             host: self.host.clone(),
+            reads_row: self.reads_row,
             returning: self.returning,
         }
     }
@@ -141,6 +145,22 @@ impl<'g, S: GraphStorage + 'g> StepGqlAggregate<'g, S> {
         };
         let labels = labels_read(exprs(), &bindings).into();
         let history = history_read(exprs(), &bindings).into();
+        let mut slots = Vec::new();
+        for expr in exprs() {
+            expr.variables(&mut slots);
+        }
+        // Only the path-label forms are known not to read the traverser itself.
+        let reads_row = slots.iter().any(|&slot| {
+            !matches!(
+                bindings.get(slot),
+                Some(
+                    Binding::Label(_)
+                        | Binding::RowColumn { .. }
+                        | Binding::Group { .. }
+                        | Binding::Path(_)
+                )
+            )
+        });
         let grouping: Arc<[usize]> = columns
             .iter()
             .enumerate()
@@ -161,12 +181,22 @@ impl<'g, S: GraphStorage + 'g> StepGqlAggregate<'g, S> {
             labels,
             history,
             host,
+            reads_row,
             returning,
         }
     }
 
     fn fresh(&self) -> Vec<Accumulator<GqlElement<S>>> {
         self.calls.iter().map(AggregateCall::accumulator).collect()
+    }
+
+    /// Whether the step reads its input only through path labels and the bulk (see
+    /// [`GraphStepFlatBarrier::ignores_current_object`]): no expression reads the current
+    /// object or a column of the current row ([`Self::reads_row`]), no subquery runs on the
+    /// row, and no `collect_list` repeats values by their bulk (its `bulk.max_expansion` check
+    /// runs only once a bulk is above 1).
+    fn reads_only_labels(&self) -> bool {
+        !self.reads_row && self.host.is_empty() && !self.repeats()
     }
 
     /// Whether a `collect_list` repeats values by their bulk.
@@ -568,6 +598,10 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepGqlAggregate<
 
     fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
         Some(Box::new(AggregateFeed::new(self)))
+    }
+
+    fn ignores_current_object(&self) -> bool {
+        self.reads_only_labels()
     }
 
     fn path_requirement(&self) -> PathRequirement {

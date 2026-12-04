@@ -14,7 +14,8 @@ pub(crate) struct Traverser<S: GraphStorage> {
     pub(crate) path: PathRef,
     /// Multiplicity of this traverser: it stands for `bulk` identical traversers (TinkerPop
     /// `Traverser.bulk()`). Always at least 1. Values above 1 exist only after a merge point
-    /// (see `traversal/bulk.rs`).
+    /// (see `traversal/bulk.rs`) or the degree form of an adjacency step
+    /// (`flatmap_steps/step_degree.rs`, the `degree_count` rule).
     pub(crate) bulk: u64,
     /// Handle of this traverser's sack in the execution's sack arena; `SackRef::NONE` (reads as
     /// `null`) when the query uses no `withSack`. Four bytes that fit the padding after `path`.

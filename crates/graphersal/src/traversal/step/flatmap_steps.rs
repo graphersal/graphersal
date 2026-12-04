@@ -5,6 +5,7 @@ mod step_branch;
 pub(crate) mod step_cast;
 pub(crate) mod step_choose;
 mod step_coalesce;
+pub(crate) mod step_degree;
 mod step_element;
 mod step_flat_map;
 pub(crate) mod step_glob_path;

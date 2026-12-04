@@ -383,6 +383,7 @@
   - [Barrier Pushdown Rule](optimizer/barrier_pushdown.md)
   - [Group Count Pushdown Rule](optimizer/group_count_pushdown.md)
   - [Count Pushdown Rule](optimizer/count_pushdown.md)
+  - [Degree Count Rule](optimizer/degree_count.md)
   - [Top-K Rule](optimizer/top_k.md)
   - [Lazy Barrier Rule](optimizer/lazy_barrier.md)
   - [Path Requirement Analysis](optimizer/path_analysis.md)

@@ -35,6 +35,7 @@ Steps that can work on the multiplicity directly (`count()`, `sum()`, `mean()`, 
 | `barrier()` / `barrier(n)` | An explicit merge point you write yourself. |
 | the `repeat()` frontier | (off with a sack merge operator or `withBulk(false)`) In breadth-first order, the starting traversers and the output of every iteration are merged before `until()`/`emit()` are checked. Depth-first `repeat()` never merges. |
 | `lazy_barrier()` | (off with a sack merge operator or `withBulk(false)`) Inserted by the [`lazy_barrier` optimizer rule](../optimizer/lazy_barrier.md) between adjacent steps such as `out().out()`. |
+| a hop in degree form | (off with a sack merge operator, `withBulk(false)` or `bulk.merge` off) Not a merge of traversers: the [`degree_count` optimizer rule](../optimizer/degree_count.md) runs a GQL hop right before an aggregation that reads only pattern variables as one traverser per vertex, its bulk the number of edges (`out("KNOWS") [degree]`). |
 
 `.profile()` shows a `Bulk` column next to `Out` when some step's bulk differs from its traverser
 count, and names the inserted steps:

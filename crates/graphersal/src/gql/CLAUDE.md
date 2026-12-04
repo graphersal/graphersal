@@ -137,7 +137,9 @@ Files appear as their stage lands; this table is the target layout.
   either-direction edge, `filter_steps/step_gql_not_self_loop.rs`), the `gql:error` marker
   (Filter, `plan_check`, `filter_steps/step_gql_error.rs`); stage 1b: `gql:aggregate`
   (FlatBarrier, `flatbarrier_steps/step_gql_aggregate.rs`, in `MAP_PRODUCING_KINDS`, generated
-  traversers, `resets_path`), `gql:distinct` (FlatBarrier, GQL equality via
+  traversers, `resets_path`; `ignores_current_object()` when it reads only path labels, so the
+  `degree_count` rule turns the hop before it into `out("T") [degree]`, perf wave 3 E5),
+  `gql:distinct` (FlatBarrier, GQL equality via
   `aggregate::GroupKey`), `gql:bind` (FlatMap, continues a pattern from a `Label` / `RowColumn`
   source; stage 3f: with a `GqlBindCheck` for a `LET` / `WITH` value written as a node or edge,
   `bind::Binding::checked` set by `Binder::materialize_values`, a value of another kind is 22G03), `gql:trail` (Filter, the trail check of a quantified edge); issue #38: `gql:chain`

@@ -25,10 +25,11 @@ The rules run in this order, once per traversal level. Each has a stable name: t
 | 7 | [Barrier Pushdown](barrier_pushdown.md) | `barrier_pushdown` | on | `out_e().has_label(..)` → `out_e(labels)` |
 | 8 | [Group Count Pushdown](group_count_pushdown.md) | `group_count_pushdown` | on | `v().group_count().by(T.label)` → one fused step |
 | 9 | [Count Pushdown](count_pushdown.md) | `count_pushdown` | on | `v().count()` → one fused step |
-| 10 | [Top-K](top_k.md) | `top_k` | on | `order().limit(k)` / `range(..)`, GQL `ORDER BY .. LIMIT k` → a sort that keeps only the rows the slice takes (`[top k]`) |
-| 11 | [Lazy Barrier](lazy_barrier.md) | `lazy_barrier` | on | inserts `lazy_barrier()` between adjacent adjacency steps |
+| 10 | [Degree Count](degree_count.md) | `degree_count` | on | an adjacency step before a GQL aggregation of pattern variables → its degree form (`out("KNOWS") [degree]`: one row per vertex, the edge count as its bulk) |
+| 11 | [Top-K](top_k.md) | `top_k` | on | `order().limit(k)` / `range(..)`, GQL `ORDER BY .. LIMIT k` → a sort that keeps only the rows the slice takes (`[top k]`) |
+| 12 | [Lazy Barrier](lazy_barrier.md) | `lazy_barrier` | on | inserts `lazy_barrier()` between adjacent adjacency steps |
 
-All 11 rules ship on by default; none is opt-in today. The order matters: the early rules
+All 12 rules ship on by default; none is opt-in today. The order matters: the early rules
 bring filters into the position where the later ones can fold them. For example
 `g.v().where(__.has_label("person")).count()` becomes `v(labels: ["person"]).count()` through
 `where_unnest`, `source_filter_pushdown` and `count_pushdown` together.
@@ -36,7 +37,7 @@ bring filters into the position where the later ones can fold them. For example
 **Nested traversals** (the children of `where()`, `union()`, `repeat()`, `by(__...)`, ...) are
 optimized first, bottom-up, with the same rules, before their parent level. The rules that fold
 into a start step only fire on a level that begins with `v()`/`e()`, so they rarely apply inside a
-child; `where_unnest`, `filter_reorder`, `barrier_pushdown` and `lazy_barrier` do. `top_k` fires
+child; `where_unnest`, `filter_reorder`, `barrier_pushdown`, `degree_count` and `lazy_barrier` do. `top_k` fires
 only on the top level.
 
 **Modulators.** A `by()` belongs to the step in front of it and moves with it: no rule moves a

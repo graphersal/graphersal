@@ -1,6 +1,6 @@
 # Top-K Rule
 
-Rule name: `top_k` (on by default, tenth in the pipeline, before Lazy Barrier).
+Rule name: `top_k` (on by default, eleventh in the pipeline, before Lazy Barrier).
 
 ## What it rewrites
 
