@@ -380,12 +380,12 @@ fn run_all(graph: &Graph, calls: &[Call<'_>]) {
     }
 }
 
+/// One counted series: `(name, count)` pairs.
+type Series = Vec<(String, u64)>;
+
 /// The series `calls` count on this thread (warm: the calls repeat texts) and on a graph of
 /// their own where every call runs on a fresh thread (cold: every key rendered).
-fn warm_and_cold_series(
-    setup: impl Fn(&Graph),
-    calls: &[Call<'_>],
-) -> (Vec<(String, u64)>, Vec<(String, u64)>) {
+fn warm_and_cold_series(setup: impl Fn(&Graph), calls: &[Call<'_>]) -> (Series, Series) {
     let (warm_graph, warm_stats) = counted();
     setup(&warm_graph);
     run_all(&warm_graph, calls);

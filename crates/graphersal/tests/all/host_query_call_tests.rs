@@ -96,10 +96,13 @@ fn object(entries: &[(&str, ElementProperty)]) -> ElementProperty {
     ))
 }
 
+/// One case: the saved query, its host parameters and the same parameters as a script map.
+type HostCase<'a> = (&'a str, Vec<(&'a str, ElementProperty)>, &'a str);
+
 #[test]
 fn query_from_host_answers_what_the_script_call_answers() {
     let host = Host::new(modern_with_queries(), Arc::new(AllowAll));
-    let cases: Vec<(&str, Vec<(&str, ElementProperty)>, &str)> = vec![
+    let cases: Vec<HostCase<'_>> = vec![
         ("age_of", vec![("who", "josh".into())], r#"#{who: "josh"}"#),
         ("older", vec![], "#{}"),
         ("older", vec![("min", 28_i64.into())], "#{min: 28}"),
