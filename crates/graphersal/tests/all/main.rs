@@ -65,6 +65,7 @@ mod custom_id_storage_tests;
 mod dedup_tests;
 mod definition_store_tests;
 mod definition_tests;
+mod degree_count_tests;
 mod direction_step_tests;
 mod donor_attic_tests;
 mod drop_shape_tests;
