@@ -862,6 +862,52 @@ impl<T: Into<PValue> + Debug + Clone> P<T> {
         self.test_resolving(context, arg_value, PathRef::default(), Operands::Values)
     }
 
+    /// [`test`](Self::test) of a property handle (`VertexProperty`/`EdgeProperty` of kind
+    /// `Value`) whose stored value the caller has already read, without reading it again:
+    /// `Some(result)` for the comparisons (`eq`, `neq`, `lt`, `gt`, `lte`, `gte`, `inside`,
+    /// `outside`, `between`), whose answer on such a handle depends on the stored value alone
+    /// (the vertex-id reading of a string `eq` applies to a vertex, never to a property);
+    /// `None` for every other predicate, which the caller tests through the handle.
+    pub(crate) fn test_stored(&self, stored: &ElementProperty) -> Option<bool> {
+        let compare = |expected: &T| -> Option<Ordering> {
+            compare_scalar(&Scalar::of(stored)?, &expected.clone().into())
+        };
+        Some(match self {
+            P::Eq(expected) => compare(expected) == Some(Ordering::Equal),
+            P::Neq(expected) => compare(expected) != Some(Ordering::Equal),
+            P::Lt(expected) => compare(expected) == Some(Ordering::Less),
+            P::Gt(expected) => compare(expected) == Some(Ordering::Greater),
+            P::Lte(expected) => matches!(compare(expected), Some(Ordering::Less | Ordering::Equal)),
+            P::Gte(expected) => {
+                matches!(compare(expected), Some(Ordering::Greater | Ordering::Equal))
+            }
+            P::Inside(low, high) => {
+                compare(low) == Some(Ordering::Greater) && compare(high) == Some(Ordering::Less)
+            }
+            P::Outside(low, high) => {
+                compare(low) == Some(Ordering::Less) || compare(high) == Some(Ordering::Greater)
+            }
+            P::Between(low, high) => {
+                matches!(compare(low), Some(Ordering::Greater | Ordering::Equal))
+                    && compare(high) == Some(Ordering::Less)
+            }
+            P::WithIn(_)
+            | P::WithOut(_)
+            | P::StartingWith(_)
+            | P::NotStartingWith(_)
+            | P::EndingWith(_)
+            | P::NotEndingWith(_)
+            | P::Containing(_)
+            | P::NotContaining(_)
+            | P::Regex(_)
+            | P::NotRegex(_)
+            | P::TypeOf(_)
+            | P::And(_, _)
+            | P::Or(_, _)
+            | P::Not(_) => return None,
+        })
+    }
+
     /// [`test`](Self::test) with the step's [`LiteralSetCache`]: a top-level `within`/`without`
     /// with a long literal list is a hash lookup in the set built once for the step (issue #21);
     /// the result is the same as `test`'s.

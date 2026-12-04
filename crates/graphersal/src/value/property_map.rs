@@ -197,30 +197,104 @@ impl Shape {
     }
 }
 
-/// The parts of a `Shaped` [`PropertyMap`] (crate-internal): the shared shape and the values in
-/// its key order. Invariant: `values.len() == shape.len()`.
-/// The position of one key in the last key list ([`Shape`]) it was looked up in
-/// ([`PropertyMap::get_cached`]).
-#[derive(Debug, Default)]
+/// One key prepared for many lookups ([`PropertyMap::get_cached`]): its [`KeyPrint`] and the
+/// position it was found at last, the hint the next lookup tries first. A hint is only a guess:
+/// it is used when the key list at hand holds the key's print at that position (and, for a key
+/// longer than [`EXACT_PRINT`], the same bytes there), which proves the key sits there, since
+/// the keys of a list are unique. So the answer is always [`PropertyMap::get`]'s, whatever list
+/// the hint came from, whether that list still exists, and whatever was written in between: a
+/// cache may live as long as the step that owns it, across writes, and be shared between
+/// threads (the hint is a relaxed atomic; a lost update only costs a full lookup). Maps with
+/// the same key layout (every map of a `TraversalGraph` with the same keys shares one list,
+/// and lists that start alike put the key at the same position) are read without a scan of
+/// the keys; any other map pays one print comparison more than [`PropertyMap::get`].
+///
+/// Bound to one key: every lookup through a cache passes the key it was made (or last
+/// [bound](Self::bind)) for.
 pub(crate) struct KeyPositionCache {
-    /// The address of the list seen last (`0`: none yet); only compared, never read through.
-    shape: usize,
-    position: Option<usize>,
+    print: KeyPrint,
+    /// The position of the last hit; `usize::MAX` before the first.
+    hint: std::sync::atomic::AtomicUsize,
 }
 
 impl KeyPositionCache {
-    /// The position of `key` in `shape`, from the cache when `shape` is the list seen last.
-    #[inline]
-    fn position(&mut self, shape: &Arc<Shape>, key: &str) -> Option<usize> {
-        let address = Arc::as_ptr(shape) as usize;
-        if address != self.shape {
-            self.shape = address;
-            self.position = shape.position(key);
+    /// A cache for lookups of `key`.
+    pub(crate) fn new(key: &str) -> Self {
+        Self {
+            print: KeyPrint::of(key),
+            hint: std::sync::atomic::AtomicUsize::new(usize::MAX),
         }
-        self.position
+    }
+
+    /// Binds the cache to `key` (a reader whose key changes from item to item, e.g. property
+    /// handles of several keys): a new print and no hint when `key` is not the bound key, else
+    /// nothing changes. Allocates nothing.
+    #[inline]
+    pub(crate) fn bind(&mut self, key: &str) {
+        let print = KeyPrint::of(key);
+        if print != self.print {
+            self.print = print;
+            *self.hint.get_mut() = usize::MAX;
+        }
+    }
+
+    /// The position of `key` (the cache's key) in `shape`: the hint when the shape holds the key
+    /// there, else a full lookup, whose hit becomes the hint.
+    #[inline(always)]
+    fn position(&self, shape: &Shape, key: &str) -> Option<usize> {
+        debug_assert!(
+            KeyPrint::of(key) == self.print,
+            "a cache is bound to one key"
+        );
+        let hint = self.hint.load(std::sync::atomic::Ordering::Relaxed);
+        if shape.prints.get(hint) == Some(&self.print)
+            && (self.print.len <= EXACT_PRINT || shape.keys.get(hint).is_some_and(|k| k == key))
+        {
+            return Some(hint);
+        }
+        self.miss(shape, key)
+    }
+
+    /// The full lookup of [`Self::position`] when the hint does not hold; a hit becomes the
+    /// hint.
+    #[inline(never)]
+    fn miss(&self, shape: &Shape, key: &str) -> Option<usize> {
+        let found = match &shape.index {
+            Some(index) => index.get_index_of(key),
+            None => shape.position_of_print(self.print, key),
+        };
+        if let Some(position) = found {
+            self.hint
+                .store(position, std::sync::atomic::Ordering::Relaxed);
+        }
+        found
     }
 }
 
+impl Clone for KeyPositionCache {
+    fn clone(&self) -> Self {
+        Self {
+            print: self.print,
+            hint: std::sync::atomic::AtomicUsize::new(
+                self.hint.load(std::sync::atomic::Ordering::Relaxed),
+            ),
+        }
+    }
+}
+
+impl fmt::Debug for KeyPositionCache {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KeyPositionCache")
+            .field(
+                "hint",
+                &self.hint.load(std::sync::atomic::Ordering::Relaxed),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+/// The parts of a `Shaped` [`PropertyMap`] (crate-internal): the shared shape and the values in
+/// its key order. Invariant: `values.len() == shape.len()`.
 pub(crate) struct Shaped {
     /// The key list.
     pub(crate) shape: Arc<Shape>,
@@ -486,16 +560,15 @@ impl PropertyMap {
         }
     }
 
-    /// [`Self::get`] for a scan that looks up the same `key` in many maps: the position of
-    /// `key` in the last key list seen is kept in `cache`, so a map that shares that list (the
-    /// maps of a `TraversalGraph` share one per set of keys) is read without comparing keys.
-    /// Same answer as [`Self::get`]. The cache compares list addresses only, so it must not
-    /// outlive a read of the graph (a freed list's address can be reused).
+    /// [`Self::get`] for a reader that looks up the same `key` in many maps (a scan, a filter or
+    /// an aggregate over a property): `cache` (made for `key`) remembers where the key was found
+    /// last, so a map with the same key layout is read without a scan of its keys. Same answer
+    /// as [`Self::get`] (see [`KeyPositionCache`]).
     #[inline]
     pub(crate) fn get_cached(
         &self,
         key: &str,
-        cache: &mut KeyPositionCache,
+        cache: &KeyPositionCache,
     ) -> Option<&ElementProperty> {
         match &self.0 {
             Repr::Indexed(map) => map.get(key),
@@ -529,6 +602,17 @@ impl PropertyMap {
             Repr::Indexed(map) => map.contains_key(key),
             Repr::Shaped(shaped) => shaped.shape.position(key).is_some(),
             Repr::Coded(coded) => coded.layout.shape.position(key).is_some(),
+        }
+    }
+
+    /// [`Self::contains_key`] through a [`KeyPositionCache`] made for `key` (see
+    /// [`Self::get_cached`]).
+    #[inline]
+    pub(crate) fn contains_key_cached(&self, key: &str, cache: &KeyPositionCache) -> bool {
+        match &self.0 {
+            Repr::Indexed(map) => map.contains_key(key),
+            Repr::Shaped(shaped) => cache.position(&shaped.shape, key).is_some(),
+            Repr::Coded(coded) => cache.position(&coded.layout.shape, key).is_some(),
         }
     }
 
@@ -2325,6 +2409,117 @@ mod key_print_tests {
             }
             assert!(shape.has_keys(chunk.iter().map(String::as_str)));
             assert!(!shape.has_keys(chunk.iter().rev().map(String::as_str)) || chunk.len() < 2);
+        }
+    }
+}
+
+/// [`PropertyMap::get_cached`] / [`PropertyMap::contains_key_cached`] against the plain lookups
+/// (perf wave 3 E6): one cache per key reads maps of many key layouts in every order, including
+/// layouts built after the one its hint came from was dropped (a new list may take the freed
+/// address), wide layouts (hashed key index), long keys that share their fingerprint, maps
+/// without a key list, and a cache rebound from key to key.
+#[cfg(test)]
+mod key_position_cache_tests {
+    use std::sync::Arc;
+
+    use compact_str::CompactString;
+
+    use super::{KeyPositionCache, PropertyMap, Shape};
+    use crate::value::ElementProperty;
+
+    /// Shares the fingerprint of [`LONG_B`]: same length, first eight and last eight bytes.
+    const LONG_A: &str = "lllllll_A_ttttttt";
+    const LONG_B: &str = "lllllll_B_ttttttt";
+
+    fn shaped(keys: &[&str]) -> PropertyMap {
+        let keys: Box<[CompactString]> = keys.iter().map(|key| CompactString::from(*key)).collect();
+        let values = (0..keys.len())
+            .map(|at| ElementProperty::from(at as i64))
+            .collect();
+        PropertyMap::from_shaped(Arc::new(Shape::new(keys, 0)), values)
+    }
+
+    fn layouts() -> Vec<Vec<String>> {
+        let mut layouts: Vec<Vec<String>> = [
+            &["a", "b", "c"][..],
+            &["b", "a"],
+            &["c"],
+            &[],
+            &["c", "b", "a", "d"],
+            &[LONG_A, LONG_B],
+            &[LONG_B, LONG_A, "a"],
+            &[LONG_B],
+            &["a", "a_little_longer_key_than_sixteen"],
+        ]
+        .iter()
+        .map(|keys| keys.iter().map(|key| key.to_string()).collect())
+        .collect();
+        // Wide (more than 16 keys): the key list keeps a hash index.
+        let mut wide: Vec<String> = (0..20).map(|at| format!("w{at}")).collect();
+        wide[5] = "a".to_string();
+        wide[17] = LONG_A.to_string();
+        layouts.push(wide);
+        layouts
+    }
+
+    const KEYS: [&str; 8] = [
+        "a",
+        "b",
+        "c",
+        "d",
+        "missing",
+        LONG_A,
+        LONG_B,
+        "a_little_longer_key_than_sixteen",
+    ];
+
+    fn check(map: &PropertyMap, caches: &[KeyPositionCache]) {
+        for (key, cache) in KEYS.iter().zip(caches) {
+            assert_eq!(map.get_cached(key, cache), map.get(key), "{key}");
+            assert_eq!(
+                map.contains_key_cached(key, cache),
+                map.contains_key(key),
+                "{key}"
+            );
+        }
+    }
+
+    #[test]
+    fn cached_reads_equal_plain_reads_in_every_order() {
+        let caches: Vec<KeyPositionCache> =
+            KEYS.iter().map(|key| KeyPositionCache::new(key)).collect();
+        let layouts = layouts();
+        // Every ordered pair of layouts, each map built fresh (the previous one dropped, so a
+        // list can reuse the freed address), plus the same maps as free-standing copies.
+        for first in &layouts {
+            for second in &layouts {
+                for keys in [first, second] {
+                    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+                    let map = shaped(&keys);
+                    check(&map, &caches);
+                    let plain: PropertyMap =
+                        map.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+                    check(&plain, &caches);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_rebound_cache_reads_each_key_exactly() {
+        let layouts = layouts();
+        let maps: Vec<PropertyMap> = layouts
+            .iter()
+            .map(|keys| shaped(&keys.iter().map(String::as_str).collect::<Vec<_>>()))
+            .collect();
+        let mut cache = KeyPositionCache::new("");
+        for round in 0..3 {
+            for (at, map) in maps.iter().enumerate() {
+                for key in KEYS.iter().cycle().skip(at + round).take(KEYS.len()) {
+                    cache.bind(key);
+                    assert_eq!(map.get_cached(key, &cache), map.get(key), "{key}");
+                }
+            }
         }
     }
 }

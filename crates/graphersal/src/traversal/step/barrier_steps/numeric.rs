@@ -12,6 +12,7 @@ use compact_str::CompactString;
 use crate::error::{TraverserError, TraverserResult, ValueError, ValueOrigin};
 use crate::graph::GraphStorage;
 use crate::traversal::{Traverser, TraverserContext};
+use crate::value::property_map::KeyPositionCache;
 use crate::value::scalar::compare_scalars;
 use crate::value::{ElementProperty, N, TraverserValue};
 
@@ -145,11 +146,32 @@ pub(crate) fn number_of<S: GraphStorage>(
 ///
 /// Returns `Ok(None)` for null values and for properties that are absent on the element, so that
 /// sparse properties do not fail an aggregation.
+///
+/// `keys` is the reducing step's key-position cache for the property handles it reads (perf
+/// wave 3 E6: rebound per handle key without allocating, same answers as uncached reads).
 pub(crate) fn resolve_number<S: GraphStorage>(
     context: &TraverserContext<'_, S>,
     traverser: Traverser<S>,
+    keys: &mut KeyPositionCache,
 ) -> TraverserResult<Option<(StreamNumber, ValueSource<S>)>> {
-    resolve_value_number(context, traverser.value)
+    resolve_value_number_cached(context, traverser.value, keys)
+}
+
+/// A key-position cache for a reducing step that reads property handles of any key
+/// ([`resolve_number`], [`push_extremum_value`]): bound to each handle's key as it comes.
+pub(crate) fn handle_key_cache() -> KeyPositionCache {
+    KeyPositionCache::new("")
+}
+
+/// The stored value of the property handle key `key` in `properties`, through `keys`.
+#[inline]
+fn handle_value<'p>(
+    properties: &'p crate::value::PropertyMap,
+    key: &str,
+    keys: &mut KeyPositionCache,
+) -> Option<&'p ElementProperty> {
+    keys.bind(key);
+    properties.get_cached(key, keys)
 }
 
 /// [`resolve_number`] for a bare stream value, e.g. one element of a folded list reduced by
@@ -157,6 +179,15 @@ pub(crate) fn resolve_number<S: GraphStorage>(
 pub(crate) fn resolve_value_number<S: GraphStorage>(
     context: &TraverserContext<'_, S>,
     value: TraverserValue<S>,
+) -> TraverserResult<Option<(StreamNumber, ValueSource<S>)>> {
+    resolve_value_number_cached(context, value, &mut handle_key_cache())
+}
+
+/// [`resolve_value_number`] through the caller's key-position cache.
+fn resolve_value_number_cached<S: GraphStorage>(
+    context: &TraverserContext<'_, S>,
+    value: TraverserValue<S>,
+    keys: &mut KeyPositionCache,
 ) -> TraverserResult<Option<(StreamNumber, ValueSource<S>)>> {
     match value {
         TraverserValue::Computed(value, node) => {
@@ -170,7 +201,7 @@ pub(crate) fn resolve_value_number<S: GraphStorage>(
             let value = context
                 .storage
                 .vertex_properties(node)?
-                .and_then(|properties| properties.get(&property));
+                .and_then(|properties| handle_value(properties, &property, keys));
             match value {
                 Some(value) => {
                     let source = ValueSource::Vertex(node, Some(property));
@@ -183,7 +214,7 @@ pub(crate) fn resolve_value_number<S: GraphStorage>(
             let value = context
                 .storage
                 .edge_properties(edge)?
-                .and_then(|properties| properties.get(&property));
+                .and_then(|properties| handle_value(properties, &property, keys));
             match value {
                 Some(value) => {
                     let source = ValueSource::Edge(edge, Some(property));
@@ -481,11 +512,12 @@ fn incomparable<S: GraphStorage>(
 }
 
 /// Folds a stream value into a `min()`/`max()` accumulator. Lazy property handles are read in
-/// place from storage; absent properties are skipped.
+/// place from storage (through `keys`, see [`resolve_number`]); absent properties are skipped.
 pub(crate) fn push_extremum_value<S: GraphStorage>(
     accumulator: &mut ExtremumAccumulator,
     context: &TraverserContext<'_, S>,
     value: TraverserValue<S>,
+    keys: &mut KeyPositionCache,
 ) -> TraverserResult<()> {
     match value {
         TraverserValue::Computed(value, node) => {
@@ -499,7 +531,7 @@ pub(crate) fn push_extremum_value<S: GraphStorage>(
             let value = context
                 .storage
                 .vertex_properties(node)?
-                .and_then(|properties| properties.get(&property));
+                .and_then(|properties| handle_value(properties, &property, keys));
             match value {
                 Some(value) => {
                     let source = ValueSource::Vertex(node, Some(property));
@@ -512,7 +544,7 @@ pub(crate) fn push_extremum_value<S: GraphStorage>(
             let value = context
                 .storage
                 .edge_properties(edge)?
-                .and_then(|properties| properties.get(&property));
+                .and_then(|properties| handle_value(properties, &property, keys));
             match value {
                 Some(value) => {
                     let source = ValueSource::Edge(edge, Some(property));

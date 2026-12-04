@@ -280,6 +280,15 @@ impl<En: Env> Env for WithAggregates<'_, En> {
         self.env.property(element, key)
     }
 
+    fn property_cached(
+        &self,
+        element: &Self::Element,
+        key: &str,
+        cache: &crate::value::property_map::KeyPositionCache,
+    ) -> Option<ElementProperty> {
+        self.env.property_cached(element, key, cache)
+    }
+
     fn has_label(&self, element: &Self::Element, label: &str) -> bool {
         self.env.has_label(element, label)
     }

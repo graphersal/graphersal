@@ -1,4 +1,4 @@
-use super::numeric::{WideningNumeric, resolve_number};
+use super::numeric::{WideningNumeric, handle_key_cache, resolve_number};
 use crate::graph::GraphStorage;
 use crate::*;
 
@@ -49,9 +49,10 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepSum {
         source: Vec<Traverser<S>>,
     ) -> TraverserResult<Option<Traverser<S>>> {
         let mut accumulator = WideningNumeric::new();
+        let mut keys = handle_key_cache();
         for traverser in source.into_iter() {
             let bulk = traverser.bulk;
-            if let Some((number, _source)) = resolve_number(context, traverser)? {
+            if let Some((number, _source)) = resolve_number(context, traverser, &mut keys)? {
                 // A merged traverser stands for `bulk` equal values.
                 let number = number.times(bulk, "sum")?;
                 accumulator.push("sum", number, i64::checked_add, |a, b| a + b)?;

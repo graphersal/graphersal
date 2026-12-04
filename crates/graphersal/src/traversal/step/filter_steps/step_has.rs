@@ -5,6 +5,8 @@ use crate::*;
 struct StepHas {
     key: String,
     value: ElementProperty,
+    /// Where `key` was found last (perf wave 3 E6; same answers as an uncached read).
+    cache: crate::value::property_map::KeyPositionCache,
 }
 
 impl fmt::Display for StepHas {
@@ -52,6 +54,7 @@ fn has_step<'g, S: GraphStorage + 'g>(key: PropKey, value: ElementProperty) -> G
         PropKey::Name(name) => GraphStep::Filter(
             "has",
             Box::new(StepHas {
+                cache: crate::value::property_map::KeyPositionCache::new(&name),
                 key: name.to_string(),
                 value,
             }),
@@ -101,10 +104,10 @@ impl<'g, S: GraphStorage + 'g> GraphStepFilter<'g, S> for StepHas {
         );
     }
     fn property_equality(&self) -> Option<crate::traversal::step::PropertyFilter> {
-        Some(crate::traversal::step::PropertyFilter {
-            key: self.key.clone(),
-            value: self.value.clone(),
-        })
+        Some(crate::traversal::step::PropertyFilter::new(
+            self.key.clone(),
+            self.value.clone(),
+        ))
     }
 
     #[inline]
@@ -114,9 +117,11 @@ impl<'g, S: GraphStorage + 'g> GraphStepFilter<'g, S> for StepHas {
         source: &Traverser<S>,
     ) -> TraverserResult<bool> {
         match &source.value {
-            TraverserValue::Vertex(v) => {
-                Ok(vertex_has(context.storage, *v, &self.key, &self.value)?)
-            }
+            TraverserValue::Vertex(v) => Ok(context
+                .storage
+                .vertex_properties(*v)?
+                .and_then(|properties| properties.get_cached(&self.key, &self.cache))
+                .is_some_and(|stored| stored.eq(&self.value))),
 
             TraverserValue::Computed(vertex, _) => match vertex {
                 ElementProperty::Object(vertex) => {
@@ -200,7 +205,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFilter<'g, S> for StepHas {
                 let edge_map = context.storage.edge_properties(*edge_index)?;
                 match edge_map {
                     Some(edge_map) => {
-                        let value: Option<_> = edge_map.get(self.key.as_str());
+                        let value = edge_map.get_cached(&self.key, &self.cache);
                         if let Some(value) = value {
                             Ok(value.eq(&self.value))
                         } else {

@@ -62,9 +62,14 @@ kept by the shape.
 A `Shape` holds its keys, one `KeyPrint` per key (length plus the first and last eight bytes,
 exact for keys up to 16 bytes), the hash of the key sequence and the id of the shape table that
 interned it. A key lookup in a shape of up to 16 keys scans the prints, which avoids a `memcmp`
-per candidate; a wider shape keeps an `IndexSet` of its keys. The values vector is exactly sized
-when built or grown; a removed key keeps its slot as spare capacity, so a drop followed by an add,
-or the rollback of either, reallocates nothing.
+per candidate; a wider shape keeps an `IndexSet` of its keys. A reader that looks up one key in
+many maps (a filtered scan, `has()`, `values()`, an aggregate, a GQL property read) keeps a
+key-position cache: the key's print and the position of its last hit, tried first and checked
+against the map's own shape (the print at that position, and the bytes for a key longer than 16
+bytes). The check proves the key sits there, so the answer never depends on which shape the hint
+came from, and the cache lives as long as the step that owns it, across writes. The values vector
+is exactly sized when built or grown; a removed key keeps its slot as spare capacity, so a drop
+followed by an add, or the rollback of either, reallocates nothing.
 
 Both variants behave identically through the public API. A key-changing mutation of a `Shaped` map
 outside the graph (a clone handed out to a caller who then inserts a new key) first converts it to

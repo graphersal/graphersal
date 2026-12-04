@@ -100,6 +100,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatMap<'g, S> for StepProperties {
                     emit_matching_property_refs(
                         node,
                         &self.args,
+                        &[],
                         source.path,
                         source.bulk,
                         source.sack,
@@ -122,6 +123,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatMap<'g, S> for StepProperties {
                         emit_matching_property_refs(
                             edge,
                             &self.args,
+                            &[],
                             source.path,
                             source.bulk,
                             source.sack,

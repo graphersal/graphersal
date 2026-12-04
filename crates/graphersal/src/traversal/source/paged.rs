@@ -105,11 +105,6 @@ fn boxed(error: crate::error::GraphError) -> Box<TraverserError> {
     Box::new(TraverserError::from(error))
 }
 
-/// One key-position cache per folded filter (see `PropertyFilter::all_vertex_cached`).
-fn key_caches(filters: &[PropertyFilter]) -> Vec<crate::value::property_map::KeyPositionCache> {
-    filters.iter().map(|_| Default::default()).collect()
-}
-
 /// The elements of `scan` that `keep` accepts, counted; the deadline ticked per element.
 fn count_passing<T>(
     scan: impl Iterator<Item = T>,
@@ -606,13 +601,12 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         }
         let alloc_before = AllocSnapshot::capture(profile_memory);
         let filters = init.property_filters();
-        let mut caches = key_caches(filters);
         let storage = &*context.storage;
         let deadline = &mut context.deadline;
         let counted = match (kind, label) {
             (GraphNodeType::Vertex, None) => storage.vertices().map_err(boxed).and_then(|scan| {
                 count_passing(scan, deadline, |node| {
-                    PropertyFilter::all_vertex_cached(filters, &mut caches, storage, node)
+                    PropertyFilter::all_vertex(filters, storage, node)
                 })
             }),
             (GraphNodeType::Vertex, Some(label)) => storage
@@ -620,12 +614,12 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 .map_err(boxed)
                 .and_then(|scan| {
                     count_passing(scan, deadline, |node| {
-                        PropertyFilter::all_vertex_cached(filters, &mut caches, storage, node)
+                        PropertyFilter::all_vertex(filters, storage, node)
                     })
                 }),
             (GraphNodeType::Edge, None) => storage.edges().map_err(boxed).and_then(|scan| {
                 count_passing(scan, deadline, |edge| {
-                    PropertyFilter::all_edge_cached(filters, &mut caches, storage, edge)
+                    PropertyFilter::all_edge(filters, storage, edge)
                 })
             }),
             (GraphNodeType::Edge, Some(label)) => storage
@@ -633,7 +627,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 .map_err(boxed)
                 .and_then(|scan| {
                     count_passing(scan, deadline, |edge| {
-                        PropertyFilter::all_edge_cached(filters, &mut caches, storage, edge)
+                        PropertyFilter::all_edge(filters, storage, edge)
                     })
                 }),
         }
@@ -690,7 +684,6 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             )
         };
         let filters = init.property_filters();
-        let mut caches = key_caches(filters);
         let (page, next) = match kind {
             GraphNodeType::Vertex => {
                 let ids = &mut buffers.vertices;
@@ -704,9 +697,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                     context,
                     ids,
                     TraverserValue::Vertex,
-                    |storage, id| {
-                        PropertyFilter::all_vertex_cached(filters, &mut caches, storage, id)
-                    },
+                    |storage, id| PropertyFilter::all_vertex(filters, storage, id),
                     filters.is_empty(),
                 );
                 (page, next)
@@ -723,9 +714,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                     context,
                     ids,
                     TraverserValue::Edge,
-                    |storage, id| {
-                        PropertyFilter::all_edge_cached(filters, &mut caches, storage, id)
-                    },
+                    |storage, id| PropertyFilter::all_edge(filters, storage, id),
                     filters.is_empty(),
                 );
                 (page, next)

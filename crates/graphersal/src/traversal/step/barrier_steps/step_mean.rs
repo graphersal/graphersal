@@ -1,4 +1,4 @@
-use super::numeric::{MeanAccumulator, resolve_number};
+use super::numeric::{MeanAccumulator, handle_key_cache, resolve_number};
 use crate::graph::GraphStorage;
 use crate::*;
 
@@ -47,9 +47,10 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepMean {
         source: Vec<Traverser<S>>,
     ) -> TraverserResult<Option<Traverser<S>>> {
         let mut mean = MeanAccumulator::new();
+        let mut keys = handle_key_cache();
         for traverser in source.into_iter() {
             let bulk = traverser.bulk;
-            if let Some((number, _)) = resolve_number(context, traverser)? {
+            if let Some((number, _)) = resolve_number(context, traverser, &mut keys)? {
                 mean.push_n(number, bulk)?;
             }
         }
