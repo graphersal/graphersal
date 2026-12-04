@@ -56,6 +56,11 @@
 //! MCP profile made read-only, and `GET /api/info` answers `readOnly: true` for it. Who may do
 //! what stays the host's decision: the core never authenticates anyone.
 //!
+//! A host may let the client calls that only read run in parallel (EXPERIMENTAL;
+//! [`ContextBuilder::readers`]): `POST /api/v1/gql` and GQL saved queries that read run on
+//! reader threads beside the session thread, which keeps every write; a reader never sees a
+//! commit before it is complete (its journal sync included).
+//!
 //! A host may confine every file path a client names (backup jobs, catalog loads, the
 //! directories of Store forks and backups) to one directory (EXPERIMENTAL;
 //! [`ContextBuilder::file_root`]); the jobs of a store it loads it checks with
@@ -75,7 +80,7 @@
 //! | Request filter: sees each request before routing, refuses it, attaches an identity or marks it read-only ([`Request::mark_read_only`]) | none beyond the loopback/`Host`/`Origin` checks, which always run first | [`RequestFilter`], [`ContextBuilder::filter`] ([`HostCheck`]) |
 //! | Extra routes: the `/api/` endpoints the core does not know | `404` | [`Hooks::route`], [`ContextBuilder::hooks`] |
 //! | Activity / lifecycle hooks: ready, stopping, last activity, background work | none | [`LifecycleHooks`], [`Server::with_hooks`], [`Server::idle_for`] (requests), [`Context::background_runs`] (scheduled-job runs on the job workers) |
-//! | Executor policy: how jobs reach the session | one session thread, unbounded queue | [`Runner`], [`JobQueue`] |
+//! | Executor policy: how jobs reach the session | one session thread, unbounded queue | [`Runner`], [`JobQueue`]; beside the session thread, readers for the client calls that only read ([`ContextBuilder::readers`], default `0` = off: a minimal pool, unbounded queue, started lazily) |
 //! | Allow-list mode of the HTTP API: only `GET /api/info`, `GET /api/changes` and `POST /api/query` for the selected saved queries, under the host's access policy; everything else under `/api/` and `/mcp` is `403` | every endpoint | [`ContextBuilder::api_allow_list`], [`Context::is_allow_list`] |
 //!
 //! With the feature `mcp`, one `graphersal_mcp::Mcp` endpoint can serve several graphs: each
@@ -113,6 +118,7 @@ mod mcp;
 mod open;
 mod presets;
 mod read_only;
+mod readers;
 mod runs;
 mod server;
 mod ui;
@@ -135,6 +141,8 @@ mod presets_tests;
 mod read_mark_tests;
 #[cfg(test)]
 mod read_only_tests;
+#[cfg(test)]
+mod readers_tests;
 
 pub use api::{DEFAULT_SERVER_NAME, PROTOCOL, handle};
 pub use context::{
@@ -154,6 +162,7 @@ pub use open::{
     open_store_with,
 };
 pub use read_only::{READ_ONLY_HEADLINE, READ_ONLY_HELP, READ_ONLY_REQUEST_HELP};
+pub use readers::MAX_READERS;
 pub use runs::{
     RUN_TEXT_HEAD_CHARS, Registered, RunEntry, RunHandle, RunInfo, RunKind, RunObserver, RunState,
     Runs,

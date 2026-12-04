@@ -1713,6 +1713,66 @@ impl ScriptGraphTraversalSource {
         self.call_query(&site, name, CallArgs::Host(args))
     }
 
+    /// [`Self::query_from_host`] for a host that runs only calls which read on some of its
+    /// threads (a pool of readers beside the one thread that writes, without a unit around the
+    /// call): the call runs only when the saved query is written in GQL and reads only (dialect
+    /// [`GQL_QUERY_DIALECT`]): ONE GQL query, so its traversal reads one committed state of the
+    /// graph under one read lock. Otherwise (a GQL query that may write, a query written in
+    /// Rhai, one kept opaque or one this version cannot run) `Ok(None)`: only the definition
+    /// was looked up, nothing ran and nothing was counted, and the caller calls
+    /// [`Self::query_from_host`] where writes run. A query that does not exist, a denied call
+    /// and the argument errors are answered here as `query_from_host` answers them.
+    ///
+    /// ```rust
+    /// # use std::sync::Arc;
+    /// # use graphersal::prelude::*;
+    /// # use graphersal::auth::AllowAll;
+    /// use graphersal::script::{ScriptGraphTraversalSource, engine_with_options, eval_value};
+    /// let graph = Arc::new(GraphSource::tinkerpop_modern());
+    /// eval_value(
+    ///     graph.clone(),
+    ///     r#"g.define_query(#{name: "ages", language: "gql",
+    ///         body: "MATCH (p:person) RETURN p.age AS age"});
+    ///        g.define_query(#{name: "older", language: "gql",
+    ///         body: "MATCH (p:person) SET p.age = p.age + 1"})"#,
+    /// )
+    /// .unwrap();
+    /// let engine = engine_with_options(&Default::default(), Arc::new(AllowAll), &[]);
+    /// let g = ScriptGraphTraversalSource::host_source(graph, &[], Arc::new(AllowAll), false);
+    /// assert!(g.query_from_host_reading(&engine, "ages", vec![]).unwrap().is_some());
+    /// assert!(g.query_from_host_reading(&engine, "older", vec![]).unwrap().is_none());
+    /// ```
+    #[cfg(feature = "gql")]
+    pub fn query_from_host_reading(
+        &self,
+        engine: &Engine,
+        name: &str,
+        args: Vec<(CompactString, ElementProperty)>,
+    ) -> Result<Option<Dynamic>, Box<EvalAltResult>> {
+        let site = access::CallSite::of_engine(engine);
+        host_text_within_limits(engine, name)?;
+        for (_, value) in &args {
+            host_value_within_limits(engine, value)?;
+        }
+        let started = web_time::Instant::now();
+        let found = match self.query_definition(name) {
+            Ok(found) => found,
+            Err(err) => {
+                self.record_call(name, started, true);
+                return Err(err);
+            }
+        };
+        let reads_gql = found.query().is_some_and(|query| {
+            query.dialect() == GQL_QUERY_DIALECT && query.unsupported_reason().is_none()
+        });
+        if !reads_gql {
+            return Ok(None);
+        }
+        let result = self.call_definition(&site, name, found, CallArgs::Host(args));
+        self.record_call(name, started, result.is_err());
+        result.map(Some)
+    }
+
     /// The call of the saved query `name` ([`Self::query_definition`] then
     /// [`Self::call_definition`]), counted in the query statistics as `saved:<name>` (the call
     /// itself: a returned traversal runs later and counts under its plan's fingerprint).

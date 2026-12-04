@@ -628,6 +628,8 @@ pub struct Context {
     pub(crate) admin_runs: Option<AdminRuns>,
     /// The file root ([`ContextBuilder::file_root`]); `None`: any path the process can write.
     pub(crate) file_root: Option<PathBuf>,
+    /// The reader pool ([`ContextBuilder::readers`]); `None`: every job on the session thread.
+    pub(crate) readers: Option<crate::readers::ReaderPool>,
 }
 
 /// The run administration of a context ([`ContextBuilder::admin_runs`]): its token, if any.
@@ -692,6 +694,7 @@ pub struct ContextBuilder {
     allow_list: Option<AllowList>,
     admin_runs: Option<AdminRuns>,
     file_root: Option<PathBuf>,
+    readers: usize,
 }
 
 impl ContextBuilder {
@@ -976,9 +979,42 @@ impl ContextBuilder {
         self
     }
 
+    /// **Readers in parallel**: up to `readers` threads (at most [`crate::MAX_READERS`]), each
+    /// with a session of its own over the session's graph, run the client calls that only read
+    /// beside the one session thread: `POST /api/v1/gql` (a query whose plan writes nothing) and
+    /// `POST /api/v1/query` of a saved query written in GQL that reads only (dialect
+    /// `graphersal-gql/1`), with their deprecated aliases. Default `0`: off, every job on the
+    /// session thread (the CLI's dev server). Ignored with [`Runner::Queue`] (every job goes to
+    /// the host's queue already).
+    ///
+    /// Whether a call reads is decided before anything runs: a GQL text naming a writing
+    /// clause (`INSERT`, `SET`, `REMOVE`, `DELETE`, `DETACH`, `MERGE`, `CREATE`, `DROP`) or a
+    /// `CALL` goes to the session thread at once; any other call goes to a reader, which runs it
+    /// only when its plan (or the saved query's dialect) reads, and else hands it back unrun to
+    /// the session thread. Writes, scheduled jobs, `POST /api/v1/execute`, `POST
+    /// /api/v1/gremlin`, saved queries written in Rhai (their statements run as one unit), the
+    /// playground's and MCP's jobs all stay on the session thread.
+    ///
+    /// A reader never sees a commit before it is complete, its commit hooks (a Store's journal
+    /// sync) included: the writer holds the graph's lock exclusively until then. A call answered
+    /// after a write's answer sees that write; calls in flight at the same time are not ordered
+    /// (a read sent while an earlier write still waits may answer first). The readers start
+    /// lazily (one more when every running reader is busy) and end with the context. Each reader
+    /// keeps its own caches of prepared queries.
+    pub fn readers(mut self, readers: usize) -> Self {
+        self.readers = readers.min(crate::readers::MAX_READERS);
+        self
+    }
+
     /// The context.
     pub fn build(self) -> Arc<Context> {
         let read_only = Arc::new(AtomicBool::new(self.read_only));
+        let readers = match (&self.runner, self.readers) {
+            (Runner::Session(_), n) if n > 0 => {
+                Some(crate::readers::ReaderPool(crate::readers::Readers::new(n)))
+            }
+            _ => None,
+        };
         Arc::new(Context {
             jobs: match self.runner {
                 Runner::Session(jobs) => Jobs::Session(Mutex::new(jobs)),
@@ -1018,6 +1054,7 @@ impl ContextBuilder {
             allow_list: self.allow_list.map(Arc::new),
             admin_runs: self.admin_runs,
             file_root: self.file_root,
+            readers,
         })
     }
 }
@@ -1055,12 +1092,24 @@ impl Context {
             allow_list: None,
             admin_runs: None,
             file_root: None,
+            readers: 0,
         }
     }
 
     /// The file root ([`ContextBuilder::file_root`]), or `None`: any path.
     pub fn file_root(&self) -> Option<&Path> {
         self.file_root.as_deref()
+    }
+
+    /// The reader count ([`ContextBuilder::readers`]): `0` when off (also with a host queue).
+    pub fn readers(&self) -> usize {
+        self.readers.as_ref().map_or(0, |pool| pool.0.max())
+    }
+
+    /// How many reader threads run now (they start lazily; [`ContextBuilder::readers`]).
+    /// `Result` for shared state (root rule 15; it does not fail today).
+    pub fn readers_started(&self) -> Result<usize, ServeError> {
+        Ok(self.readers.as_ref().map_or(0, |pool| pool.0.started()))
     }
 
     /// Whether the run administration is on ([`ContextBuilder::admin_runs`]).
@@ -1317,6 +1366,7 @@ impl Context {
         // administration's state).
         let starting = runs::pending_runs();
         let presets = self.presets.clone();
+        let readers = self.readers.as_ref().map(|pool| pool.0.clone());
         let job: Job = Box::new(move |session| {
             runs::mark_running(&starting);
             // The presets the host set since this session last ran a job (Context::set_presets):
@@ -1341,6 +1391,15 @@ impl Context {
             };
             if swapped || layered.load(Ordering::Relaxed) == Layered::UNKNOWN {
                 layered.store(Layered::of(session), Ordering::Relaxed);
+            }
+            // Another graph: the readers serve it from their next job on (published before
+            // this job answers, so a later call of the client reads it).
+            if swapped
+                && let Some(readers) = &readers
+                && readers.has_template()
+                && let Err(err) = readers.publish(session)
+            {
+                tracing::warn!(target: "graphersal::server", "{err}");
             }
             // The change feed is a notification for the other clients: a position that cannot
             // be read before or after counts as a change (they reload and see for themselves).
@@ -1382,6 +1441,72 @@ impl Context {
         answer
             .recv()
             .map_err(|_| ServeError::Session("the request failed inside the session".to_string()))?
+    }
+
+    /// Whether reading calls go to the reader pool ([`ContextBuilder::readers`]).
+    pub(crate) fn has_readers(&self) -> bool {
+        self.readers.is_some()
+    }
+
+    /// Runs a call that may only read on a reader ([`ContextBuilder::readers`]) and waits for
+    /// its answer: `read` on a reader's session answers `Some` when the call read (it ran
+    /// there) or `None` when it may write (nothing ran); then `write` runs on the session
+    /// thread ([`Self::call`]), as it does at once without readers. Never both.
+    pub(crate) fn call_reading<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&mut Session) -> Option<T> + Send + 'static,
+        write: impl FnOnce(&mut Session) -> T + Send + 'static,
+    ) -> Result<T, ServeError> {
+        let Some(pool) = self.readers.as_ref().map(|pool| pool.0.clone()) else {
+            return self.call(write);
+        };
+        if !pool.has_template() {
+            // The first reading call: the readers' template, taken on the session thread
+            // (where every later one is published).
+            let publisher = pool.clone();
+            self.call(move |session| {
+                if publisher.has_template() {
+                    return Ok(());
+                }
+                publisher.publish(session)
+            })?
+            .map_err(ServeError::Session)?;
+        }
+        let (reply, answer) = channel::<Result<Option<T>, ServeError>>();
+        let client = CLIENT.with(|c| c.borrow().clone());
+        let channel_of = match client.name.as_str() {
+            "mcp" | "ai" => graphersal::workload::Channel::Mcp,
+            _ => graphersal::workload::Channel::Playground,
+        };
+        let starting = runs::pending_runs();
+        let presets = self.presets.clone();
+        let job: crate::readers::ReaderJob = Box::new(move |slot| {
+            runs::mark_running(&starting);
+            let out = match slot.session() {
+                Err(err) => Err(ServeError::Session(err)),
+                Ok(session) => match presets.ensure_applied(session) {
+                    Err(err) => Err(ServeError::Session(err)),
+                    Ok(()) => Ok(graphersal::workload::scope(channel_of, true, || {
+                        read(session)
+                    })),
+                },
+            };
+            Box::new(move || {
+                let _ = reply.send(out);
+            })
+        });
+        if pool.submit(job).is_err() {
+            // No reader can take it: the session thread runs the call.
+            return self.call(write);
+        }
+        match answer.recv() {
+            Ok(Ok(Some(out))) => Ok(out),
+            Ok(Ok(None)) => self.call(write),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err(ServeError::Session(
+                "the request failed inside a reader session".to_string(),
+            )),
+        }
     }
 
     /// The host's job queue, if this is the read-only serving mode.
