@@ -7,7 +7,7 @@ the dev server (`graphersal-session`) and the persist Store then work over it.
 
 > **EXPERIMENTAL in 0.11.x.** `GraphStorage`, `PersistentStorage`, `AnyGraph` and the conformance
 > crate `graphersal-storage-tests` may change in any 0.11.x release. Pin the exact versions
-> (`graphersal = "=0.11.0"`, `graphersal-storage-tests = "=0.11.0"`). `graphersal-session` is
+> (`graphersal = "=0.11.1"`, `graphersal-storage-tests = "=0.11.1"`). `graphersal-session` is
 > internal and has no stability guarantees at all.
 
 ## How it fits together
