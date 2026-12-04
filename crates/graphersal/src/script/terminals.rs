@@ -117,13 +117,18 @@ impl ScriptGraphTraversalSource {
     /// use graphersal::script::{ScriptGraphTraversalSource, engine_with_options};
     /// let graph = Arc::new(GraphSource::tinkerpop_modern());
     /// let engine = engine_with_options(&Default::default(), Arc::new(AllowAll), &[]);
-    /// let mut g = ScriptGraphTraversalSource::host_source(graph, &[], Arc::new(AllowAll), false);
-    /// let mut read = g.gql_from_host(&engine, "MATCH (p:person) RETURN p.name", vec![]).unwrap();
+    /// let g = ScriptGraphTraversalSource::host_source(graph, &[], Arc::new(AllowAll), false);
+    /// // A traversal not run yet, built by a host (`eval_from_host`; `gql_from_host` with `gql`).
+    /// let traversal = |script: &str| {
+    ///     let value = g.clone().eval_from_host(&engine, script, vec![]).unwrap();
+    ///     value.try_cast::<ScriptGraphTraversalSource>().unwrap()
+    /// };
+    /// let mut read = traversal(r#"g.v().has_label("person").values("name")"#);
     /// let mut run = read.execute_dynamic_reading(Dynamic::from_map(Map::new())).unwrap();
     /// let mut json = String::new();
     /// run.write_results_json(&mut json).unwrap();
     /// assert!(json.contains("marko"));
-    /// let mut write = g.gql_from_host(&engine, "INSERT (:person {name: 'x'})", vec![]).unwrap();
+    /// let mut write = traversal(r#"g.add_v("person").property("name", "x")"#);
     /// assert!(write.execute_dynamic_reading(Dynamic::from_map(Map::new())).is_none());
     /// ```
     pub fn execute_dynamic_reading(&mut self, options: Dynamic) -> Option<ScriptExecution> {
