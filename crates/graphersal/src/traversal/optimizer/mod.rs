@@ -15,6 +15,7 @@ pub(crate) use rule::OptimizationRule;
 pub(crate) use rules::add_property_fold::AddPropertyFoldRule;
 pub(crate) use rules::barrier_pushdown::BarrierPushdownRule;
 pub(crate) use rules::count_pushdown::CountPushdownRule;
+pub(crate) use rules::degree_count::DegreeCountRule;
 pub(crate) use rules::filter_pushdown::SourceFilterPushdownRule;
 pub(crate) use rules::filter_reorder::FilterReorderRule;
 pub(crate) use rules::group_count_pushdown::GroupCountPushdownRule;
@@ -43,6 +44,7 @@ pub(crate) const KNOWN_RULES: &[(&str, bool)] = &[
     ("barrier_pushdown", true),
     ("group_count_pushdown", true),
     ("count_pushdown", true),
+    ("degree_count", true),
     ("top_k", true),
     ("lazy_barrier", true),
 ];
@@ -76,6 +78,9 @@ fn new_lazy_barrier<'g, S: GraphStorage + 'g>() -> Box<dyn OptimizationRule<'g, 
 }
 fn new_count_pushdown<'g, S: GraphStorage + 'g>() -> Box<dyn OptimizationRule<'g, S> + 'g> {
     Box::new(CountPushdownRule::new())
+}
+fn new_degree_count<'g, S: GraphStorage + 'g>() -> Box<dyn OptimizationRule<'g, S> + 'g> {
+    Box::new(DegreeCountRule::new())
 }
 fn new_top_k<'g, S: GraphStorage + 'g>() -> Box<dyn OptimizationRule<'g, S> + 'g> {
     Box::new(TopKRule::new())
@@ -172,6 +177,7 @@ impl<'g, S: GraphStorage + 'g> TraversalOptimizer<'g, S> {
                 new_group_count_pushdown::<'g, S>,
             ),
             ("count_pushdown", true, new_count_pushdown::<'g, S>),
+            ("degree_count", true, new_degree_count::<'g, S>),
             ("top_k", true, new_top_k::<'g, S>),
             ("lazy_barrier", true, new_lazy_barrier::<'g, S>),
         ]

@@ -431,7 +431,10 @@ the end; a condition the lowering writes as a filter step (`MATCH (p:person {age
 An aggregating `RETURN` (or `WITH`) becomes one `gql:aggregate` in place of `gql:project`. It
 does not use Gremlin's `group()` / `count()` / `fold()`, whose rules for missing values and empty
 input differ from GQL's ([Semantics](semantics.md#aggregation)). It counts a merged traverser by
-its bulk, so merge points before it save work without changing a count:
+its bulk, so merge points before it save work without changing a count. When the aggregation reads
+only pattern variables and the hop before it ends at a node nothing reads, the hop runs in its
+degree form ([Degree Count Rule](../optimizer/degree_count.md)): one row per vertex with the
+number of matching edges as its bulk (the `Bulk` column of the profile), not one row per edge:
 
 ```rhai,graph=modern
 g.gql("MATCH (s:software)<-[:created]-(p) RETURN s.name AS sw, count(p) AS authors ORDER BY sw").profile()
@@ -439,11 +442,11 @@ g.gql("MATCH (p:person) RETURN DISTINCT p.age > 30 AS old").profile()
 ```
 
 ```text
-v(labels: ["software"])                                         1       0       2
-as("s") [path: labels(s)]                                       1       2       2
-in("created") [path: labels(s)]                                 1       2       4
-gql:aggregate(["s.name"], ["count(p)"], ["sw", "authors"])      1       4       2
-gql:order("sw")                                                 1       2       2
+v(labels: ["software"])                                         1       0       2    2
+as("s") [path: labels(s)]                                       1       2       2    2
+in("created") [degree] [path: labels(s)]                        1       2       2    4
+gql:aggregate(["s.name"], ["count(p)"], ["sw", "authors"])      1       2       2    2
+gql:order("sw")                                                 1       2       2    2
 
 v(labels: ["person"])                                           1       0       4
 gql:project("old")                                              1       4       4
@@ -860,13 +863,13 @@ g.gql("MATCH (p:person) WHERE EXISTS { MATCH (p)-[:created]->(s) WITH count(s) A
 ```
 
 ```text
-v(labels: ["person"])                                                                                    1       0       4
-filter(__.out("created").gql:aggregate([], ["count(s)"], ["c"]).gql:filter("c > 1").gql:project("c"))    1       4       1
-  \> out("created")                                                                                      4       4       4
-  \> gql:aggregate([], ["count(s)"], ["c"])                                                              4       4       4
-  \> gql:filter("c > 1")                                                                                 4       4       1
-  \> gql:project("c")                                                                                    4       1       1
-gql:project("who")                                                                                       1       1       1
+v(labels: ["person"])                                                                                             1       0       4    4
+filter(__.out("created") [degree].gql:aggregate([], ["count(s)"], ["c"]).gql:filter("c > 1").gql:project("c"))    1       4       1    1
+  \> out("created") [degree]                                                                                      4       4       3    4
+  \> gql:aggregate([], ["count(s)"], ["c"])                                                                       4       3       4    4
+  \> gql:filter("c > 1")                                                                                          4       4       1    1
+  \> gql:project("c")                                                                                             4       1       1    1
+gql:project("who")                                                                                                1       1       1    1
 ```
 
 A body that starts from an import with an equality the id or a property index serves starts with
