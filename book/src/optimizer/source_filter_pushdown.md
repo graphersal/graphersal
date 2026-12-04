@@ -28,6 +28,13 @@ v().has_label("person").has("title", "CEO")   →   v(labels: ["person"]).has("t
   ones that fail cost no traverser, no memory and no second pass (on 546 500 `person` vertices with
   500 matches: 18 ms → 11 ms, 42 MB → 40 KB); with one, the next rule,
   [Property Index](property_index.md), lets the start step read only the matches.
+- The key of a GQL node pattern (`MATCH (p:Person {id: $id})`, `WHERE p.id = $id`) folds the same
+  way: the lowering's `has("id", P.eq(4))` becomes one start step,
+  `v(labels: ["Person"]).has("id", P.eq(4)) [index: vertex Person.id]`, as
+  `g.v().has("Person", "id", 4)` does. The folded condition keeps the equality of `P.eq` (`4`
+  equals `4.0`; a string never equals a number), which the fused row shows by its `P.eq(..)`. A
+  string, number or boolean folds (a parameter as well as a literal). A Gremlin
+  `has("id", P.eq(4))` keeps its own step.
 
 ### Slices: `limit()`, `range()`, `skip()`
 
@@ -84,7 +91,8 @@ traversers.
 - The traversal does not start with `v()`/`e()` (a mid-traversal `v()`, a child traversal).
 - The first step after the start step is neither `has_label`, `has_id`, `has(key, value)`, nor a
   slice (`limit`, `range`, `skip`, which bound the scan but stay steps).
-  Anything in between (`as("a")`, `out()`, a predicate `has("age", P.gt(30))`, a jpath key
+  Anything in between (`as("a")`, `out()`, a predicate `has("age", P.gt(30))` (a GQL equality
+  aside, see above), a jpath key
   `has(jpath("a.b"), 1)`) stops the rule; the filters after it stay filters.
   [Filter Reorder](filter_reorder.md) usually moves `has_label`/`has_id` to the front of a run of
   filters first, so `v().has("name", "marko").has_label("person")` folds completely.

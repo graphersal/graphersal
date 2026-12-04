@@ -952,8 +952,7 @@ fn a_function_free_query_plans_as_before_and_a_function_conjunct_is_never_pushed
             "MATCH (p:person) WHERE p.name = 'marko' RETURN p.name AS n"
         )),
         [
-            r#"v(labels: ["person"])"#,
-            r#"has("name", P.eq("marko"))"#,
+            r#"v(labels: ["person"]).has("name", P.eq("marko"))"#,
             r#"gql:project("n")"#
         ]
     );

@@ -551,8 +551,7 @@ g.gql("MATCH (a {name: 'marko'})-[:knows|created]->{1,2}(b) RETURN b.name AS b")
 ```
 
 ```text
-v() [path: labels(#1)]                                                                  1       0       6
-has("name", P.eq("marko")) [path: labels(#1)]                                           1       6       1
+v().has("name", P.eq("marko")) [path: labels(#1)]                                       1       0       1
 repeat(__.out_e("knows", "created").gql:trail("#1").as("#1").in_v()).times(2).emit()    1       1       5
 [loops: 2, max_depth: 2, avg_loops: 1.4]
   \> out_e("knows", "created") [path: labels(#1)]                                       2       4       5
@@ -619,8 +618,7 @@ g.gql("MATCH p = (a {name: 'marko'})-[:knows]->{1,2}(b) RETURN p").profile()
 ```
 
 ```text
-v() [path: labels(#2,#gv2)]                                                                                       1       0       6
-has("name", P.eq("marko")) [path: labels(#2,#gv2)]                                                                1       6       1
+v().has("name", P.eq("marko")) [path: labels(#2,#gv2)]                                                            1       0       1
 as("a") [path: labels(#2,#gv2,a)]                                                                                 1       1       1
 repeat(__.out_e("knows").gql:trail("#2").as("#2").in_v().as("#gv2")).times(2).emit() [path: labels(#2,#gv2,a)]    1       1       2
 [loops: 2, max_depth: 2, avg_loops: 1.0]
@@ -665,8 +663,7 @@ g.gql("MATCH (a {name: 'marko'}), (b {name: 'ripple'}), p = ANY SHORTEST (a)-[:k
 ```
 
 ```text
-v() [path: labels(#3,#gv3)]                                                                                                               1       0       6
-has("name", P.eq("marko")) [path: labels(#3,#gv3)]                                                                                        1       6       1
+v().has("name", P.eq("marko")) [path: labels(#3,#gv3)]                                                                                    1       0       1
 as("a") [path: labels(#3,#gv3,a)]                                                                                                         1       1       1
 v() [path: labels(#3,#gv3,a)]                                                                                                             1       1       6
 has("name", P.eq("ripple")) [path: labels(#3,#gv3,a)]                                                                                     1       6       1
@@ -987,8 +984,7 @@ g.gql("MATCH (p:person {name: 'marko'}) INSERT (p)-[:likes]->(f:fruit {name: 'ap
 ```text
 Step                                                            Call      In     Out
 =====================================================================================
-v(labels: ["person"])                                              1       0       4
-has("name", P.eq("marko"))                                         1       4       1
+v(labels: ["person"]).has("name", P.eq("marko"))                   1       0       1
 as("p") [path: labels(p)]                                          1       1       1
 gql:insert_node(["fruit"], "{name: 'apple'}") [path: labels(p)]    1       1       1
 gql:insert_edge("likes", "p", "f")                                 1       1       1

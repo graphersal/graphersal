@@ -120,7 +120,11 @@ Files appear as their stage lands; this table is the target layout.
   `robustness_input_tests.rs` `random_gql_3a_*` (twins vs `add_v` / `add_e`, a failing last row
   leaves nothing); storage differential: `GQL_CURATED_3A`.
 - **Lower into the ordinary pipeline.** No separate executor: the lowering builds plans with the
-  ordinary builders and lets the optimizer do pushdown. Never push a `<>` comparison down
+  ordinary builders and lets the optimizer do pushdown. A pushed comparison is emitted as
+  `gql_has` (the `has_p` step marked `folds`, perf wave 3 E7): its `P.eq(v)` folds into the
+  scan before it like `has(key, v)` (`MATCH (p:Person {id: $id})` is `v(labels:
+  ["Person"]).has("id", P.eq(1)) [index: vertex Person.id]`), keeping `P.eq`'s equality; the
+  plan's shape depends on the comparison only, never on the value's kind (templates, D.4 keys). Never push a `<>` comparison down
   (three-valued logic differs from `has()`).
 - **The planner reads only through `GraphStorage`** (statistics, index catalog), never
   `TraversalGraph` internals, so it works on a host's own storage; its plan is deterministic.
@@ -138,7 +142,12 @@ Files appear as their stage lands; this table is the target layout.
   (Filter, `plan_check`, `filter_steps/step_gql_error.rs`); stage 1b: `gql:aggregate`
   (FlatBarrier, `flatbarrier_steps/step_gql_aggregate.rs`, in `MAP_PRODUCING_KINDS`, generated
   traversers, `resets_path`; `ignores_current_object()` when it reads only path labels, so the
-  `degree_count` rule turns the hop before it into `out("T") [degree]`, perf wave 3 E5),
+  `degree_count` rule turns the hop before it into `out("T") [degree]`, perf wave 3 E5; perf
+  wave 3 E7: one key value and one accumulator are held in place (`Few`, looked up as a
+  `KeyRef` to the reused key buffer), the group map is pre-sized once after `PRESIZE_PROBE` rows
+  when at least half of them started a group and the caller expected more rows
+  (`BarrierFeed::expect`, `process`'s input length), within the memory budget; never a change of
+  rows or order),
   `gql:distinct` (FlatBarrier, GQL equality via
   `aggregate::GroupKey`), `gql:bind` (FlatMap, continues a pattern from a `Label` / `RowColumn`
   source; stage 3f: with a `GqlBindCheck` for a `LET` / `WITH` value written as a node or edge,

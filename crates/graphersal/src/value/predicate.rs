@@ -1572,6 +1572,16 @@ pub(crate) fn compare_scalar(actual: &Scalar<'_>, expected: &PValue) -> Option<O
     }
 }
 
+/// Whether a stored property value equals `expected` as `has(key, P.eq(expected))` decides it
+/// on that value: exactly [`P::test_stored`]'s answer for `P::Eq(expected)`, without cloning
+/// the operand (`1` equals `1.0`, a string equals a compressed or deduplicated one holding the
+/// same text, a container never equals a scalar). The equality of a folded GQL comparison
+/// (`PropertyFilter::compared`, perf wave 3 E7).
+pub(crate) fn stored_equals(stored: &ElementProperty, expected: &PValue) -> bool {
+    Scalar::of(stored)
+        .is_some_and(|actual| compare_scalar(&actual, expected) == Some(Ordering::Equal))
+}
+
 /// `within(literal list)`: whether the stream value equals one of `operands` by `P::compare`.
 /// The value is read once (a lazily read property is looked up once, not per operand).
 fn within_literal<S: crate::graph::GraphStorage, T: Into<PValue> + Clone>(

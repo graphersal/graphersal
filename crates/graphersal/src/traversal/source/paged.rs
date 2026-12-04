@@ -206,6 +206,9 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             ..SpanStart::default()
         };
         let init_at = at.step(0);
+        // The source elements in all, when known: with the first page's rows per element, an
+        // estimate of the rows a feeding barrier will take (`BarrierFeed::expect`, E7).
+        let mut source_total: Option<usize> = None;
         let mut pages = match Self::scan_of(&**init, context) {
             Some((kind, label)) => {
                 // A plain scan with the `count()` right after it (its folded `has()`s, if any,
@@ -230,7 +233,8 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                     .map(Some);
                 }
                 // A scan the storage knows to fit one page runs as before, unread here.
-                if Self::scan_fits(steps, level, context, kind, label.as_deref(), page_size)? {
+                source_total = Self::scan_size(steps, level, context, kind, label.as_deref())?;
+                if source_total.is_some_and(|count| count <= page_size) {
                     return Ok(None);
                 }
                 let mut ids = PageIds::new();
@@ -281,6 +285,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 return Ok(Some((ran.source, resumed)));
             }
             held = resumed;
+            source_total = Some(ran.source.len());
             pages = Pages::Chunks(ran.source.into_iter());
         }
 
@@ -306,8 +311,9 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             // and so are the paths it recorded once only a count is kept.
             let mark = context.memory.mark();
             let paths = context.paths.node_count();
-            // The next page, and whether it is the last.
-            let (page, last) = match &mut pages {
+            // The next page, whether it is the last, and the source elements it was cut from
+            // (a storage page: the elements scanned, before the folded `has()`s).
+            let (page, last, page_len) = match &mut pages {
                 Pages::Storage {
                     kind,
                     label,
@@ -387,12 +393,17 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                             init_at,
                             || plan_frame(steps, level, 0),
                         )?;
-                    (page, next.is_none())
+                    let scanned = match kind {
+                        GraphNodeType::Vertex => ids.vertices.len(),
+                        GraphNodeType::Edge => ids.edges.len(),
+                    };
+                    (page, next.is_none(), scanned as u64)
                 }
                 Pages::Chunks(rest) => {
                     let page: Vec<Traverser<S>> = rest.by_ref().take(page_size).collect();
                     let last = rest.len() == 0;
-                    (page, last)
+                    let len = page.len() as u64;
+                    (page, last, len)
                 }
             };
             // The page through the steps up to the terminal.
@@ -435,6 +446,14 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                     }
                     let alloc_before = AllocSnapshot::capture(profile_memory);
                     let rows = ran.source.len();
+                    // Before the first page: the rows of every page, as this one's per element.
+                    if let Some(total) = source_total.take()
+                        && page_len > 0
+                        && !last
+                    {
+                        let estimate = total as u128 * rows as u128 / u128::from(page_len);
+                        sink.expect(u64::try_from(estimate).unwrap_or(u64::MAX));
+                    }
                     context.path_mode = path_mode_at(path_modes, terminal).clone();
                     let added = located(sink.add(context, ran.source));
                     // The last page also finishes the barrier, in the same call.
@@ -537,17 +556,16 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         ))
     }
 
-    /// Whether the storage knows that the source's scan (`kind`, `label`) fits one page of
-    /// `size` elements: its element count, or with a label the statistics' count of the label.
-    /// `false` when it does not know (no statistics).
-    fn scan_fits(
+    /// The elements of the source's scan (`kind`, `label`) as the storage knows them: its
+    /// element count, or with a label the statistics' count of the label; `None` when it does
+    /// not know (no statistics). A scan of at most one page is not paged.
+    fn scan_size(
         steps: &[GraphStep<'g, S>],
         level: Option<&LevelPlan<'g, S>>,
         context: &TraverserContext<'_, S>,
         kind: GraphNodeType,
         label: Option<&str>,
-        size: usize,
-    ) -> TraverserResult<bool> {
+    ) -> TraverserResult<Option<usize>> {
         let storage = &*context.storage;
         let known = match (kind, label) {
             (GraphNodeType::Vertex, None) => storage.vertex_count().map(Some),
@@ -560,12 +578,11 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 .map(|stats| stats.map(|stats| stats.edge_label_count(label))),
         };
         let init_at = LevelAt::TOP.step(0);
-        let known = known.with_step_frame(
+        known.with_step_frame(
             || steps[0].get_name(),
             init_at,
             || plan_frame(steps, level, 0),
-        )?;
-        Ok(known.is_some_and(|count| count <= size))
+        )
     }
 
     /// Counts the elements of the source's scan (`kind`, `label`) that pass its folded `has()`
