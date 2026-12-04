@@ -531,8 +531,7 @@ filter(__.out("created"))
 gql:project("p.name")
 
 === MATCH (p:person {name: 'marko'})-[e:knows]->{1,2}(f) RETURN f.name, size(e) AS hops
-v(labels: ["person"]) [path: labels(e)]
-has("name", P.eq("marko")) [path: labels(e)]
+v(labels: ["person"]).has("name", P.eq("marko")) [path: labels(e)]
 repeat(__.out_e("knows").gql:trail("e").as("e").in_v()).times(2).emit() [path: labels(e)]
   out_e("knows") [path: labels(e)]
   gql:trail("e") [path: labels(e)]
@@ -1404,7 +1403,9 @@ fn a_later_match_sees_the_set_also_through_a_property_index() {
     assert!(write(&mut graph, "MATCH (p:person {age: 29}) RETURN p").is_empty());
     let plan = plan_dump(&graph, query);
     assert!(
-        plan.starts_with("v(labels: [\"person\"]) [index: vertex person.age]\n"),
+        plan.starts_with(
+            "v(labels: [\"person\"]).has(\"age\", P.eq(77)) [index: vertex person.age]\n"
+        ),
         "{plan}"
     );
     write(&mut graph, "MATCH (n {name: 'marko'}) REMOVE n.age");

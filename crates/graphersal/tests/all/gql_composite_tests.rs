@@ -512,13 +512,16 @@ fn each_operand_keeps_its_index_and_pushdown() {
                  UNION MATCH (q:person) WHERE q.age > 30 RETURN q.name AS n \
                  UNION MATCH (s:software) WHERE s.lang = 'java' RETURN s.lang AS n";
     let text = profile(&graph, query);
+    // The first operand's key folds into its indexed source; the second keeps its `has()`.
     let indexed = |text: &str| {
-        steps(text)
-            .iter()
-            .filter(|s| *s == "\\> v(labels: [\"person\"]) [index: vertex person.age]")
-            .count()
+        let all = steps(text);
+        let count = |wanted: &str| all.iter().filter(|s| *s == wanted).count();
+        (
+            count("\\> v(labels: [\"person\"]).has(\"age\", P.eq(29)) [index: vertex person.age]"),
+            count("\\> v(labels: [\"person\"]) [index: vertex person.age]"),
+        )
     };
-    assert_eq!(indexed(&text), 2, "{text}");
+    assert_eq!(indexed(&text), (1, 1), "{text}");
     assert!(text.contains("property_index"), "{text}");
     let all = steps(&text);
     assert!(
@@ -526,11 +529,8 @@ fn each_operand_keeps_its_index_and_pushdown() {
         "{text}"
     );
     assert!(
-        all.iter().any(|s| s == "\\> v(labels: [\"software\"])"),
-        "{text}"
-    );
-    assert!(
-        all.iter().any(|s| s == "\\> has(\"lang\", P.eq(\"java\"))"),
+        all.iter()
+            .any(|s| s == "\\> v(labels: [\"software\"]).has(\"lang\", P.eq(\"java\"))"),
         "{text}"
     );
     assert_eq!(
@@ -546,7 +546,7 @@ fn each_operand_keeps_its_index_and_pushdown() {
 
     let all = profile(&graph, &query.replace("UNION", "UNION ALL"));
     assert!(!all.contains("gql:distinct()"), "{all}");
-    assert_eq!(indexed(&all), 2, "{all}");
+    assert_eq!(indexed(&all), (1, 1), "{all}");
 }
 
 /// A string equality is a value, never a path label: a variable named like the compared string

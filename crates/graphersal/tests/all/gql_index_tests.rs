@@ -350,7 +350,9 @@ fn a_string_literal_key_is_the_property_access_with_its_plan() {
         &[],
     );
     assert!(
-        pushed.iter().any(|s| s.starts_with("has(\"name\"")),
+        pushed
+            .iter()
+            .any(|s| s.starts_with("v(labels: [\"person\"]).has(\"name\"")),
         "{pushed:?}"
     );
     let dynamic = steps(

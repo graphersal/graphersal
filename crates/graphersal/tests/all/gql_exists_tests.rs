@@ -896,7 +896,7 @@ fn each_host_shows_its_children_and_the_walkers_visit_them() {
             .unwrap_or_else(|| panic!("{query}: no {host} in {steps:?}"));
         assert_eq!(
             steps.get(at + 1).map(String::as_str),
-            Some("\\> v(labels: [\"software\"])"),
+            Some("\\> v(labels: [\"software\"]).has(\"lang\", P.eq(\"java\"))"),
             "{query}: {steps:?}"
         );
     }

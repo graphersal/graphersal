@@ -371,7 +371,7 @@ fn the_host_calls_on_a_store_reuse_the_template_and_the_key() {
             .sum()
     };
     assert_eq!(
-        count("v(labels: [?]) [index: vertex Person.id].has(?, P.eq(?)).gql:project(?)"),
+        count("v(labels: [?]).has(?, P.eq(?)) [index: vertex Person.id].gql:project(?)"),
         8,
         "{:?}",
         report.series

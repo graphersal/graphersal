@@ -468,14 +468,13 @@ mod gql {
         );
         let plan = steps(&graph, "MATCH (p) RETURN p.name OFFSET 4");
         assert_eq!(plan, vec!["v()", "skip(4)", r#"gql:project("p.name")"#]);
-        // A property condition the GQL lowering writes as `has(key, P.eq(..))` stays a filter
-        // step (not folded into the scan), so the slice follows it, still before the projection.
+        // A property condition the GQL lowering writes as `has(key, P.eq(..))` folds into the
+        // scan (perf wave 3 E7), which the slice right after it then bounds.
         let plan = steps(&graph, "MATCH (p:A {i: 6}) RETURN p.name LIMIT 1");
         assert_eq!(
             plan,
             vec![
-                r#"v(labels: ["A"])"#,
-                r#"has("i", P.eq(6))"#,
+                r#"v(labels: ["A"]).has("i", P.eq(6)) [stops after 1]"#,
                 "limit(1)",
                 r#"gql:project("p.name")"#
             ]
