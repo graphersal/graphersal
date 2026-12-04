@@ -165,6 +165,7 @@ use super::parser::{Function, FunctionKind, FunctionSpec, lookup_function};
 use crate::error::GqlHelpTopic;
 use crate::value::number::{N, Number};
 use crate::value::predicate::TextRegex;
+use crate::value::property_map::KeyPositionCache;
 use crate::value::scalar::compare_scalars;
 use crate::value::temporal::Temporal;
 use crate::{CompactString, ElementKind, ElementProperty, PropertyMap};
@@ -478,6 +479,17 @@ pub(crate) trait Env {
     fn element_id(&self, element: &Self::Element) -> CompactString;
     /// The element's property `key`; `None` when it has none.
     fn property(&self, element: &Self::Element, key: &str) -> Option<ElementProperty>;
+    /// [`Self::property`] through `cache`, the key-position cache the compiled expression keeps
+    /// for `key` (perf wave 3 E6): same answer. Default: [`Self::property`].
+    fn property_cached(
+        &self,
+        element: &Self::Element,
+        key: &str,
+        cache: &KeyPositionCache,
+    ) -> Option<ElementProperty> {
+        let _ = cache;
+        self.property(element, key)
+    }
     /// Whether `label` is in the element's label set (an edge: its one label).
     fn has_label(&self, element: &Self::Element, label: &str) -> bool;
     /// Whether the element has at least one label (`%`).
@@ -569,6 +581,15 @@ impl<E: Clone + PartialEq> Env for LocalEnv<'_, E> {
 
     fn property(&self, element: &E, key: &str) -> Option<ElementProperty> {
         self.parent.property(element, key)
+    }
+
+    fn property_cached(
+        &self,
+        element: &E,
+        key: &str,
+        cache: &KeyPositionCache,
+    ) -> Option<ElementProperty> {
+        self.parent.property_cached(element, key, cache)
     }
 
     fn has_label(&self, element: &E, label: &str) -> bool {
@@ -779,7 +800,7 @@ struct Projection<E> {
 #[derive(Debug, Clone)]
 enum ProjectionPart<E> {
     /// `.key` (and `x`, whose key is its name, compiled as an entry).
-    Property(CompactString),
+    Property(PropertyKey),
     /// `.*`.
     All,
     /// `key: expr` and a variable item `x`.
@@ -816,10 +837,27 @@ struct Link<E> {
     span: Span,
 }
 
+/// The key of a property read `x.key` with its key-position cache (perf wave 3 E6): the rows
+/// of a scan read the same key of elements with the same key layout, found without a scan of
+/// the keys ([`Env::property_cached`]; same answers as an uncached read).
+#[derive(Debug, Clone)]
+pub(crate) struct PropertyKey {
+    pub(crate) name: CompactString,
+    pub(crate) cache: KeyPositionCache,
+}
+
+impl PropertyKey {
+    /// The read of `name`.
+    pub(crate) fn new(name: CompactString) -> Self {
+        let cache = KeyPositionCache::new(&name);
+        Self { name, cache }
+    }
+}
+
 #[derive(Debug, Clone)]
 enum LinkOp<E> {
     Binary(BinaryOp, Compiled<E>),
-    Property(CompactString),
+    Property(PropertyKey),
     IsNull(bool),
     IsLabeled(Labels, bool),
     /// `IS [NOT] SOURCE OF edge` / `IS [NOT] DESTINATION OF edge`.
@@ -1020,7 +1058,9 @@ fn compile_chain<E: Clone>(expr: &Expr, scope: &impl Scope) -> Result<Node<E>, E
                 ExprKind::Binary { op, right, .. } if *op != BinaryOp::RegexMatch => {
                     LinkOp::Binary(*op, compile_expr(right, scope)?)
                 }
-                ExprKind::Property { key, .. } => LinkOp::Property(key.name.as_str().into()),
+                ExprKind::Property { key, .. } => {
+                    LinkOp::Property(PropertyKey::new(key.name.as_str().into()))
+                }
                 ExprKind::IsNull { negated, .. } => LinkOp::IsNull(*negated),
                 ExprKind::Index(index) => compile_subscript(&index.subscript, scope)?,
                 _ => compile_rare_link(link, scope)?,
@@ -1190,7 +1230,9 @@ fn compile_projection<E: Clone>(
     let mut items = Vec::with_capacity(projection.items.len());
     for item in &projection.items {
         items.push(match item {
-            ProjectionItem::Property(key) => ProjectionPart::Property(key.name.as_str().into()),
+            ProjectionItem::Property(key) => {
+                ProjectionPart::Property(PropertyKey::new(key.name.as_str().into()))
+            }
             ProjectionItem::AllProperties(_) => ProjectionPart::All,
             ProjectionItem::Variable(var) => ProjectionPart::Entry(
                 var.name.as_str().into(),
@@ -1692,10 +1734,11 @@ impl<E: Clone + PartialEq> Projection<E> {
         let mut entries: Vec<(CompactString, Value<E>)> = Vec::with_capacity(self.items.len());
         for item in &self.items {
             match item {
-                ProjectionPart::Property(key) => {
+                ProjectionPart::Property(read) => {
+                    let key = &read.name;
                     let value = match source {
                         Value::Element(element) => env
-                            .property(element, key)
+                            .property_cached(element, key, &read.cache)
                             .map(Value::from_property)
                             .unwrap_or(Value::Null),
                         Value::Map(map) => map
@@ -2077,14 +2120,15 @@ fn truth_of<E>(value: &Value<E>, span: Span) -> Result<Truth, EvalError> {
 #[inline(never)]
 fn property<En: Env>(
     target: &Value<En::Element>,
-    key: &str,
+    read: &PropertyKey,
     env: &En,
     span: Span,
 ) -> Result<Value<En::Element>, EvalError> {
+    let key = read.name.as_str();
     match target {
         Value::Null => Ok(Value::Null),
         Value::Element(element) => Ok(env
-            .property(element, key)
+            .property_cached(element, key, &read.cache)
             .map(Value::from_property)
             .unwrap_or(Value::Null)),
         Value::Map(entries) => Ok(entries

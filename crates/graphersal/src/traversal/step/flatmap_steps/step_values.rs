@@ -4,6 +4,21 @@ use crate::*;
 #[derive(Default, Clone)]
 pub(super) struct StepValues {
     pub(super) args: Option<Vec<String>>,
+    /// One key-position cache per key of `args` (perf wave 3 E6; same answers as uncached
+    /// reads).
+    caches: Vec<crate::value::property_map::KeyPositionCache>,
+}
+
+impl StepValues {
+    /// The step for `args` (`None`: every property).
+    pub(super) fn new(args: Option<Vec<String>>) -> Self {
+        let caches = args
+            .iter()
+            .flatten()
+            .map(|key| crate::value::property_map::KeyPositionCache::new(key))
+            .collect();
+        Self { args, caches }
+    }
 }
 
 impl fmt::Display for StepValues {
@@ -16,7 +31,7 @@ impl fmt::Display for StepValues {
 /// step as soon as one key is a path.
 fn values_step<'g, S: GraphStorage + 'g>(keys: PropKeys) -> GraphStep<'g, S> {
     match keys.into_names() {
-        Ok(args) => GraphStep::FlatMap("values", Box::new(StepValues { args })),
+        Ok(args) => GraphStep::FlatMap("values", Box::new(StepValues::new(args))),
         Err(keys) => super::step_values_path::values_keys_step(keys),
     }
 }
@@ -72,6 +87,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatMap<'g, S> for StepValues {
                     emit_matching_property_refs(
                         node,
                         &self.args,
+                        &self.caches,
                         source.path,
                         source.bulk,
                         source.sack,
@@ -94,6 +110,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatMap<'g, S> for StepValues {
                         emit_matching_property_refs(
                             edge,
                             &self.args,
+                            &self.caches,
                             source.path,
                             source.bulk,
                             source.sack,
@@ -212,7 +229,8 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatMap<'g, S> for StepValues {
 /// Emits one `TraverserValue::VertexProperty`/`EdgeProperty` reference per property key that
 /// matches `args` (every key, in insertion order, when `args` is `None`) from an already-fetched
 /// property map. `make_ref` builds the concrete `VertexProperty`/`EdgeProperty` variant, since the
-/// two only differ in which element id they carry.
+/// two only differ in which element id they carry. `caches` holds one key-position cache per key
+/// of `args` when the caller keeps them (`values()`), else it is empty (uncached reads).
 ///
 /// Shared by `values()`'s own `Vertex`/`Edge` handling — which stays lazy here too, per rule 4;
 /// the reference is resolved to a scalar later, either by a terminal step's `into_node_property`
@@ -223,6 +241,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatMap<'g, S> for StepValues {
 pub(crate) fn emit_matching_property_refs<S: GraphStorage>(
     props: &PropertyMap,
     args: &Option<Vec<String>>,
+    caches: &[crate::value::property_map::KeyPositionCache],
     path: PathRef,
     bulk: u64,
     sack: SackRef,
@@ -231,8 +250,12 @@ pub(crate) fn emit_matching_property_refs<S: GraphStorage>(
 ) {
     match args {
         Some(args) => {
-            for key in args {
-                if props.contains_key(key.as_str()) {
+            for (at, key) in args.iter().enumerate() {
+                let present = match caches.get(at) {
+                    Some(cache) => props.contains_key_cached(key, cache),
+                    None => props.contains_key(key.as_str()),
+                };
+                if present {
                     output.push(Traverser::with_parts(
                         make_ref(CompactString::new(key.as_str())),
                         path,

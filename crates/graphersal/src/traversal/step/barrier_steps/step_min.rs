@@ -1,4 +1,4 @@
-use super::numeric::{Extremum, ExtremumAccumulator, push_extremum_value};
+use super::numeric::{Extremum, ExtremumAccumulator, handle_key_cache, push_extremum_value};
 use crate::graph::GraphStorage;
 use crate::*;
 
@@ -50,8 +50,9 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepMin {
     ) -> TraverserResult<Option<Traverser<S>>> {
         // Bulk-insensitive: the extreme of a merged traverser is the extreme of its copies.
         let mut accumulator = ExtremumAccumulator::new(Extremum::Min);
+        let mut keys = handle_key_cache();
         for traverser in source.into_iter() {
-            push_extremum_value(&mut accumulator, context, traverser.value)?;
+            push_extremum_value(&mut accumulator, context, traverser.value, &mut keys)?;
         }
         // TinkerPop's `min()` emits nothing on an empty (or all-null) stream (confirmed
         // against TinkerPop 3.7's `MinGlobalStep`, a seedless `ReducingBarrierStep`).

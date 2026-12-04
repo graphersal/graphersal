@@ -4,7 +4,7 @@
 use crate::graph::GraphStorage;
 use crate::traversal::step::barrier_steps::numeric::{
     Extremum, ExtremumAccumulator, MeanAccumulator, StreamNumber, ValueSource, WideningNumeric,
-    number_of, push_extremum_value, resolve_value_number,
+    handle_key_cache, number_of, push_extremum_value, resolve_value_number,
 };
 use crate::traversal::step::local_scope::{LocalShape, classify, stored_value};
 use crate::value::Scope;
@@ -89,7 +89,7 @@ impl Reducer {
     ) -> TraverserResult<()> {
         match self {
             Reducer::Min(accumulator) | Reducer::Max(accumulator) => {
-                push_extremum_value(accumulator, context, value)
+                push_extremum_value(accumulator, context, value, &mut handle_key_cache())
             }
             Reducer::Sum(_) | Reducer::Mean(_) => match resolve_value_number(context, value)? {
                 Some((number, _source)) => self.push_number(number),

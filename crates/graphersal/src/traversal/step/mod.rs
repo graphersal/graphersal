@@ -1674,108 +1674,63 @@ impl WindowCursor {
 /// A `has(key, value)` condition folded into a `v()`/`e()` source step: the element must carry
 /// the property `key` (a literal name, never a jpath) equal to `value`, with exactly the equality
 /// of the `has` step ([`filter_steps::step_has::vertex_has`]/`edge_has`), so folding never changes
-/// a result. Checked while the source scans, before a traverser exists.
+/// a result. Checked while the source scans, before a traverser exists, through the condition's
+/// own key-position cache (perf wave 3 E6: every scan path reads it, so consecutive elements with
+/// the same key layout skip the key scan; same answers, see `KeyPositionCache`).
 #[derive(Debug, Clone)]
 pub(crate) struct PropertyFilter {
     pub(crate) key: String,
     pub(crate) value: crate::value::ElementProperty,
+    cache: crate::value::property_map::KeyPositionCache,
 }
 
 impl PropertyFilter {
-    /// Whether vertex `node` satisfies the condition.
-    #[inline]
-    pub(crate) fn vertex_matches<S: GraphStorage>(
-        &self,
-        storage: &S,
-        node: S::VertexId,
-    ) -> Result<bool, crate::error::GraphError> {
-        filter_steps::step_has::vertex_has(storage, node, &self.key, &self.value)
+    /// The condition `key == value`.
+    pub(crate) fn new(key: String, value: crate::value::ElementProperty) -> Self {
+        let cache = crate::value::property_map::KeyPositionCache::new(&key);
+        Self { key, value, cache }
     }
 
-    /// Whether edge `edge` satisfies the condition.
-    #[inline]
-    pub(crate) fn edge_matches<S: GraphStorage>(
-        &self,
-        storage: &S,
-        edge: S::EdgeId,
-    ) -> Result<bool, crate::error::GraphError> {
-        filter_steps::step_has::edge_has(storage, edge, &self.key, &self.value)
+    /// Whether the property map `properties` satisfies the condition.
+    #[inline(always)]
+    fn holds(&self, properties: &crate::value::PropertyMap) -> bool {
+        properties
+            .get_cached(&self.key, &self.cache)
+            .is_some_and(|stored| stored.eq(&self.value))
     }
 
-    /// Whether vertex `node` satisfies every condition of `filters` (stops at the first miss).
+    /// Whether vertex `node` satisfies every condition of `filters` (stops at the first miss);
+    /// the property map is read once.
     #[inline(always)]
     pub(crate) fn all_vertex<S: GraphStorage>(
         filters: &[PropertyFilter],
         storage: &S,
         node: S::VertexId,
     ) -> Result<bool, crate::error::GraphError> {
-        for filter in filters {
-            if !filter.vertex_matches(storage, node)? {
-                return Ok(false);
-            }
+        if filters.is_empty() {
+            return Ok(true);
         }
-        Ok(true)
-    }
-
-    /// [`Self::all_vertex`] for a scan: `caches` (one per filter, see
-    /// [`crate::value::property_map::KeyPositionCache`]) keep each key's position in the key
-    /// list seen last. Same answer.
-    #[inline(always)]
-    pub(crate) fn all_vertex_cached<S: GraphStorage>(
-        filters: &[PropertyFilter],
-        caches: &mut [crate::value::property_map::KeyPositionCache],
-        storage: &S,
-        node: S::VertexId,
-    ) -> Result<bool, crate::error::GraphError> {
         let Some(properties) = storage.vertex_properties(node)? else {
-            return Ok(filters.is_empty());
+            return Ok(false);
         };
-        for (filter, cache) in filters.iter().zip(caches.iter_mut()) {
-            if !properties
-                .get_cached(&filter.key, cache)
-                .is_some_and(|stored| stored.eq(&filter.value))
-            {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+        Ok(filters.iter().all(|filter| filter.holds(properties)))
     }
 
-    /// The edge counterpart of [`Self::all_vertex_cached`].
-    #[inline(always)]
-    pub(crate) fn all_edge_cached<S: GraphStorage>(
-        filters: &[PropertyFilter],
-        caches: &mut [crate::value::property_map::KeyPositionCache],
-        storage: &S,
-        edge: S::EdgeId,
-    ) -> Result<bool, crate::error::GraphError> {
-        let Some(properties) = storage.edge_properties(edge)? else {
-            return Ok(filters.is_empty());
-        };
-        for (filter, cache) in filters.iter().zip(caches.iter_mut()) {
-            if !properties
-                .get_cached(&filter.key, cache)
-                .is_some_and(|stored| stored.eq(&filter.value))
-            {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    /// Whether edge `edge` satisfies every condition of `filters` (stops at the first miss).
+    /// Whether edge `edge` satisfies every condition of `filters` (stops at the first miss);
+    /// the property map is read once.
     #[inline(always)]
     pub(crate) fn all_edge<S: GraphStorage>(
         filters: &[PropertyFilter],
         storage: &S,
         edge: S::EdgeId,
     ) -> Result<bool, crate::error::GraphError> {
-        for filter in filters {
-            if !filter.edge_matches(storage, edge)? {
-                return Ok(false);
-            }
+        if filters.is_empty() {
+            return Ok(true);
         }
-        Ok(true)
+        let Some(properties) = storage.edge_properties(edge)? else {
+            return Ok(false);
+        };
+        Ok(filters.iter().all(|filter| filter.holds(properties)))
     }
 }
 

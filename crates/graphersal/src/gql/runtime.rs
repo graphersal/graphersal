@@ -833,6 +833,26 @@ impl<S: GraphStorage> Env for Row<'_, '_, S> {
         }
     }
 
+    fn property_cached(
+        &self,
+        element: &GqlElement<S>,
+        key: &str,
+        cache: &crate::value::property_map::KeyPositionCache,
+    ) -> Option<ElementProperty> {
+        let storage = &*self.context.storage;
+        let properties = match element {
+            GqlElement::Vertex(v) => storage.vertex_properties(*v),
+            GqlElement::Edge(e) => storage.edge_properties(*e),
+        };
+        match self.read(properties)? {
+            Some(properties) => properties.get_cached(key, cache).cloned(),
+            None => {
+                self.removed(element);
+                None
+            }
+        }
+    }
+
     fn has_label(&self, element: &GqlElement<S>, label: &str) -> bool {
         let storage = &*self.context.storage;
         let found = match element {

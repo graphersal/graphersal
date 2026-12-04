@@ -31,9 +31,9 @@ struct KeyPlan<T> {
 fn plan_values(keys: Vec<PropKey>) -> Vec<KeyPlan<StepValues>> {
     keys.into_iter()
         .map(|key| {
-            let by_name = key.as_name().map(|n| StepValues {
-                args: Some(vec![n.to_string()]),
-            });
+            let by_name = key
+                .as_name()
+                .map(|n| StepValues::new(Some(vec![n.to_string()])));
             KeyPlan { key, by_name }
         })
         .collect()

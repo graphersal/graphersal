@@ -1,4 +1,4 @@
-use super::numeric::resolve_number;
+use super::numeric::{handle_key_cache, resolve_number};
 use crate::graph::GraphStorage;
 use crate::*;
 
@@ -53,9 +53,10 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepMedian {
         // Weighted median: each value counts `bulk` times, without expanding the copies.
         let mut values: Vec<(f64, u64)> = Vec::with_capacity(source.len());
         let mut total: u64 = 0;
+        let mut keys = handle_key_cache();
         for traverser in source.into_iter() {
             let bulk = traverser.bulk;
-            if let Some((number, _)) = resolve_number(context, traverser)? {
+            if let Some((number, _)) = resolve_number(context, traverser, &mut keys)? {
                 total = total.checked_add(bulk).ok_or_else(|| {
                     Box::new(TraverserError::BulkOverflow {
                         step: "median".to_string(),

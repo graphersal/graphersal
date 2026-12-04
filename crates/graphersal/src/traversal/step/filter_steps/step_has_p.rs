@@ -9,6 +9,8 @@ struct StepHasP<B: Into<PValue> + Debug + Clone + Send + Sync> {
     predicate: P<B>,
     /// The hashed operands of a long `within`/`without` list (issue #21).
     within: crate::value::membership::LiteralSetCache,
+    /// Where `key` was found last (perf wave 3 E6; same answers as an uncached read).
+    cache: crate::value::property_map::KeyPositionCache,
 }
 
 impl<B: Into<PValue> + Debug + Clone + Send + Sync> fmt::Display for StepHasP<B> {
@@ -95,6 +97,7 @@ fn has_p_step<'g, S: GraphStorage + 'g, B: Into<PValue> + Debug + Clone + Send +
         PropKey::Name(name) => GraphStep::Filter(
             "has_p",
             Box::new(StepHasP {
+                cache: crate::value::property_map::KeyPositionCache::new(&name),
                 key: name.to_string(),
                 predicate,
                 within: Default::default(),
@@ -179,7 +182,14 @@ impl<'g, S: GraphStorage + 'g, B: Into<PValue> + Debug + Clone + Send + Sync + '
             TraverserValue::Vertex(node_index) => {
                 let vertex = context.storage.vertex_properties(*node_index)?;
                 if let Some(vertex) = vertex {
-                    let value = vertex.get(self.key.as_str());
+                    let value = vertex.get_cached(&self.key, &self.cache);
+                    // A comparison is answered from the value read here (perf wave 3 E6);
+                    // any other predicate reads it through the handle, as before.
+                    if let Some(stored) = value
+                        && let Some(matched) = self.predicate.test_stored(stored)
+                    {
+                        return Ok(matched);
+                    }
                     if value.is_some() {
                         let traverser_value = TraverserValue::VertexProperty(
                             CompactString::new(&self.key),
@@ -305,7 +315,12 @@ impl<'g, S: GraphStorage + 'g, B: Into<PValue> + Debug + Clone + Send + Sync + '
                 let edge_map = context.storage.edge_properties(*edge_index)?;
                 match edge_map {
                     Some(edge_map) => {
-                        let value: Option<_> = edge_map.get(self.key.as_str());
+                        let value = edge_map.get_cached(&self.key, &self.cache);
+                        if let Some(stored) = value
+                            && let Some(matched) = self.predicate.test_stored(stored)
+                        {
+                            return Ok(matched);
+                        }
                         if value.is_some() {
                             let traverser_value = TraverserValue::EdgeProperty(
                                 CompactString::new(&self.key),
