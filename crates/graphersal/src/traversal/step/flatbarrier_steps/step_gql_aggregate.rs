@@ -30,8 +30,81 @@ pub(crate) struct GqlAggregateColumn<S: GraphStorage> {
 struct Group<S: GraphStorage> {
     /// The first traverser of the group: the key variables of the outputs are read from it.
     first: Traverser<S>,
-    accumulators: Vec<Accumulator<GqlElement<S>>>,
+    accumulators: Few<Accumulator<GqlElement<S>>>,
 }
+
+/// One item held in place, or several in a `Vec` (perf wave 3 E7): a group's key values and
+/// its accumulators, so the common query (one key, one aggregate: `RETURN p.id, count(*)`)
+/// allocates nothing per new group.
+#[derive(Debug, Clone)]
+enum Few<T> {
+    One(T),
+    Many(Vec<T>),
+}
+
+impl<T> Few<T> {
+    fn as_slice(&self) -> &[T] {
+        match self {
+            Few::One(item) => std::slice::from_ref(item),
+            Few::Many(items) => items,
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [T] {
+        match self {
+            Few::One(item) => std::slice::from_mut(item),
+            Few::Many(items) => items,
+        }
+    }
+
+    /// The items, by value (nothing allocated for the one in place).
+    fn into_items(self) -> std::iter::Chain<std::option::IntoIter<T>, std::vec::IntoIter<T>> {
+        match self {
+            Few::One(item) => Some(item).into_iter().chain(Vec::new()),
+            Few::Many(items) => None.into_iter().chain(items),
+        }
+    }
+}
+
+/// The key of a group: its key values (see [`Few`]), hashed and compared like the slice of
+/// them, so a row's key is looked up as a [`KeyRef`] to the reused buffer.
+struct Keys<E>(Few<GroupKey<E>>);
+
+impl<E: Eq> PartialEq for Keys<E> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_slice() == other.0.as_slice()
+    }
+}
+
+impl<E: Eq> Eq for Keys<E> {}
+
+impl<E: std::hash::Hash> std::hash::Hash for Keys<E> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.as_slice().hash(state);
+    }
+}
+
+/// A row's key values looked up in the groups without building a [`Keys`]: hashed like the
+/// slice, as a [`Keys`] is.
+struct KeyRef<'a, E>(&'a [GroupKey<E>]);
+
+impl<E: std::hash::Hash> std::hash::Hash for KeyRef<'_, E> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
+
+impl<E: Eq> indexmap::Equivalent<Keys<E>> for KeyRef<'_, E> {
+    fn equivalent(&self, key: &Keys<E>) -> bool {
+        self.0 == key.0.as_slice()
+    }
+}
+
+/// The groups of a run, in the order they first arrived.
+type Groups<S> = IndexMap<Keys<GqlElement<S>>, Group<S>, FnvBuildHasher>;
+
+/// The rows a run reads before it may pre-size its groups ([`AggregateFeed::presize`]).
+const PRESIZE_PROBE: u64 = 1024;
 
 /// Groups the stream by the values of the key columns under GQL grouping equality (`1` and
 /// `1.0` are one key, `NULL`s group together: `gql::aggregate::GroupKey`, decision C3), runs
@@ -186,8 +259,11 @@ impl<'g, S: GraphStorage + 'g> StepGqlAggregate<'g, S> {
         }
     }
 
-    fn fresh(&self) -> Vec<Accumulator<GqlElement<S>>> {
-        self.calls.iter().map(AggregateCall::accumulator).collect()
+    fn fresh(&self) -> Few<Accumulator<GqlElement<S>>> {
+        match &*self.calls {
+            [call] => Few::One(call.accumulator()),
+            calls => Few::Many(calls.iter().map(AggregateCall::accumulator).collect()),
+        }
     }
 
     /// Whether the step reads its input only through path labels and the bulk (see
@@ -230,13 +306,13 @@ impl<'g, S: GraphStorage + 'g> StepGqlAggregate<'g, S> {
     fn check_lists(
         &self,
         context: &TraverserContext<'_, S>,
-        groups: &IndexMap<Vec<GroupKey<GqlElement<S>>>, Group<S>, FnvBuildHasher>,
+        groups: &Groups<S>,
     ) -> TraverserResult<()> {
         let each = std::mem::size_of::<TraverserValue<S>>() as u64;
         let max = context.memory.limit();
         let mut bytes: u64 = 0;
         for group in groups.values() {
-            for accumulator in &group.accumulators {
+            for accumulator in group.accumulators.as_slice() {
                 bytes = bytes.saturating_add(accumulator.collected().saturating_mul(each));
             }
             if bytes > max {
@@ -257,11 +333,26 @@ impl<'g, S: GraphStorage + 'g> StepGqlAggregate<'g, S> {
 /// ([`GraphStepFlatBarrier::feed`]; `process` is one page): only the groups are held (each
 /// group's key, its first row and its accumulators), never the rows, so a paged plan's memory
 /// grows with the number of groups, not with the matches (issue #37).
+///
+/// Pre-sizing (perf wave 3 E7): when the caller knows about how many rows the run will read
+/// ([`BarrierFeed::expect`]: the whole input of `process`, or the paged start's estimate from
+/// the scan's size), the run looks at its first [`PRESIZE_PROBE`] rows once: when at least half
+/// of them started a group of their own (keys that hardly repeat, `RETURN p.id, count(*)`
+/// grouping one row per person), it reserves room for the groups that rate gives over the
+/// expected rows, at most one per row and only within the memory the run may still use, so
+/// the group map does not grow (and rehash) a dozen times on the way to a million groups. A
+/// capacity only: the groups, their order and every result are the same.
 struct AggregateFeed<'s, 'g, S: GraphStorage + 'g> {
     step: &'s StepGqlAggregate<'g, S>,
-    groups: IndexMap<Vec<GroupKey<GqlElement<S>>>, Group<S>, FnvBuildHasher>,
+    groups: Groups<S>,
     /// The key of the current row, reused: stored only when it starts a new group.
     key: Vec<GroupKey<GqlElement<S>>>,
+    /// The rows read so far.
+    rows: u64,
+    /// The rows the caller expects the run to read in all ([`BarrierFeed::expect`]).
+    expected: Option<u64>,
+    /// Whether the run has decided about pre-sizing (once).
+    presized: bool,
     /// The bulk seen so far, for `bulk.max_expansion` of a repeating `collect_list`.
     total_bulk: u64,
     /// What the groups charged to the run's estimated memory (released by `finish`).
@@ -274,18 +365,56 @@ impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
             step,
             groups: IndexMap::default(),
             key: Vec::with_capacity(step.grouping.len()),
+            rows: 0,
+            expected: None,
+            presized: false,
             total_bulk: 0,
             charged: 0,
+        }
+    }
+
+    /// Decides once, after the first [`PRESIZE_PROBE`] rows (or all of them, when fewer are
+    /// expected), whether to reserve room for the groups to come (see [`AggregateFeed`]).
+    fn presize(&mut self, context: &TraverserContext<'_, S>) {
+        let Some(expected) = self.expected else {
+            return;
+        };
+        if self.presized || self.rows < PRESIZE_PROBE.min(expected) {
+            return;
+        }
+        self.presized = true;
+        let groups = self.groups.len() as u64;
+        // Keys that repeat (fewer groups than half the rows) keep the map growing as it must.
+        if groups.saturating_mul(2) < self.rows || expected <= self.rows {
+            return;
+        }
+        let estimate = u128::from(groups) * u128::from(expected) / u128::from(self.rows.max(1));
+        let estimate = u64::try_from(estimate).unwrap_or(u64::MAX).min(expected);
+        let extra = estimate.saturating_sub(groups);
+        // The room for one group: its entry and its slot in the hash index.
+        let per_group = self.group_bytes() + std::mem::size_of::<usize>() as u64;
+        let fits = context
+            .check_memory(extra.saturating_mul(per_group))
+            .is_ok();
+        if fits && let Ok(extra) = usize::try_from(extra) {
+            self.groups.reserve(extra);
         }
     }
 
     /// The estimated bytes one new group holds: its entry, its key values, its first row and
     /// its accumulators (their own lists are checked by `check_lists`).
     fn group_bytes(&self) -> u64 {
-        let entry = std::mem::size_of::<(Vec<GroupKey<GqlElement<S>>>, Group<S>)>();
-        let key = self.step.grouping.len() * std::mem::size_of::<GroupKey<GqlElement<S>>>();
-        let accumulators =
-            self.step.calls.len() * std::mem::size_of::<Accumulator<GqlElement<S>>>();
+        let entry = std::mem::size_of::<(Keys<GqlElement<S>>, Group<S>)>();
+        // Key values and accumulators beyond the one held in place are in their own `Vec`s.
+        let held = |n: usize, size: usize| if n > 1 { n * size } else { 0 };
+        let key = held(
+            self.step.grouping.len(),
+            std::mem::size_of::<GroupKey<GqlElement<S>>>(),
+        );
+        let accumulators = held(
+            self.step.calls.len(),
+            std::mem::size_of::<Accumulator<GqlElement<S>>>(),
+        );
         (entry + key + accumulators) as u64
     }
 
@@ -325,7 +454,8 @@ impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
                 )?;
                 self.key.push(GroupKey(value.map_err(failed)?));
             }
-            let index = match self.groups.get_index_of(self.key.as_slice()) {
+            self.rows += 1;
+            let index = match self.groups.get_index_of(&KeyRef(self.key.as_slice())) {
                 Some(index) => index,
                 None => {
                     let group = Group {
@@ -333,13 +463,30 @@ impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
                         accumulators: step.fresh(),
                     };
                     added = added.saturating_add(group_bytes);
-                    self.groups
-                        .insert_full(std::mem::take(&mut self.key), group)
-                        .0
+                    // One value moves out and the buffer keeps its room for the next row.
+                    let key = if self.key.len() == 1
+                        && let Some(value) = self.key.pop()
+                    {
+                        Few::One(value)
+                    } else {
+                        // Several values: their own `Vec`, and the buffer keeps its room.
+                        Few::Many(std::mem::replace(
+                            &mut self.key,
+                            Vec::with_capacity(step.grouping.len()),
+                        ))
+                    };
+                    self.groups.insert_full(Keys(key), group).0
                 }
             };
+            if self.rows == PRESIZE_PROBE {
+                self.presize(context);
+            }
             if let Some((_, group)) = self.groups.get_index_mut(index) {
-                for (call, accumulator) in step.calls.iter().zip(group.accumulators.iter_mut()) {
+                for (call, accumulator) in step
+                    .calls
+                    .iter()
+                    .zip(group.accumulators.as_mut_slice().iter_mut())
+                {
                     // The argument is evaluated before anything is added, so a row stopped at
                     // a subquery adds nothing before it runs again.
                     let added = step.host.evaluate(
@@ -353,6 +500,8 @@ impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
                 }
             }
         }
+        // Fewer rows than the probe expected in all: decided now.
+        self.presize(context);
         // The new groups are held until the end: charged, then checked with everything else
         // the run holds (the rows of this page are given back by the caller).
         if added > 0 {
@@ -375,7 +524,7 @@ impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
                 TraverserValue::Computed(ElementProperty::Null, None),
             );
             self.groups.insert(
-                Vec::new(),
+                Keys(Few::Many(Vec::new())),
                 Group {
                     first,
                     accumulators: step.fresh(),
@@ -386,14 +535,14 @@ impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
 
         let mode = context.path_mode.clone();
         let mut output = Vec::with_capacity(self.groups.len());
+        // The aggregate results of the current group, the buffer reused for every group.
+        let mut results = Vec::with_capacity(step.calls.len());
         for (_, group) in std::mem::take(&mut self.groups) {
             context.tick()?;
-            let results = group
-                .accumulators
-                .into_iter()
-                .map(Accumulator::finish)
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(failed)?;
+            results.clear();
+            for accumulator in group.accumulators.into_items() {
+                results.push(accumulator.finish().map_err(failed)?);
+            }
             let values = {
                 let mut answers = SubqueryAnswers::default();
                 let mut values = Vec::with_capacity(step.columns.len());
@@ -454,6 +603,10 @@ impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for AggregateFeed<'s, 'g, 
         context: &mut TraverserContext<'_, S>,
     ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
         self.finish_groups(context)
+    }
+
+    fn expect(&mut self, rows: u64) {
+        self.expected = Some(rows);
     }
 }
 
@@ -592,6 +745,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepGqlAggregate<
         source: Vec<Traverser<S>>,
     ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
         let mut feed = AggregateFeed::new(self);
+        feed.expected = Some(source.len() as u64);
         feed.add_rows(context, source)?;
         feed.finish_groups(context)
     }

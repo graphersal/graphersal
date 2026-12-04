@@ -5,7 +5,8 @@ use crate::value::literal::{rhai_string_array, rhai_strings};
 
 /// The canonical rendering of a `v()`/`e()` source step, with what the optimizer folded into it:
 /// `v("1", "2")`, `v(labels: ["person"])`, `v(ids: ["1"], labels: ["person"])`, then each folded
-/// `has(key, value)` as `.has("title", "CEO")`, and a fused `.count()` /
+/// `has(key, value)` as `.has("title", "CEO")` (a folded GQL comparison as `.has("id", P.eq(1))`),
+/// and a fused `.count()` /
 /// `.group_count().by(T.label)`. An empty id list (an empty intersection of
 /// `has_id()` filters) renders as `v([])`, so it does not look like a full scan.
 pub(crate) fn render_source(
@@ -37,10 +38,18 @@ pub(crate) fn render_source(
     };
     let mut filters = String::new();
     for filter in has {
+        // A folded `has(key, P.eq(v))` (a GQL comparison) keeps its predicate in the text: its
+        // equality is `P.eq`'s (`1` equals `1.0`), not `has(key, v)`'s.
+        let value = match filter.compared_operand() {
+            Some(operand) => {
+                crate::value::predicate::render_predicate(&crate::value::P::Eq(operand.clone()))
+            }
+            None => crate::value::literal::rhai_literal(&filter.value),
+        };
         filters.push_str(&format!(
             ".has({}, {})",
             crate::value::literal::rhai_string(&filter.key),
-            crate::value::literal::rhai_literal(&filter.value)
+            value
         ));
     }
     // A filter step the index answers exactly left the plan: the source shows it.

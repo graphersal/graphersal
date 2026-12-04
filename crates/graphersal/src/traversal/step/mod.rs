@@ -1677,10 +1677,17 @@ impl WindowCursor {
 /// a result. Checked while the source scans, before a traverser exists, through the condition's
 /// own key-position cache (perf wave 3 E6: every scan path reads it, so consecutive elements with
 /// the same key layout skip the key scan; same answers, see `KeyPositionCache`).
+///
+/// Perf wave 3 E7: the pushed equality of a GQL node pattern (`MATCH (p:Person {id: $id})`, a
+/// `has(key, P.eq(value))` step built by the GQL lowering) folds too, keeping the equality of
+/// that step ([`Self::compared`]: `1` equals `1.0`); it renders as `.has("id", P.eq(1))`.
 #[derive(Debug, Clone)]
 pub(crate) struct PropertyFilter {
     pub(crate) key: String,
     pub(crate) value: crate::value::ElementProperty,
+    /// `Some`: the equality of `has(key, P.eq(operand))` (`predicate::stored_equals`), folded
+    /// from a GQL pushed comparison; `None`: the equality of `has(key, value)`.
+    compared: Option<crate::value::PValue>,
     cache: crate::value::property_map::KeyPositionCache,
 }
 
@@ -1688,7 +1695,42 @@ impl PropertyFilter {
     /// The condition `key == value`.
     pub(crate) fn new(key: String, value: crate::value::ElementProperty) -> Self {
         let cache = crate::value::property_map::KeyPositionCache::new(&key);
-        Self { key, value, cache }
+        Self {
+            key,
+            value,
+            compared: None,
+            cache,
+        }
+    }
+
+    /// The condition of `has(key, P.eq(operand))` with its equality (`1` equals `1.0`); `value`
+    /// is the operand as the stored value an index keys (`step_has_p::index_operand`). Only a
+    /// string, a number (never `NaN`) or a boolean operand folds; `None` for any other.
+    pub(crate) fn compared(
+        key: String,
+        value: crate::value::ElementProperty,
+        operand: crate::value::PValue,
+    ) -> Option<Self> {
+        use crate::value::PValue;
+        let foldable = match &operand {
+            PValue::String(_) | PValue::Boolean(_) => true,
+            PValue::Number(number) => !number.as_f64().is_some_and(f64::is_nan),
+            PValue::Uuid(_) | PValue::Null | PValue::Temporal(_) | PValue::Vector(_) => false,
+        };
+        foldable.then(|| {
+            let cache = crate::value::property_map::KeyPositionCache::new(&key);
+            Self {
+                key,
+                value,
+                compared: Some(operand),
+                cache,
+            }
+        })
+    }
+
+    /// The operand of a condition with the equality of `P.eq` ([`Self::compared`]).
+    pub(crate) fn compared_operand(&self) -> Option<&crate::value::PValue> {
+        self.compared.as_ref()
     }
 
     /// Whether the property map `properties` satisfies the condition.
@@ -1696,7 +1738,10 @@ impl PropertyFilter {
     fn holds(&self, properties: &crate::value::PropertyMap) -> bool {
         properties
             .get_cached(&self.key, &self.cache)
-            .is_some_and(|stored| stored.eq(&self.value))
+            .is_some_and(|stored| match &self.compared {
+                None => stored.eq(&self.value),
+                Some(operand) => crate::value::predicate::stored_equals(stored, operand),
+            })
     }
 
     /// Whether vertex `node` satisfies every condition of `filters` (stops at the first miss);
@@ -2532,6 +2577,9 @@ pub(crate) trait BarrierFeed<'g, S: GraphStorage + 'g> {
         self: Box<Self>,
         context: &mut TraverserContext<'_, S>,
     ) -> TraverserResult<Option<Vec<Traverser<S>>>>;
+    /// About how many rows the pages will hold in all (an estimate, called before the first
+    /// page): a capacity hint, never a bound (perf wave 3 E7). Default: ignored.
+    fn expect(&mut self, _rows: u64) {}
 }
 
 pub(crate) trait GraphStepFlatBarrier<'g, S: GraphStorage + 'g>:

@@ -11,6 +11,11 @@ struct StepHasP<B: Into<PValue> + Debug + Clone + Send + Sync> {
     within: crate::value::membership::LiteralSetCache,
     /// Where `key` was found last (perf wave 3 E6; same answers as an uncached read).
     cache: crate::value::property_map::KeyPositionCache,
+    /// A pushed comparison of the GQL lowering (perf wave 3 E7, [`GraphTraversalSource::gql_has`]):
+    /// an `eq` of a scalar folds into the source before it (`source_filter_pushdown`) as a
+    /// [`PropertyFilter`](crate::traversal::step::PropertyFilter) with this step's equality,
+    /// as `has(key, value)` folds. A Gremlin `has(key, P)` never folds.
+    folds: bool,
 }
 
 impl<B: Into<PValue> + Debug + Clone + Send + Sync> fmt::Display for StepHasP<B> {
@@ -101,9 +106,46 @@ fn has_p_step<'g, S: GraphStorage + 'g, B: Into<PValue> + Debug + Clone + Send +
                 key: name.to_string(),
                 predicate,
                 within: Default::default(),
+                folds: false,
             }),
         ),
         PropKey::Path(path) => super::step_has_path::has_path_p_step(path, predicate),
+    }
+}
+
+/// The step of a GQL pushed comparison `has(key, P)` on a literal property name: the step of
+/// `has_p`, whose `eq` folds into a source ([`StepHasP::folds`]).
+#[cfg(feature = "gql")]
+fn gql_has_step<'g, S: GraphStorage + 'g>(key: String, predicate: P<PValue>) -> GraphStep<'g, S> {
+    GraphStep::Filter(
+        "has_p",
+        Box::new(StepHasP {
+            cache: crate::value::property_map::KeyPositionCache::new(&key),
+            key,
+            predicate,
+            within: Default::default(),
+            folds: true,
+        }),
+    )
+}
+
+impl<'g, S: GraphStorage + 'g> GraphTraversalSource<'g, S> {
+    /// `has(key, P)` of a GQL pushed comparison (perf wave 3 E7): the `has_p` step, rendered
+    /// alike, whose `P.eq(value)` of a string, number or boolean folds into the `v()`/`e()`
+    /// source right before it (`MATCH (p:Person {id: $id})`: `v(labels: ["Person"]).has("id",
+    /// P.eq(1)) [index: vertex Person.id]`, as `g.v().has("Person", "id", 1)` folds), with the
+    /// step's equality (`1` equals `1.0`). Built only by the GQL lowering.
+    #[cfg(feature = "gql")]
+    pub(crate) fn gql_has(self, key: String, predicate: P<PValue>) -> Self {
+        self.push_step(gql_has_step(key, predicate))
+    }
+}
+
+impl<'g, S: GraphStorage + 'g> AnonymousTraversal<'g, S> {
+    /// Anonymous [`GraphTraversalSource::gql_has`].
+    #[cfg(feature = "gql")]
+    pub(crate) fn gql_has(self, key: String, predicate: P<PValue>) -> Self {
+        self.push_step(gql_has_step(key, predicate))
     }
 }
 
@@ -163,6 +205,22 @@ impl<'g, S: GraphStorage + 'g, B: Into<PValue> + Debug + Clone + Send + Sync + '
             Some(&self.key),
             crate::graph::workload::AccessKind::FilterScan,
         );
+    }
+    fn property_equality(&self) -> Option<crate::traversal::step::PropertyFilter> {
+        if !self.folds {
+            return None;
+        }
+        match &self.predicate {
+            P::Eq(operand) => {
+                let operand: PValue = operand.clone().into();
+                crate::traversal::step::PropertyFilter::compared(
+                    self.key.clone(),
+                    index_operand(operand.clone())?,
+                    operand,
+                )
+            }
+            _ => None,
+        }
     }
     fn index_condition(&self) -> Option<crate::traversal::step::IndexCondition<'_>> {
         index_ranges(&self.predicate).map(|ranges| crate::traversal::step::IndexCondition {

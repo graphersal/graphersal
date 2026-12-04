@@ -1749,7 +1749,7 @@ impl<S: GraphStorage> Lowered<S> {
         match instr {
             Instr::HasLabel(labels) => t.has_label(labels),
             Instr::HasId(id, _) => t.has_id(id),
-            Instr::Has(key, predicate, _) => t.has_p(key, predicate),
+            Instr::Has(key, predicate, _) => t.gql_has(key, predicate),
             Instr::Filter {
                 condition,
                 site,
@@ -1983,7 +1983,7 @@ macro_rules! sink {
                 self.has_id(id)
             }
             fn has_p(self, key: String, predicate: P<PValue>) -> Self {
-                self.has_p(key, predicate)
+                self.gql_has(key, predicate)
             }
             fn gql_filter(
                 self,
