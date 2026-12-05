@@ -21,6 +21,7 @@
 use std::net::IpAddr;
 
 use crate::http::{HttpError, Request};
+use graphersal_session::problem::codes;
 
 /// Whether the server is reachable from other machines.
 ///
@@ -191,7 +192,7 @@ impl HostCheck {
     pub fn check(&self, request: &Request<'_>) -> Result<(), HttpError> {
         let host = match request.header("Host") {
             Some(host) if self.is_own_host(host) => host,
-            _ => return Err(HttpError(403, self.unknown_host_message())),
+            _ => return Err(HttpError::coded(codes::HOST_REJECTED, self.unknown_host_message())),
         };
         if let Some(origin) = request.header("Origin")
             && !self.is_own_origin(origin, host)
@@ -200,7 +201,7 @@ impl HostCheck {
                 None => format!("cross-origin request from {origin} refused"),
                 Some(hint) => format!("cross-origin request from {origin} refused ({hint})"),
             };
-            return Err(HttpError(403, message));
+            return Err(HttpError::coded(codes::ORIGIN_REJECTED, message));
         }
         Ok(())
     }

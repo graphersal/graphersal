@@ -152,6 +152,8 @@ pub use context::{
 };
 pub use file_root::{JobOutsideFileRoot, jobs_outside_file_root};
 pub use host_check::{Exposure, HostCheck, HostRules};
+pub use graphersal_session::problem;
+pub use graphersal_session::problem::{Problem, ProblemCode, codes};
 pub use http::{HttpError, MAX_BODY_BYTES, Method, Request, Response};
 pub use launch::{Launched, ServedSource, launch};
 #[cfg(feature = "mcp")]

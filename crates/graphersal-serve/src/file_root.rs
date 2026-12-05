@@ -21,6 +21,7 @@ use graphersal::auth::{AccessPolicy, Authorizer, Resource};
 use graphersal::catalog::{Definition, JobTask};
 
 use crate::http::HttpError;
+use graphersal_session::problem::codes;
 
 /// The help of every refusal of a path outside the file root.
 pub(crate) const FILE_ROOT_HELP: &str =
@@ -104,8 +105,7 @@ pub fn jobs_outside_file_root<'a>(
 /// when the root itself cannot be resolved (the host's configuration).
 pub(crate) fn resolve_in_root(root: &Path, requested: &str) -> Result<PathBuf, HttpError> {
     if std::fs::canonicalize(root).is_err() {
-        return Err(HttpError(
-            500,
+        return Err(HttpError::coded(codes::INTERNAL_ERROR,
             "the server's file root is not an existing directory: ask the host's operator"
                 .to_string(),
         ));
@@ -114,8 +114,7 @@ pub(crate) fn resolve_in_root(root: &Path, requested: &str) -> Result<PathBuf, H
         .with_file_root(root)
         .resolve_file(Path::new(requested))
         .map_err(|_| {
-            HttpError(
-                403,
+            HttpError::coded(codes::OUTSIDE_FILE_ROOT,
                 format!("'{requested}' is outside the server's file root: {FILE_ROOT_HELP}"),
             )
         })
@@ -143,8 +142,7 @@ pub(crate) fn check_catalog(root: &Path, text: &str) -> Result<(), HttpError> {
         })
         .collect::<Vec<_>>()
         .join("; ");
-    Err(HttpError(
-        403,
+    Err(HttpError::coded(codes::OUTSIDE_FILE_ROOT,
         format!(
             "nothing was loaded: {list}; stored job paths must be absolute, and paths must \
              lie inside the server's file root"

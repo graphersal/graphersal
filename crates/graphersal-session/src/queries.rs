@@ -214,7 +214,10 @@ pub(crate) fn rhai_literal(
     out: &mut String,
 ) -> Result<(), SessionError> {
     if depth > MAX_LITERAL_DEPTH {
-        return Err(format!("the arguments nest deeper than {MAX_LITERAL_DEPTH} levels").into());
+        return Err(SessionError::coded(
+            graphersal::error::ErrorCode::INVALID_PARAMETER,
+            format!("the arguments nest deeper than {MAX_LITERAL_DEPTH} levels"),
+        ));
     }
     match value {
         Value::Null => out.push_str("()"),
@@ -233,7 +236,12 @@ pub(crate) fn rhai_literal(
                     out.push_str(".0");
                 }
             }
-            _ => return Err(format!("the number {n} has no Rhai literal").into()),
+            _ => {
+                return Err(SessionError::coded(
+                    graphersal::error::ErrorCode::INVALID_PARAMETER,
+                    format!("the number {n} has no Rhai literal"),
+                ));
+            }
         },
         Value::String(text) => out.push_str(&rhai_string(text)),
         Value::Array(items) => {
@@ -397,16 +405,18 @@ fn call_text(head: &str, first: &str, args: &Value, what: &str) -> Result<String
             rhai_literal(args, 0, &mut out)?;
         }
         other => {
-            return Err(format!(
-                "{what} are a JSON object (parameter name -> value), not {}",
-                match other {
-                    Value::Array(_) => "an array",
-                    Value::String(_) => "a string",
-                    Value::Number(_) => "a number",
-                    _ => "a boolean",
-                }
-            )
-            .into());
+            return Err(SessionError::coded(
+                graphersal::error::ErrorCode::INVALID_PARAMETER,
+                format!(
+                    "{what} are a JSON object (parameter name -> value), not {}",
+                    match other {
+                        Value::Array(_) => "an array",
+                        Value::String(_) => "a string",
+                        Value::Number(_) => "a number",
+                        _ => "a boolean",
+                    }
+                ),
+            ));
         }
     }
     out.push(')');

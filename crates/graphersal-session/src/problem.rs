@@ -566,6 +566,27 @@ impl From<&SessionError> for Problem {
     }
 }
 
+/// A graph error: its code, message and help.
+impl From<graphersal::error::GraphError> for Problem {
+    fn from(err: graphersal::error::GraphError) -> Self {
+        Problem::of_error(err.code(), &err)
+    }
+}
+
+/// A Store error: its code, message and help.
+impl From<graphersal::persist::PersistError> for Problem {
+    fn from(err: graphersal::persist::PersistError) -> Self {
+        Problem::of_error(err.code(), &err)
+    }
+}
+
+/// An engine error: its code, message and help.
+impl From<graphersal::TraverserError> for Problem {
+    fn from(err: graphersal::TraverserError) -> Self {
+        Problem::of_error(err.code(), &err)
+    }
+}
+
 impl From<SessionError> for Problem {
     fn from(err: SessionError) -> Self {
         Problem::from(&err)
