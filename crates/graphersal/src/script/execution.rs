@@ -28,6 +28,8 @@ struct ExecutionErrorData {
     /// The error and its root cause in one line, plain data: without the `Error: ` prefix and the
     /// plan frames of the rendered `diagnostic`.
     message: String,
+    /// The error's class ([`TraverserError::code`]).
+    code: crate::error::ErrorCode,
     /// How to fix the query (the error's `help()`), when it has advice.
     help: Option<String>,
     /// The full diagnostic the CLI prints (message, plan frames, cause, help).
@@ -46,16 +48,18 @@ impl ExecutionErrorData {
         };
         Self {
             message,
+            code: err.code(),
             help: err.help(),
             diagnostic: crate::error::format_diagnostic(err),
             location: err.step_location(),
         }
     }
 
-    /// `#{message, help?, step_id?, step_path?, diagnostic}`; an unknown part is absent.
+    /// `#{message, code, help?, step_id?, step_path?, diagnostic}`; an unknown part is absent.
     fn to_property(&self) -> ElementProperty {
         let mut map = PropertyMap::default();
         map.insert("message", text(&self.message));
+        map.insert("code", ElementProperty::from(i64::from(self.code.get())));
         if let Some(help) = &self.help {
             map.insert("help", text(help));
         }
@@ -170,7 +174,8 @@ impl ScriptExecution {
             .collect()
     }
 
-    /// The error as a map `#{message, help, step_id, step_path, diagnostic}`, or `()`.
+    /// The error as a map `#{message, code, help, step_id, step_path, diagnostic}`, or `()`
+    /// (`code`: the error's [`ErrorCode`](crate::error::ErrorCode) number).
     pub fn error(&mut self) -> Dynamic {
         self.error
             .as_ref()
@@ -269,8 +274,13 @@ impl ScriptExecution {
         Ok(())
     }
 
-    /// The error as value JSON (`{message, help?, step_id?, step_path?, diagnostic}`): exactly
-    /// the `error` of [`Self::to_json`]; `None` when the run succeeded.
+    /// The [`ErrorCode`](crate::error::ErrorCode) of the run's error, `None` when it succeeded.
+    pub fn error_code(&self) -> Option<crate::error::ErrorCode> {
+        self.error.as_ref().map(|error| error.code)
+    }
+
+    /// The error as value JSON (`{message, code, help?, step_id?, step_path?, diagnostic}`):
+    /// exactly the `error` of [`Self::to_json`]; `None` when the run succeeded.
     pub fn error_json(&self) -> Option<String> {
         self.error.as_ref().map(|error| {
             crate::value::physical::to_json_text(&error.to_property()).unwrap_or_default()

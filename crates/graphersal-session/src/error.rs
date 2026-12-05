@@ -8,7 +8,7 @@
 //! the wasm build): the diagnostic of the failed operation, with its `Help:` line where the
 //! engine gives one.
 
-use graphersal::error::GraphError;
+use graphersal::error::{ErrorCode, GraphError};
 use graphersal::persist::PersistError;
 
 /// Why a session operation failed. `#[non_exhaustive]`: new kinds are added without a breaking
@@ -30,6 +30,14 @@ pub enum SessionError {
     /// The engine operation failed: the text is its diagnostic (the message, and the `Help:`
     /// line where the engine gives one).
     Failed(String),
+    /// An engine operation failed with an error of a known class: its
+    /// [`ErrorCode`] and its diagnostic text (as [`SessionError::Failed`]).
+    Coded {
+        /// The class of the error.
+        code: ErrorCode,
+        /// The diagnostic (the message, and the `Help:` line where the engine gives one).
+        text: String,
+    },
 }
 
 impl SessionError {
@@ -42,6 +50,28 @@ impl SessionError {
     pub fn failed(text: impl Into<String>) -> Self {
         SessionError::Failed(text.into())
     }
+
+    /// A failed engine operation of a known class ([`SessionError::Coded`]).
+    pub fn coded(code: ErrorCode, text: impl Into<String>) -> Self {
+        SessionError::Coded {
+            code,
+            text: text.into(),
+        }
+    }
+
+    /// The error's class, the code of the HTTP answer (`crate::problem`): a graph or Store error
+    /// its own code, [`SessionError::Invalid`] [`ErrorCode::INVALID_REQUEST`],
+    /// [`SessionError::Failed`] [`ErrorCode::OPERATION_FAILED`], [`SessionError::Coded`] its
+    /// code.
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            SessionError::Graph(err) => err.code(),
+            SessionError::Persist(err) => err.code(),
+            SessionError::Invalid(_) => ErrorCode::INVALID_REQUEST,
+            SessionError::Failed(_) => ErrorCode::OPERATION_FAILED,
+            SessionError::Coded { code, .. } => *code,
+        }
+    }
 }
 
 impl std::fmt::Display for SessionError {
@@ -49,7 +79,9 @@ impl std::fmt::Display for SessionError {
         match self {
             SessionError::Graph(err) => write!(f, "{err}"),
             SessionError::Persist(err) => write!(f, "{err}"),
-            SessionError::Invalid(text) | SessionError::Failed(text) => f.write_str(text),
+            SessionError::Invalid(text)
+            | SessionError::Failed(text)
+            | SessionError::Coded { text, .. } => f.write_str(text),
         }
     }
 }
@@ -59,7 +91,7 @@ impl std::error::Error for SessionError {
         match self {
             SessionError::Graph(err) => Some(&**err),
             SessionError::Persist(err) => Some(&**err),
-            SessionError::Invalid(_) | SessionError::Failed(_) => None,
+            SessionError::Invalid(_) | SessionError::Failed(_) | SessionError::Coded { .. } => None,
         }
     }
 }
@@ -73,6 +105,20 @@ impl From<GraphError> for SessionError {
 impl From<PersistError> for SessionError {
     fn from(err: PersistError) -> Self {
         SessionError::Persist(Box::new(err))
+    }
+}
+
+/// A failed engine operation: its code and its diagnostic ([`SessionError::Coded`]).
+impl From<graphersal::TraverserError> for SessionError {
+    fn from(err: graphersal::TraverserError) -> Self {
+        SessionError::coded(err.code(), graphersal::error::format_diagnostic(&err))
+    }
+}
+
+/// A failed engine operation: its code and its diagnostic ([`SessionError::Coded`]).
+impl From<Box<graphersal::TraverserError>> for SessionError {
+    fn from(err: Box<graphersal::TraverserError>) -> Self {
+        SessionError::coded(err.code(), graphersal::error::format_diagnostic(&*err))
     }
 }
 

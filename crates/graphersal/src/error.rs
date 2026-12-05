@@ -1,6 +1,9 @@
 use crate::graph::{GraphNodeType, GraphStorage};
 use crate::value::TraverserValue;
 
+mod code;
+pub use code::ErrorCode;
+
 /// Diagnostic trait providing actionable advice for errors.
 pub trait DiagnosticError: std::error::Error {
     /// Returns actionable advice or recommendations to fix the error.

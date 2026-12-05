@@ -543,6 +543,7 @@ impl Session {
             Err(errors) => json!({
                 "ok": false,
                 "errors": errors.iter().map(FieldError::to_value).collect::<Vec<_>>(),
+                "code": crate::problem::codes::INVALID_SAVED_QUERY.code(),
             }),
         }
     }
@@ -774,7 +775,9 @@ impl Session {
             Ok(script) => script,
             Err(message) => {
                 let message = message.to_string();
-                return json!({"ok": false, "error": {"message": message, "diagnostic": message}});
+                return json!({"ok": false, "error": {"message": message,
+                    "code": graphersal::error::ErrorCode::INVALID_REQUEST.get(),
+                    "diagnostic": message}});
             }
         };
         let any: std::sync::Arc<dyn graphersal::storage::AnyGraph> = self.graph.clone();
@@ -852,7 +855,7 @@ impl Session {
     ) -> String {
         let args = match crate::client::json_params(params, SAVED_QUERY_ARGUMENTS) {
             Ok(args) => args,
-            Err(err) => return api_failure(err.to_string()).to_string(),
+            Err(err) => return api_failure(err.to_string(), err.code()).to_string(),
         };
         self.run_client(
             crate::client::ClientCall::Saved { name, args },
@@ -885,7 +888,7 @@ impl Session {
     ) -> Option<String> {
         let args = match crate::client::json_params(params, SAVED_QUERY_ARGUMENTS) {
             Ok(args) => args,
-            Err(err) => return Some(api_failure(err.to_string()).to_string()),
+            Err(err) => return Some(api_failure(err.to_string(), err.code()).to_string()),
         };
         self.run_client_on(
             crate::client::Lane::Reader,
@@ -914,7 +917,7 @@ impl Session {
     ) -> Option<String> {
         let params = match crate::client::json_params(params, GQL_PARAMETERS) {
             Ok(params) => params,
-            Err(err) => return Some(api_failure(err.to_string()).to_string()),
+            Err(err) => return Some(api_failure(err.to_string(), err.code()).to_string()),
         };
         self.run_client_on(
             crate::client::Lane::Reader,
@@ -969,7 +972,7 @@ impl Session {
     ) -> String {
         let params = match crate::client::json_params(params, GQL_PARAMETERS) {
             Ok(params) => params,
-            Err(err) => return api_failure(err.to_string()).to_string(),
+            Err(err) => return api_failure(err.to_string(), err.code()).to_string(),
         };
         self.run_client(
             crate::client::ClientCall::Gql { query, params },
@@ -1010,7 +1013,7 @@ impl Session {
     ) -> String {
         let params = match crate::client::json_params(params, GREMLIN_PARAMETERS) {
             Ok(params) => params,
-            Err(err) => return api_failure(err.to_string()).to_string(),
+            Err(err) => return api_failure(err.to_string(), err.code()).to_string(),
         };
         self.run_client(
             crate::client::ClientCall::Script {
@@ -1052,7 +1055,10 @@ impl Session {
         let text = self.execute_with_cancel(script, &options, authorizer, cancel);
         let answer: Value = match serde_json::from_str(&text) {
             Ok(answer) => answer,
-            Err(err) => return api_failure(format!("malformed engine answer: {err}")),
+            Err(err) => return api_failure(
+                format!("malformed engine answer: {err}"),
+                graphersal::error::ErrorCode::INTERNAL_ERROR,
+            ),
         };
         let ok = answer["ok"].as_bool().unwrap_or(false);
         let mutated = answer["mutated"].as_bool().unwrap_or(false);
@@ -1070,7 +1076,10 @@ impl Session {
         } else {
             let error = match execution.get("error") {
                 Some(error) if error.is_object() => error.clone(),
-                _ => json!({ "message": failed() }),
+                _ => json!({
+                    "message": failed(),
+                    "code": graphersal::error::ErrorCode::OPERATION_FAILED.get(),
+                }),
             };
             json!({"ok": false, "error": error, "mutated": mutated, "changes": changes})
         };
@@ -1120,14 +1129,17 @@ impl Session {
 /// [`Session::run_saved_query_text`]).
 fn answer_value(text: &str) -> Value {
     serde_json::from_str(text)
-        .unwrap_or_else(|err| api_failure(format!("malformed engine answer: {err}")))
+        .unwrap_or_else(|err| api_failure(
+                format!("malformed engine answer: {err}"),
+                graphersal::error::ErrorCode::INTERNAL_ERROR,
+            ))
 }
 
 /// The answer of an API run ([`Session::run_saved_query`], [`Session::run_gql`]) refused before
 /// it ran: `{ok: false, error: {message, diagnostic}, mutated: false, changes}` with nothing
 /// changed.
-fn api_failure(message: String) -> Value {
-    json!({"ok": false, "error": {"message": message, "diagnostic": message},
+fn api_failure(message: String, code: graphersal::error::ErrorCode) -> Value {
+    json!({"ok": false, "error": {"message": message, "code": code.get(), "diagnostic": message},
            "mutated": false, "changes": {"data": false, "schema": false, "definitions": false}})
 }
 

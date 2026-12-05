@@ -37,7 +37,8 @@
 
 use crate::error::SessionError;
 use graphersal::advisor::{AdviceRequest, RecommendedAction};
-use graphersal::error::{DefinitionError, GraphError};
+use crate::problem::{codes, failure, failure_of};
+use graphersal::error::{DefinitionError, ErrorCode, GraphError};
 use graphersal::storage::ElementKind;
 use serde_json::{Value, json};
 
@@ -133,7 +134,7 @@ impl Session {
         });
         match answer {
             Ok(advice) => json!({"ok": true, "advice": advice}),
-            Err(error) => json!({"ok": false, "error": error.to_string()}),
+            Err(error) => failure_of(&error),
         }
     }
 
@@ -143,7 +144,6 @@ impl Session {
         let cancel = self.cancel_token();
         cancel
             .scope(|| self.graph.advise(&request))
-            .map_err(|err| graphersal::error::format_diagnostic(&*err))
             .map_err(SessionError::from)
     }
 
@@ -151,16 +151,16 @@ impl Session {
     pub fn apply_recommendation(&mut self, id: &str, spec: &Value) -> Value {
         let advice = match self.advice(spec) {
             Ok(advice) => advice,
-            Err(error) => return json!({"ok": false, "error": error.to_string()}),
+            Err(error) => return failure_of(&error),
         };
         let Some(recommendation) = advice.recommendations.into_iter().find(|r| r.id == id) else {
-            return json!({
-                "ok": false,
-                "error": format!(
+            return failure(
+                ErrorCode::STATE_CONFLICT,
+                format!(
                     "the recommendation '{id}' is not advised any more (the data or the \
                      workload changed): compute the advice again"
                 ),
-            });
+            );
         };
         let kind = recommendation.action.kind();
         let before = advice.memory_bytes;
@@ -185,7 +185,7 @@ impl Session {
             }
             RecommendedAction::DropIndex { name, .. } => match self.drop_index(name) {
                 Ok(dropped) => json!({"dropped": dropped}),
-                Err(error) => return json!({"ok": false, "error": error.to_string()}),
+                Err(error) => return failure_of(&error),
             },
             RecommendedAction::AddCompression {
                 name,
@@ -211,13 +211,13 @@ impl Session {
             }
             RecommendedAction::DropCompression { name, .. } => match self.drop_compression(name) {
                 Ok(dropped) => json!({"dropped": dropped}),
-                Err(error) => return json!({"ok": false, "error": error.to_string()}),
+                Err(error) => return failure_of(&error),
             },
             _ => {
-                return json!({
-                    "ok": false,
-                    "error": format!("this version cannot apply a recommendation of kind {kind}"),
-                });
+                return failure(
+                    ErrorCode::UNSUPPORTED,
+                    format!("this version cannot apply a recommendation of kind {kind}"),
+                );
             }
         };
         if let Some(stats) = self.graph.workload_stats() {
@@ -244,14 +244,14 @@ impl Session {
     /// store). Cancellable through [`Self::cancel_token`] while the advice is computed.
     pub fn apply_recommendations(&mut self, ids: &[String], spec: &Value) -> Value {
         if ids.is_empty() {
-            return json!({"ok": false, "error": "no recommendation selected"});
+            return failure(ErrorCode::INVALID_REQUEST, "no recommendation selected");
         }
         if let Some(reason) = self.write_refusal() {
-            return json!({"ok": false, "error": reason});
+            return failure(ErrorCode::READ_ONLY, reason);
         }
         let request = match advice_request(spec) {
             Ok(request) => request,
-            Err(error) => return json!({"ok": false, "error": error.to_string()}),
+            Err(error) => return failure_of(&error),
         };
         self.reset_cancel();
         let cancel = self.cancel_token();
@@ -272,28 +272,31 @@ impl Session {
                     .collect();
                 json!({"ok": true, "applied": applied, "memory_bytes": total})
             }
-            Err(err) => {
-                let error = match err.root_cause() {
-                    graphersal::TraverserError::Graph(GraphError::Definition(
-                        DefinitionError::NotFound { kind, name, .. },
-                    )) if kind == "recommendation" => format!(
+            Err(err) => match err.root_cause() {
+                graphersal::TraverserError::Graph(GraphError::Definition(
+                    DefinitionError::NotFound { kind, name, .. },
+                )) if kind == "recommendation" => failure(
+                    ErrorCode::STATE_CONFLICT,
+                    format!(
                         "the recommendation '{name}' is not advised any more (the data or the \
                          workload changed): compute the advice again; nothing was applied"
                     ),
-                    _ => format!(
+                ),
+                _ => failure(
+                    err.code(),
+                    format!(
                         "nothing was applied: {}",
                         graphersal::error::format_diagnostic(&*err)
                     ),
-                };
-                json!({"ok": false, "error": error})
-            }
+                ),
+            },
         }
     }
 
     /// Dismisses the recommendation `id` for `days` (`None`: for good) (module docs).
     pub fn dismiss_recommendation(&mut self, id: &str, days: Option<u64>) -> Value {
         let Some(stats) = self.graph.workload_stats() else {
-            return json!({"ok": false, "error": NO_STATISTICS});
+            return failure(codes::NO_STORE, NO_STATISTICS);
         };
         let until = match days {
             None => i64::MAX,
@@ -310,7 +313,7 @@ impl Session {
     /// Lists the dismissed recommendation `id` again (module docs).
     pub fn restore_recommendation(&mut self, id: &str) -> Value {
         let Some(stats) = self.graph.workload_stats() else {
-            return json!({"ok": false, "error": NO_STATISTICS});
+            return failure(codes::NO_STORE, NO_STATISTICS);
         };
         stats.mark_advice(id, |mark| mark.dismissed_until = None);
         json!({"ok": true})
@@ -339,7 +342,7 @@ fn refused(answer: &Value) -> Value {
                 .join("; ")
         })
         .unwrap_or_default();
-    json!({"ok": false, "error": text})
+    failure(ErrorCode::INVALID_DEFINITION, text)
 }
 
 #[cfg(test)]

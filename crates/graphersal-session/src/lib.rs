@@ -57,6 +57,7 @@ pub mod jobs;
 pub mod journal;
 pub mod layer;
 pub mod layout;
+pub mod problem;
 pub mod process;
 pub mod queries;
 pub mod selection;
