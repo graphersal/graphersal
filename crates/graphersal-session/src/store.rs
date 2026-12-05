@@ -2197,7 +2197,9 @@ mod tests {
             {
                 continue;
             }
-            assert_eq!(err.status, 422);
+            // A failed reload is a persistence failure: 500, code 4000 (stage A of the API fix).
+            assert_eq!(err.status, 500);
+            assert_eq!(err.code, graphersal::error::ErrorCode::PERSISTENCE_FAILED);
             assert!(
                 err.message.contains("the graph in memory was emptied"),
                 "{}",

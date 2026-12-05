@@ -186,7 +186,7 @@ fn the_query_endpoint_runs_any_saved_query_in_full_mode() {
     ] {
         let refused = query(&context, body.clone());
         assert_eq!(refused.status(), 400, "{body}");
-        let error = body_json(&refused)["error"]
+        let error = body_json(&refused)["detail"]
             .as_str()
             .unwrap_or("")
             .to_string();
@@ -255,7 +255,7 @@ fn allow_list_mode_answers_info_changes_and_query_and_refuses_every_other_api_ro
         );
         assert_eq!(answer.status(), 403, "{method} {url}");
         assert_eq!(
-            body_json(&answer)["error"],
+            body_json(&answer)["detail"],
             refusal(method.as_str(), path),
             "{method} {url}"
         );
@@ -309,7 +309,7 @@ fn allow_list_mode_runs_a_selected_query_under_the_policy_and_refuses_the_rest()
         let refused = query(&context, json!({"name": name}));
         assert_eq!(refused.status(), 403, "{name}");
         assert_eq!(
-            body_json(&refused)["error"],
+            body_json(&refused)["detail"],
             format!("the saved query \"{name}\" is not offered by this server")
         );
     }
@@ -378,7 +378,7 @@ fn in_allow_list_mode_the_host_check_runs_first_and_the_request_filter_still_see
             .with_header("Host", "evil.example:8080"),
     );
     assert_eq!(foreign.status(), 403);
-    let error = body_json(&foreign)["error"]
+    let error = body_json(&foreign)["detail"]
         .as_str()
         .unwrap_or("")
         .to_string();

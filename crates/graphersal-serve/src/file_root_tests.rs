@@ -61,7 +61,7 @@ fn assert_ok(answer: &Response, what: &str) -> Value {
 
 fn assert_outside(answer: &Response, what: &str) {
     assert_eq!(answer.status(), 403, "{what}: {}", text(answer));
-    let error = body_json(answer)["error"]
+    let error = body_json(answer)["detail"]
         .as_str()
         .unwrap_or_default()
         .to_string();
@@ -199,11 +199,12 @@ fn jobs_define_resolves_backup_paths_under_the_root() {
     let layout = Layout::new("jobs");
     let context = context_at(&layout.store, Some(layout.root.clone()));
     for escape in layout.escapes("b") {
-        let answer = assert_ok(
-            &call(&context, "/api/jobs/define", &backup_job(&escape)),
-            &escape,
-        );
-        assert_eq!(answer["ok"], false, "{escape}: {answer}");
+        // The refusal is a field error of the definition: 400, code 1040, `details.errors`.
+        let refused = call(&context, "/api/jobs/define", &backup_job(&escape));
+        assert_eq!(refused.status(), 400, "{escape}: {}", text(&refused));
+        let answer = body_json(&refused);
+        assert_eq!(answer["code"], 1040, "{escape}: {answer}");
+        assert!(answer["details"]["errors"].is_array(), "{escape}: {answer}");
         assert!(
             answer.to_string().contains("outside the file root"),
             "{answer}"

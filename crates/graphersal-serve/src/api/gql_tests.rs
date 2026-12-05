@@ -231,7 +231,7 @@ fn a_malformed_body_is_a_400() {
     ] {
         let answer = gql_request(&context, &body);
         assert_eq!(answer.status(), 400, "{body}: {}", text(&answer));
-        let error = body_json(&answer)["error"]
+        let error = body_json(&answer)["detail"]
             .as_str()
             .unwrap_or_default()
             .to_string();
@@ -326,7 +326,7 @@ fn the_allow_list_mode_does_not_offer_it() {
         .build();
     let answer = gql_request(&context, &json!({ "query": "MATCH (p) RETURN p" }));
     assert_eq!(answer.status(), 403, "{}", text(&answer));
-    let error = body_json(&answer)["error"]
+    let error = body_json(&answer)["detail"]
         .as_str()
         .unwrap_or_default()
         .to_string();

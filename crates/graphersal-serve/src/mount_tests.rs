@@ -245,7 +245,7 @@ fn the_host_checks_run_on_every_mount_with_the_hosts_hint() {
         );
         assert_eq!(foreign_origin.status(), 403);
         assert_eq!(
-            body_json(&foreign_origin)["error"],
+            body_json(&foreign_origin)["detail"],
             format!("cross-origin request from http://evil.example refused ({HINT})")
         );
         let foreign_host = host(
@@ -257,7 +257,7 @@ fn the_host_checks_run_on_every_mount_with_the_hosts_hint() {
         );
         assert_eq!(foreign_host.status(), 403);
         assert_eq!(
-            body_json(&foreign_host)["error"],
+            body_json(&foreign_host)["detail"],
             format!("unknown Host: {HINT}")
         );
         // A write is refused as well, before it reaches the session.
@@ -342,7 +342,7 @@ fn the_ui_is_served_under_each_mount_with_relative_urls() {
         assert_eq!(reset.status(), 200);
         let missing = get(&server, &format!("/db/{name}/no-such-file.js"));
         assert_eq!(missing.status(), 404);
-        assert_eq!(body_json(&missing)["error"], "not found: /no-such-file.js");
+        assert_eq!(body_json(&missing)["detail"], "not found: /no-such-file.js");
     }
 }
 

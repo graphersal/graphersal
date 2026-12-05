@@ -120,14 +120,14 @@ fn the_api_routes_known_endpoints_and_refuses_the_rest() {
     let unknown = handle(&context, request(Method::Get, "/api/nowhere", b""));
     assert_eq!(unknown.status(), 404);
     assert_eq!(
-        body_json(&unknown)["error"],
+        body_json(&unknown)["detail"],
         "unknown endpoint /api/nowhere"
     );
 
     let wrong_method = handle(&context, request(Method::Delete, "/api/info", b""));
     assert_eq!(wrong_method.status(), 405);
     assert_eq!(
-        body_json(&wrong_method)["error"],
+        body_json(&wrong_method)["detail"],
         "method DELETE is not allowed on /api/info"
     );
     let static_post = handle(&context, request(Method::Post, "/index.html", b""));
@@ -144,7 +144,7 @@ fn the_api_routes_known_endpoints_and_refuses_the_rest() {
     let mcp = handle(&context, json_request("/mcp", b"{}"));
     assert_eq!(mcp.status(), 404);
     assert_eq!(
-        body_json(&mcp)["error"],
+        body_json(&mcp)["detail"],
         "the MCP endpoint is off: start the server with --mcp"
     );
 }
@@ -217,7 +217,7 @@ fn bodies_are_json_and_limited() {
     );
     assert_eq!(undeclared.status(), 413);
     assert_eq!(
-        body_json(&undeclared)["error"],
+        body_json(&undeclared)["detail"],
         format!("the body is larger than {MAX_BODY_BYTES} bytes")
     );
     // Malformed JSON, a body that is no object, a missing field: 400.
@@ -247,7 +247,7 @@ fn foreign_hosts_and_origins_are_refused() {
     );
     assert_eq!(rebinding.status(), 403);
     assert!(
-        body_json(&rebinding)["error"]
+        body_json(&rebinding)["detail"]
             .as_str()
             .unwrap()
             .starts_with("unknown Host: use http://127.0.0.1:8080/"),
@@ -260,7 +260,7 @@ fn foreign_hosts_and_origins_are_refused() {
     );
     assert_eq!(cross_site.status(), 403);
     assert_eq!(
-        body_json(&cross_site)["error"],
+        body_json(&cross_site)["detail"],
         "cross-origin request from http://evil.example refused"
     );
     let same_site = handle(
@@ -395,9 +395,10 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
         &layer,
         json_request("/api/layer/diff", br#"{"limit": 0}"#),
     ));
-    assert_eq!(bad["ok"], false, "{bad}");
+    assert_eq!(bad["status"], 400, "{bad}");
+    assert_eq!(bad["code"], 1000, "{bad}");
     assert!(
-        bad["error"]
+        bad["detail"]
             .as_str()
             .unwrap()
             .contains("limit must be a positive integer"),
@@ -406,7 +407,7 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
     let wrong_method = handle(&layer, request(Method::Get, "/api/layer/diff", b""));
     assert_eq!(wrong_method.status(), 405);
     assert_eq!(
-        body_json(&wrong_method)["error"],
+        body_json(&wrong_method)["detail"],
         "method GET is not allowed on /api/layer/diff"
     );
     let not_json = handle(
@@ -435,8 +436,10 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
 #[test]
 fn the_layer_reset_endpoint_discards_the_layers_changes() {
     let plain = context();
-    let refused = body_json(&handle(&plain, json_request("/api/layer/reset", b"{}")));
-    assert_eq!(refused["ok"], false, "{refused}");
+    let refused = handle(&plain, json_request("/api/layer/reset", b"{}"));
+    assert_eq!(refused.status(), 400);
+    let refused = body_json(&refused);
+    assert_eq!(refused["code"], 1000, "{refused}");
 
     let layer = layer_context();
     let written = handle(
@@ -729,7 +732,7 @@ fn the_hosts_hooks_add_fields_and_endpoints() {
     assert_eq!(body_json(&extra)["client"], "tab-x");
     let refused = handle(&context, request(Method::Post, "/api/extra", b""));
     assert_eq!(refused.status(), 405);
-    assert_eq!(body_json(&refused)["error"], "GET only");
+    assert_eq!(body_json(&refused)["detail"], "GET only");
     // An endpoint neither knows: 404.
     let unknown = handle(&context, request(Method::Get, "/api/other", b""));
     assert_eq!(unknown.status(), 404);
@@ -801,7 +804,7 @@ fn a_refusing_job_queue_answers_503_with_retry_after() {
     let busy = handle(&context, request(Method::Get, "/api/graph", b""));
     assert_eq!(busy.status(), 503);
     assert_eq!(header(&busy, "Retry-After"), Some("1"));
-    assert_eq!(body_json(&busy)["error"], "the queue is full");
+    assert_eq!(body_json(&busy)["detail"], "the queue is full");
     // The read-only serving mode: `serving` in `/api/info` (answered without the queue), and no
     // scheduled jobs.
     let info = handle(&context, request(Method::Get, "/api/info", b""));
