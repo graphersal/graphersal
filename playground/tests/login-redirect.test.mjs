@@ -42,7 +42,7 @@ function mockHost(routes, refusal) {
 }
 
 const problem = (login, detail = 'log in to open this database') =>
-  ({ type: 'about:blank', title: 'Unauthorized', status: 401, code: 2001, detail, details: { login } });
+  ({ type: 'about:blank', title: 'Not authenticated', status: 401, code: 2501, detail, details: { login } });
 const LOGIN = problem('/');
 
 test('loginTarget: a 401 naming a same-origin path, with the return path', () => {

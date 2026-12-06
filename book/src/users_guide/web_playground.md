@@ -500,7 +500,7 @@ A host that requires a login (for example a multi-database server serving the pl
 login page in the problem document's `details.login`:
 
 ```json
-{ "type": "...", "title": "Unauthorized", "status": 401, "code": 2001,
+{ "type": "...", "title": "Not authenticated", "status": 401, "code": 2501,
   "detail": "log in to open this database", "details": { "login": "/" } }
 ```
 
