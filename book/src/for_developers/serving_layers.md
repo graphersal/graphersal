@@ -455,7 +455,7 @@ apply. Saved queries are not tools of their own here: the agent runs them with
     renamed to "<current>"`; several renames before that call give one note from the first
     name to the current one.
   - **A real graph name** stays on that graph whatever the aliases do.
-- `list_graphs` answers `selected` (the session's name, or `null`) and `selectedGraph` (the
+- `list_graphs` answers `selected` (the session's name, or `null`) and `selected_graph` (the
   graph that name resolves to now, or `null`); `use_graph` answers `selected` (the name) and
   `graph` (its graph now).
 - **A new session starts empty.** After a reconnect, or when the endpoint forgot the session

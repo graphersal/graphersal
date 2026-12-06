@@ -22,24 +22,24 @@ test('the histogram leaves empty buckets out', () => {
 
 test('the model lists tools, saved queries, clients and the refusals that happened', () => {
   const model = mcpStatsModel({
-    startedAtMs: 1_700_000_000_000,
-    uptimeS: 61,
-    requests: { total: 12, withoutSession: 2, busy503: 1 },
+    started_at: '2023-11-14T22:13:20Z',
+    uptime_ms: 61_000,
+    requests: { total: 12, without_session: 2, busy503: 1 },
     methods: { initialize: 2, 'tools/call': 8, ping: 0 },
-    sessions: { initialized: 2, activeLast5Min: 2, activeIsEstimate: true },
-    refusals: { queueFull: 1, unknownSession: 0 },
-    latencyBucketsMs: BUCKETS,
-    tools: [{ name: 'gql', calls: 5, errors: 1, totalMs: 50, meanMs: 10, maxMs: 30.5, histogram: [0, 2, 3, 0, 0, 0], answerChars: 900 }],
-    savedQueries: [{ name: 'kb.symbol', calls: 3, errors: 0, totalMs: 3, meanMs: 1, maxMs: 2, histogram: [1, 2, 0, 0, 0, 0], answerChars: 30 }],
-    clients: [{ name: 'claude-code', version: '2.1', initialized: 2, requests: 10, toolCalls: 8 }],
-    clientsKept: 1,
-    clientsMax: 4096,
+    sessions: { initialized: 2, active_last_5_min: 2, active_is_estimate: true },
+    refusals: { queue_full: 1, unknown_session: 0 },
+    latency_buckets_ms: BUCKETS,
+    tools: [{ name: 'gql', calls: 5, errors: 1, total_us: 50000, mean_us: 10000, max_us: 30500, histogram: [0, 2, 3, 0, 0, 0], answer_chars: 900 }],
+    saved_queries: [{ name: 'kb.symbol', calls: 3, errors: 0, total_us: 3000, mean_us: 1000, max_us: 2000, histogram: [1, 2, 0, 0, 0, 0], answer_chars: 30 }],
+    clients: [{ name: 'claude-code', version: '2.1', initialized: 2, requests: 10, tool_calls: 8 }],
+    clients_kept: 1,
+    clients_max: 4096,
   });
   assert.equal(model.summary.length, 3);
   assert.match(model.summary[0].text, /\(1 min 1 s\)$/);
   assert.equal(model.summary[1].text, '12 (1 answered 503 busy)');
   assert.equal(model.summary[2].text, '2 initialized, about 2 active in the last 5 min');
-  assert.deepEqual(model.refusals, [{ name: 'queueFull', count: 1 }]);
+  assert.deepEqual(model.refusals, [{ name: 'queue_full', count: 1 }]);
   assert.deepEqual(model.methods, [{ name: 'initialize', count: 2 }, { name: 'tools/call', count: 8 }]);
   assert.deepEqual(model.tools[0], { name: 'gql', calls: 5, errors: 1, mean: '10.0 ms', max: '30.5 ms', chars: 900, histogram: '<10 ms: 2 · <100 ms: 3' });
   assert.equal(model.savedQueries[0].name, 'kb.symbol');
@@ -48,7 +48,7 @@ test('the model lists tools, saved queries, clients and the refusals that happen
 
 test('no answer, no model; a full client book is said', () => {
   assert.equal(mcpStatsModel(null), null);
-  const model = mcpStatsModel({ clientsKept: 4096, clientsMax: 4096 });
+  const model = mcpStatsModel({ clients_kept: 4096, clients_max: 4096 });
   assert.equal(model.summary[3].text, 'the 4096 most recent client names are kept');
   assert.deepEqual(model.tools, []);
 });

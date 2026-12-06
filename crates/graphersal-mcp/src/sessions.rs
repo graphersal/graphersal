@@ -829,7 +829,7 @@ impl ClientNames {
         self.names.len()
     }
 
-    /// The clients as `[{name, version, initialized, requests, toolCalls}]`, most requests
+    /// The clients as `[{name, version, initialized, requests, tool_calls}]`, most requests
     /// first.
     pub(crate) fn to_json(&self) -> Vec<Value> {
         let mut entries: Vec<&ClientEntry> = self.names.values().collect();
@@ -847,7 +847,7 @@ impl ClientNames {
                     "version": entry.client["version"],
                     "initialized": entry.initialized.load(Ordering::Relaxed),
                     "requests": entry.requests.load(Ordering::Relaxed),
-                    "toolCalls": entry.tool_calls.load(Ordering::Relaxed),
+                    "tool_calls": entry.tool_calls.load(Ordering::Relaxed),
                 })
             })
             .collect()

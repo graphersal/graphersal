@@ -2714,7 +2714,7 @@ fn mcp_lifecycle_tools_resources_and_the_change_feed() {
     ]);
     let port = server.port;
     let info = get(port, "/api/info").json();
-    assert_eq!(info["mcp"]["readOnly"], false, "{info}");
+    assert_eq!(info["mcp"]["read_only"], false, "{info}");
     assert_eq!(info["mcp"]["client"], Value::Null, "{info}");
     assert_eq!(changes(port)["version"], 0);
 
@@ -2840,7 +2840,7 @@ fn mcp_lifecycle_tools_resources_and_the_change_feed() {
     let (error, text) = mcp.call("statistics", serde_json::json!({}));
     assert!(!error && text.contains("limits"), "{text}");
     let (error, text) = mcp.call("graph_info", serde_json::json!({}));
-    assert!(!error && text.contains("\"mcpReadOnly\":false"), "{text}");
+    assert!(!error && text.contains("\"mcp_read_only\":false"), "{text}");
 
     // Unknown tools and methods are JSON-RPC errors.
     let unknown = mcp.rpc(
@@ -3025,7 +3025,7 @@ fn mcp_read_only_token_and_off() {
     let wrong = mcp_post(port, &["Authorization: Bearer nope".to_string()], ping);
     assert_eq!(wrong.status, 401);
     let mut mcp = McpClient::connect(port, &["Authorization: Bearer s3cret"]);
-    assert_eq!(get(port, "/api/info").json()["mcp"]["readOnly"], true);
+    assert_eq!(get(port, "/api/info").json()["mcp"]["read_only"], true);
 
     let names = mcp.tool_names();
     assert!(names.iter().any(|n| n == "query"), "{names:?}");
@@ -4671,7 +4671,7 @@ fn backups_over_http_and_damage_found_while_served() {
     let mut mcp = McpClient::connect(port, &[]);
     let (error, text) = mcp.call("graph_info", serde_json::json!({}));
     assert!(
-        !error && text.contains("damageFound") && text.contains("\"frozen\":true"),
+        !error && text.contains("damage_found") && text.contains("\"frozen\":true"),
         "{text}"
     );
     // Saved from memory, restored: the live graph.
@@ -6732,7 +6732,7 @@ fn mcp_answers_are_compact_and_cut_at_whole_results() {
     let (error, info) = mcp.call("graph_info", serde_json::json!({}));
     assert!(!error, "{info}");
     assert!(!info.contains('\n'), "compact: {info}");
-    assert_eq!(answer_json(&info)["answerLimitChars"], 5000, "{info}");
+    assert_eq!(answer_json(&info)["answer_limit_chars"], 5000, "{info}");
 
     let script = r#"g.v().has_label("item").order().by("n").project("n", "pad").by("n").by("pad")"#;
     let (error, text) = mcp.call(
@@ -7804,7 +7804,7 @@ fn a_read_only_server_refuses_every_write_and_writes_nothing() {
     let info = get(port, "/api/info").json();
     assert_eq!(info["readOnly"], true, "{info}");
     assert_eq!(info["store"], Value::Null, "{info}");
-    assert_eq!(info["mcp"]["readOnly"], true, "{info}");
+    assert_eq!(info["mcp"]["read_only"], true, "{info}");
     let read = execute(port, r#"g.v().values("name").to_list()"#);
     assert_eq!(read["ok"], true, "{read}");
     let write = execute(port, r#"g.add_v("person").iterate()"#);
@@ -8822,25 +8822,25 @@ mod mcp_usage_statistics {
         // The tool is not offered without a configuration naming it.
         assert!(!agent.tool_names().contains(&"usage_statistics".to_string()));
         let stats = stats(port);
-        assert_eq!(stats["readOnly"], false);
-        assert_eq!(stats["statelessSessions"], false);
+        assert_eq!(stats["read_only"], false);
+        assert_eq!(stats["stateless_sessions"], false);
         assert_eq!(stats["sessions"]["initialized"], 1, "{stats}");
-        assert_eq!(stats["sessions"]["activeLast5Min"], 1);
+        assert_eq!(stats["sessions"]["active_last_5_min"], 1);
         assert_eq!(stats["methods"]["tools/call"], 3);
         assert_eq!(stats["methods"]["(notification)"], 1);
-        assert_eq!(stats["refusals"]["unknownSession"], 1);
+        assert_eq!(stats["refusals"]["unknown_session"], 1);
         assert_eq!(row(&stats["tools"], "query")["errors"], 0);
         assert_eq!(row(&stats["tools"], "gql")["errors"], 1);
-        assert_eq!(row(&stats["savedQueries"], "nope")["errors"], 1);
+        assert_eq!(row(&stats["saved_queries"], "nope")["errors"], 1);
         let client = row(&stats["clients"], "test-agent");
-        assert_eq!(client["toolCalls"], 3);
+        assert_eq!(client["tool_calls"], 3);
         assert_eq!(client["version"], "9");
         assert!(stats["note"].as_str().unwrap().contains("memory only"));
         // `/api/info` keeps its MCP status as it was.
         let info = get(port, "/api/info").json();
         assert_eq!(
             info["mcp"],
-            json!({"endpoint": "/mcp", "readOnly": false,
+            json!({"endpoint": "/mcp", "read_only": false,
                 "client": {"name": "test-agent", "version": "9"}})
         );
     }
@@ -8914,12 +8914,12 @@ mod mcp_usage_statistics {
         );
         assert_eq!(refused.status, 503, "{}", refused.body);
         let stats = stats(port);
-        assert_eq!(stats["readOnly"], true);
-        assert_eq!(stats["statelessSessions"], true);
-        assert_eq!(stats["refusals"]["queueFull"], 1, "{stats}");
+        assert_eq!(stats["read_only"], true);
+        assert_eq!(stats["stateless_sessions"], true);
+        assert_eq!(stats["refusals"]["queue_full"], 1, "{stats}");
         assert_eq!(stats["requests"]["busy503"], 1);
         assert_eq!(row(&stats["tools"], "statistics")["errors"], 1);
-        assert_eq!(row(&stats["clients"], "test-agent")["toolCalls"], 1);
+        assert_eq!(row(&stats["clients"], "test-agent")["tool_calls"], 1);
         let cancel = request(
             port,
             "POST",

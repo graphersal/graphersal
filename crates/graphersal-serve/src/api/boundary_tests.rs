@@ -868,7 +868,7 @@ fn the_mcp_endpoint_answers_through_the_boundary() {
     assert!(text.contains('6'), "{text}");
     // `/api/info` names the endpoint, read-only.
     let info = handle(&context, request(Method::Get, "/api/info", b""));
-    assert_eq!(body_json(&info)["mcp"]["readOnly"], true);
+    assert_eq!(body_json(&info)["mcp"]["read_only"], true);
 }
 
 /// Every error answer is an RFC 9457 problem document (stage A of the API fix): media type

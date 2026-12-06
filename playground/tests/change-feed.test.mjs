@@ -77,11 +77,11 @@ test('client ids are distinct; the MCP badge names the agent', () => {
   assert.notEqual(newClientId(), newClientId());
   assert.match(newClientId(), /^tab-/);
   assert.equal(mcpBadgeTitle(null, 'h'), '');
-  const t = mcpBadgeTitle({ endpoint: '/mcp', readOnly: true, client: { name: 'claude-code', version: '2.1' } }, '127.0.0.1:9000');
+  const t = mcpBadgeTitle({ endpoint: '/mcp', read_only: true, client: { name: 'claude-code', version: '2.1' } }, '127.0.0.1:9000');
   assert.match(t, /http:\/\/127\.0\.0\.1:9000\/mcp/);
   assert.match(t, /read-only/);
   assert.match(t, /claude-code 2\.1/);
-  assert.match(mcpBadgeTitle({ endpoint: '/mcp', readOnly: false, client: null }, 'h'), /no agent connected/);
+  assert.match(mcpBadgeTitle({ endpoint: '/mcp', read_only: false, client: null }, 'h'), /no agent connected/);
 });
 
 test('the HTTP engine names its page on every request and reads the change feed', async () => {
@@ -90,7 +90,7 @@ test('the HTTP engine names its page on every request and reads the change feed'
     calls.push({ path: new URL(url).pathname, init });
     return { ok: true, status: 200, text: async () => JSON.stringify({ version: 2, commitSeq: 5, recent: [], view: null, mcp: null }) };
   };
-  const info = { ...HOST, version: '0.1.0', mcp: { endpoint: '/mcp', readOnly: false, client: null } };
+  const info = { ...HOST, version: '0.1.0', mcp: { endpoint: '/mcp', read_only: false, client: null } };
   const engine = new HttpEngine(info, { base: 'http://127.0.0.1:8080/', fetch, clientId: 'tab-x' });
   assert.equal((await engine.info()).mcp.endpoint, '/mcp');
   const answer = await engine.changes();
