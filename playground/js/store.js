@@ -881,8 +881,8 @@ export async function saveToSource() {
   try {
     const saved = await state.engine.saveToSource();
     const warnings = saved.warnings || [];
-    const what = saved.schemaPath
-      ? `Saved to ${saved.path} and the schema to ${saved.schemaPath}.`
+    const what = saved.schema_path
+      ? `Saved to ${saved.path} and the schema to ${saved.schema_path}.`
       : `Saved to ${saved.path}.`;
     if (warnings.length) toast(`${what} Caveat: ${warnings.join(' ')}`, 'info', 12000);
     else toast(what, 'info', 6000);
@@ -968,14 +968,14 @@ async function applyChanges(answer) {
   const flipped = infoAfterChanges(state.engineInfo, answer);
   if (flipped) {
     state.engineInfo = flipped;
-    if (state.engine.serverInfo) state.engine.serverInfo = { ...state.engine.serverInfo, readOnly: flipped.readOnly };
+    if (state.engine.serverInfo) state.engine.serverInfo = { ...state.engine.serverInfo, read_only: flipped.readOnly };
   }
   if (state.engineInfo && JSON.stringify(state.engineInfo.mcp || null) !== JSON.stringify(answer.mcp || null)) {
     state.engineInfo = { ...state.engineInfo, mcp: answer.mcp || null };
   }
   // Damage found on disk while the store is open (a backup, a checkpoint, verify): the banner.
-  if (state.engineInfo && JSON.stringify(state.engineInfo.damageFound || null) !== JSON.stringify(answer.damageFound || null)) {
-    state.engineInfo = { ...state.engineInfo, damageFound: answer.damageFound || null };
+  if (state.engineInfo && JSON.stringify(state.engineInfo.damageFound || null) !== JSON.stringify(answer.damage_found || null)) {
+    state.engineInfo = { ...state.engineInfo, damageFound: answer.damage_found || null };
     state.storeVersion++;
   }
   const seen = readChanges(answer, knownVersion, state.engine.clientId);

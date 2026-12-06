@@ -2613,9 +2613,9 @@ fn restore_json(report: &RestoreBlobsReport) -> String {
         "referenced": report.referenced,
         "wanted": list(&report.wanted),
         "restored": list(&report.restored),
-        "bytesRestored": report.bytes_restored,
-        "notFound": list(&report.not_found),
-        "damagedInSource": list(&report.damaged_in_source),
+        "bytes_restored": report.bytes_restored,
+        "not_found": list(&report.not_found),
+        "damaged_in_source": list(&report.damaged_in_source),
         "complete": report.is_complete(),
     })
     .to_string()

@@ -175,7 +175,7 @@ fn a_run_observer_sees_every_run_and_cancels_one() {
     server.ready(context).expect("ready once");
     // A script longer than the head the observer is shown.
     let script = format!("{ENDLESS} // {}", "x".repeat(300));
-    let body = json!({ "script": script, "runId": 1 }).to_string();
+    let body = json!({ "script": script, "run_id": 1 }).to_string();
     let running = {
         let server = server.clone();
         std::thread::spawn(move || {
@@ -379,7 +379,7 @@ fn extra_routes_answer_the_endpoints_the_core_does_not_know() {
     assert_eq!(body_json(&hello)["hello"], "host");
     // The core's endpoints stay the core's; the rest is the core's 404.
     assert_eq!(
-        body_json(&server.handle(get("/api/info")))["server"],
+        body_json(&server.handle(get("/api/info")))["server"]["name"],
         crate::DEFAULT_SERVER_NAME
     );
     let unknown = server.handle(get("/api/v1/goodbye"));
@@ -601,7 +601,7 @@ fn a_host_queue_is_the_executor_policy() {
     assert_eq!(queue.submitted.load(Ordering::SeqCst), 1);
     let info = body_json(&server.handle(get("/api/info")));
     assert_eq!(info["serving"]["submitted"], 1);
-    assert_eq!(info["memoryTracked"], true);
+    assert_eq!(info["memory_tracked"], true);
     let jobs = server.handle(post("/api/v1/jobs/run", br#"{"name": "checkpoint"}"#));
     assert_eq!(jobs.status(), 409);
     assert_eq!(body_json(&jobs)["detail"], "no scheduled jobs on this host");
@@ -611,7 +611,7 @@ fn a_host_queue_is_the_executor_policy() {
     let plain = Context::builder(session_on("modern"), check()).build();
     let info = body_json(&crate::handle(&plain, get("/api/info")));
     assert_eq!(info.get("serving"), None);
-    assert_eq!(info["memoryTracked"], false);
+    assert_eq!(info["memory_tracked"], false);
     let quiet = Context::builder(Runner::Queue(Arc::new(Quiet)), check()).build();
     let refused = crate::handle(&quiet, post("/api/v1/jobs/drop", br#"{"name": "x"}"#));
     assert_eq!(refused.status(), 409);
@@ -1204,7 +1204,7 @@ fn a_host_serves_its_profile_files_first_and_the_core_the_rest() {
     let check = check();
     // The profile reaches the page through /api/info.
     let info = host_with_profile_files(&server, &check, get("/api/info"));
-    assert_eq!(body_json(&info)["uiProfile"], profile);
+    assert_eq!(body_json(&info)["ui_profile"], profile);
     // The host's own module.
     let module = host_with_profile_files(&server, &check, get("/memory/overview.js"));
     assert_eq!(module.status(), 200);

@@ -6,27 +6,27 @@ import assert from 'node:assert/strict';
 import { readChanges, createPoller, newClientId, mcpBadgeTitle } from '../js/change-feed.js';
 import { HttpEngine } from '../js/engine/http-engine.js';
 
-const HOST = { protocol: 'graphersal/1', server: 'graphersal-dev' };
+const HOST = { api: 'graphersal-database/1', server: { name: 'graphersal-dev' } };
 
-const feed = (version, commitSeq, recent) => ({ version, commitSeq, recent });
+const feed = (version, commitSeq, recent) => ({ version, commit_seq: commitSeq, recent });
 
 test('readChanges: the first answer is the baseline, never external', () => {
-  assert.deepEqual(readChanges(feed(5, 9, [{ version: 5, by: 'mcp', commitSeq: 9 }]), null, 'me'),
+  assert.deepEqual(readChanges(feed(5, 9, [{ version: 5, by: 'mcp', commit_seq: 9 }]), null, 'me'),
     { version: 5, commitSeq: 9, changed: false, external: false });
   assert.deepEqual(readChanges(feed(5, 9, []), 5, 'me'), { version: 5, commitSeq: 9, changed: false, external: false });
 });
 
 test('readChanges: own changes are not external, others and gaps are', () => {
-  const own = feed(3, 3, [{ version: 2, by: 'me', commitSeq: 2 }, { version: 3, by: 'me', commitSeq: 3 }]);
+  const own = feed(3, 3, [{ version: 2, by: 'me', commit_seq: 2 }, { version: 3, by: 'me', commit_seq: 3 }]);
   assert.equal(readChanges(own, 1, 'me').external, false);
   assert.equal(readChanges(own, 1, 'me').changed, true);
-  const mixed = feed(3, 3, [{ version: 2, by: 'mcp', commitSeq: 2 }, { version: 3, by: 'me', commitSeq: 3 }]);
+  const mixed = feed(3, 3, [{ version: 2, by: 'mcp', commit_seq: 2 }, { version: 3, by: 'me', commit_seq: 3 }]);
   assert.equal(readChanges(mixed, 1, 'me').external, true, 'an agent changed it before my own change');
   assert.equal(readChanges(mixed, 2, 'me').external, false, 'only my change is new');
-  const other = feed(4, 7, [{ version: 4, by: 'tab-2', commitSeq: 7 }]);
+  const other = feed(4, 7, [{ version: 4, by: 'tab-2', commit_seq: 7 }]);
   assert.deepEqual(readChanges(other, 3, 'me'), { version: 4, commitSeq: 7, changed: true, external: true });
   // More changes than the feed lists: some are unknown, so reload.
-  const gap = feed(40, 40, [{ version: 40, by: 'me', commitSeq: 40 }]);
+  const gap = feed(40, 40, [{ version: 40, by: 'me', commit_seq: 40 }]);
   assert.equal(readChanges(gap, 1, 'me').external, true);
   // A restarted server counts from 0 again.
   assert.equal(readChanges(feed(0, 0, []), 12, 'me').external, true);
@@ -88,13 +88,13 @@ test('the HTTP engine names its page on every request and reads the change feed'
   const calls = [];
   const fetch = async (url, init = {}) => {
     calls.push({ path: new URL(url).pathname, init });
-    return { ok: true, status: 200, text: async () => JSON.stringify({ version: 2, commitSeq: 5, recent: [], view: null, mcp: null }) };
+    return { ok: true, status: 200, text: async () => JSON.stringify({ version: 2, commit_seq: 5, recent: [], view: null, mcp: null }) };
   };
   const info = { ...HOST, version: '0.1.0', mcp: { endpoint: '/mcp', read_only: false, client: null } };
   const engine = new HttpEngine(info, { base: 'http://127.0.0.1:8080/', fetch, clientId: 'tab-x' });
   assert.equal((await engine.info()).mcp.endpoint, '/mcp');
   const answer = await engine.changes();
-  assert.equal(answer.commitSeq, 5);
+  assert.equal(answer.commit_seq, 5);
   assert.equal(calls[0].path, '/api/v1/changes');
   assert.equal(calls[0].init.headers['X-Graphersal-Client'], 'tab-x');
   await engine.execute('1', {});

@@ -311,21 +311,21 @@ impl Pool {
         }
     }
 
-    /// `{workers, queue, queueTimeoutS, maxInflightPerClient, running, queued, refused: {..}}`
+    /// `{workers, queue, queue_timeout_ms, max_inflight_per_client, running, queued, refused: {..}}`
     /// for `GET /api/info`.
     pub(super) fn status(&self) -> Value {
         let state = self.lock();
         json!({
             "workers": self.config.workers,
             "queue": self.config.queue,
-            "queueTimeoutS": self.config.queue_timeout.as_secs(),
-            "maxInflightPerClient": self.config.max_inflight_per_client,
+            "queue_timeout_ms": u64::try_from(self.config.queue_timeout.as_millis()).unwrap_or(u64::MAX),
+            "max_inflight_per_client": self.config.max_inflight_per_client,
             "running": state.running.len(),
             "queued": state.queue.len(),
             "refused": {
-                "queueFull": state.refused[0],
+                "queue_full": state.refused[0],
                 "expired": state.refused[1],
-                "clientBusy": state.refused[2],
+                "client_busy": state.refused[2],
                 "stopping": state.refused[3],
             },
         })
@@ -433,7 +433,7 @@ mod tests {
         wait_until(&pool, |state| state.queue.len() == 1);
         // The worker runs "a", "b" waits: the queue of one is full.
         assert_eq!(pool.run("c", quick(&ran)), Err(Refused::QueueFull));
-        assert_eq!(pool.status()["refused"]["queueFull"], 1);
+        assert_eq!(pool.status()["refused"]["queue_full"], 1);
         drop(release);
         assert_eq!(busy.join().unwrap(), Ok(()));
         assert_eq!(queued.join().unwrap(), Ok(()));

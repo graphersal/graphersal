@@ -94,8 +94,11 @@ fn the_api_routes_known_endpoints_and_refuses_the_rest() {
     let context = context();
     let info = handle(&context, request(Method::Get, "/api/info", b""));
     assert_eq!(info.status(), 200);
-    assert_eq!(body_json(&info)["server"], crate::DEFAULT_SERVER_NAME);
-    assert_eq!(body_json(&info)["readOnly"], false);
+    assert_eq!(
+        body_json(&info)["server"]["name"],
+        crate::DEFAULT_SERVER_NAME
+    );
+    assert_eq!(body_json(&info)["read_only"], false);
     assert_eq!(body_json(&info)["mcp"], Value::Null);
     assert_eq!(
         header(&info, "Content-Type"),
@@ -480,7 +483,7 @@ fn a_cancel_reaches_only_the_clients_own_run() {
     const ENDLESS: &str = "g.inject(1).repeat(__.identity()).times(100000000).count().next()";
     let runs = Arc::new(Runs::default());
     let context = context_with(runs.clone(), None);
-    let body = json!({ "script": ENDLESS, "runId": 1 }).to_string();
+    let body = json!({ "script": ENDLESS, "run_id": 1 }).to_string();
     let running = {
         let context = context.clone();
         std::thread::spawn(move || {
@@ -495,19 +498,19 @@ fn a_cancel_reaches_only_the_clients_own_run() {
     // Another client's Stop and another run id of the same client reach nothing.
     let other = handle(
         &context,
-        json_request("/api/v1/cancel", br#"{"runId": 1}"#)
+        json_request("/api/v1/cancel", br#"{"run_id": 1}"#)
             .with_header("X-Graphersal-Client", "tab-b"),
     );
     assert_eq!(body_json(&other)["cancelled"], false);
     let wrong_id = handle(
         &context,
-        json_request("/api/v1/cancel", br#"{"runId": 2}"#)
+        json_request("/api/v1/cancel", br#"{"run_id": 2}"#)
             .with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(body_json(&wrong_id)["cancelled"], false);
     let own = handle(
         &context,
-        json_request("/api/v1/cancel", br#"{"runId": 1}"#)
+        json_request("/api/v1/cancel", br#"{"run_id": 1}"#)
             .with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(body_json(&own)["cancelled"], true);
@@ -522,10 +525,10 @@ fn a_cancel_reaches_only_the_clients_own_run() {
         request(Method::Post, "/api/v1/cancel", b"").with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(body_json(&stop)["cancelled"], false);
-    // A runId that is not an integer is refused.
+    // A run_id that is not an integer is refused.
     let bad = handle(
         &context,
-        json_request("/api/v1/cancel", br#"{"runId": "7"}"#),
+        json_request("/api/v1/cancel", br#"{"run_id": "7"}"#),
     );
     assert_eq!(bad.status(), 400);
 }
@@ -560,7 +563,7 @@ fn as_user<'a>(request: Request<'a>, user: Option<&str>, tab: &str) -> Request<'
     }
 }
 
-/// Starts the endless query `runId` `r1` of `user` from the page `tab` on its own thread.
+/// Starts the endless query `run_id` `r1` of `user` from the page `tab` on its own thread.
 fn start_endless(
     context: &Arc<Context>,
     user: Option<&'static str>,
@@ -569,7 +572,7 @@ fn start_endless(
     const ENDLESS: &str = "g.inject(1).repeat(__.identity()).times(100000000).count().next()";
     let context = context.clone();
     std::thread::spawn(move || {
-        let body = json!({ "script": ENDLESS, "runId": 1 }).to_string();
+        let body = json!({ "script": ENDLESS, "run_id": 1 }).to_string();
         handle(
             &context,
             as_user(json_request("/api/ui/execute", body.as_bytes()), user, tab),
@@ -580,7 +583,7 @@ fn start_endless(
 /// `POST /api/v1/cancel` of `user` from the page `tab`: the run `r1`, or every run of the page.
 fn cancel_as(context: &Arc<Context>, user: Option<&str>, tab: &str, run_id: bool) -> Value {
     let request = if run_id {
-        json_request("/api/v1/cancel", br#"{"runId": 1}"#)
+        json_request("/api/v1/cancel", br#"{"run_id": 1}"#)
     } else {
         request(Method::Post, "/api/v1/cancel", b"")
     };
@@ -609,7 +612,7 @@ fn a_cancel_reaches_only_runs_of_the_same_identity() {
     assert!(text.contains("cancel"), "{text}");
     wait_for_runs(&runs, 0);
 
-    // The same identity from the page without a runId (Stop of every run of the page).
+    // The same identity from the page without a run_id (Stop of every run of the page).
     let running = start_endless(&context, Some("alice"), "tab");
     wait_for_runs(&runs, 1);
     assert_eq!(cancel_as(&context, Some("alice"), "tab", false), true);
@@ -746,7 +749,7 @@ fn the_hosts_hooks_add_fields_and_endpoints() {
 fn the_ui_profile_is_answered_in_the_info_only_when_set() {
     // Without one the field is absent (the UI shows its built-in `full` profile).
     let info = body_json(&handle(&context(), request(Method::Get, "/api/info", b"")));
-    assert!(info.get("uiProfile").is_none(), "{info}");
+    assert!(info.get("ui_profile").is_none(), "{info}");
     // A name and an object pass through unchanged (the UI validates them).
     for profile in [
         json!("demo"),
@@ -758,8 +761,8 @@ fn the_ui_profile_is_answered_in_the_info_only_when_set() {
             .ui_profile(profile.clone())
             .build();
         let info = body_json(&handle(&context, request(Method::Get, "/api/info", b"")));
-        assert_eq!(info["uiProfile"], profile);
-        assert_eq!(info["server"], crate::DEFAULT_SERVER_NAME);
+        assert_eq!(info["ui_profile"], profile);
+        assert_eq!(info["server"]["name"], crate::DEFAULT_SERVER_NAME);
     }
 }
 
@@ -767,10 +770,10 @@ fn the_ui_profile_is_answered_in_the_info_only_when_set() {
 fn every_info_names_the_protocol_and_the_host_sets_its_name_and_dev() {
     // The default: the protocol marker, the default host name, not a development server.
     let info = body_json(&handle(&context(), request(Method::Get, "/api/info", b"")));
-    assert_eq!(info["protocol"], crate::PROTOCOL);
-    assert_eq!(info["protocol"], "graphersal/1");
-    assert_eq!(info["server"], "graphersal-dev");
-    assert_eq!(info["server"], crate::DEFAULT_SERVER_NAME);
+    assert_eq!(info["api"], crate::API);
+    assert_eq!(info["api"], "graphersal-database/1");
+    assert_eq!(info["server"]["name"], "graphersal-dev");
+    assert_eq!(info["server"]["name"], crate::DEFAULT_SERVER_NAME);
     assert_eq!(info["dev"], false);
     // A host names itself and says it is a development server; the protocol stays.
     let context = Context::builder(session_runner(), check())
@@ -778,15 +781,15 @@ fn every_info_names_the_protocol_and_the_host_sets_its_name_and_dev() {
         .dev(true)
         .build();
     let info = body_json(&handle(&context, request(Method::Get, "/api/info", b"")));
-    assert_eq!(info["protocol"], crate::PROTOCOL);
-    assert_eq!(info["server"], "graphersal-server");
+    assert_eq!(info["api"], crate::API);
+    assert_eq!(info["server"]["name"], "graphersal-server");
     assert_eq!(info["dev"], true);
     // A mounted context answers the marker as well.
     let context = Context::builder(session_runner(), check())
         .mount_path(Some("/db/acme".into()))
         .build();
     let info = body_json(&handle(&context, request(Method::Get, "/api/info", b"")));
-    assert_eq!(info["protocol"], crate::PROTOCOL);
+    assert_eq!(info["api"], crate::API);
 }
 
 /// A queue that refuses every job (the read-only serving mode's pool when full).
@@ -968,7 +971,7 @@ fn every_error_answer_is_a_problem_document() {
         ),
         (
             &plain,
-            json_request("/api/v1/cancel", b"{\"runId\": \"7\"}"),
+            json_request("/api/v1/cancel", b"{\"run_id\": \"7\"}"),
             codes::INVALID_RUN_ID,
         ),
         (
@@ -1051,4 +1054,159 @@ fn field_errors_are_details_errors() {
             .all(|e| e["field"].is_string() && e["message"].is_string()),
         "{body}"
     );
+}
+
+#[test]
+fn info_is_the_discovery_answer() {
+    let info = body_json(&handle(&context(), request(Method::Get, "/api/info", b"")));
+    assert_eq!(info["api"], "graphersal-database/1");
+    assert_eq!(info["api_version"], crate::API_VERSION);
+    assert_eq!(info["engine_version"], crate::VERSION);
+    assert_eq!(info["server"]["name"], crate::DEFAULT_SERVER_NAME);
+    assert_eq!(info["server"]["version"], crate::VERSION);
+    for gone in ["protocol", "unstable", "name", "version"] {
+        assert!(info.get(gone).is_none(), "{gone} is gone: {info}");
+    }
+    // Only what this context offers: no store, no MCP, no run administration.
+    let capabilities: Vec<&str> = info["capabilities"]
+        .as_array()
+        .expect("capabilities")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    for offered in [
+        "gql",
+        "gremlin",
+        "saved_queries",
+        "schema",
+        "cancel",
+        "if_match",
+    ] {
+        assert!(
+            capabilities.contains(&offered),
+            "{offered}: {capabilities:?}"
+        );
+    }
+    for absent in ["store", "mcp", "admin_runs"] {
+        assert!(
+            !capabilities.contains(&absent),
+            "{absent}: {capabilities:?}"
+        );
+    }
+    let with_admin = Context::builder(session_runner(), check())
+        .admin_runs(None)
+        .build();
+    let info = body_json(&handle(&with_admin, request(Method::Get, "/api/info", b"")));
+    assert!(
+        info["capabilities"].to_string().contains("admin_runs"),
+        "{info}"
+    );
+}
+
+#[test]
+fn the_host_sets_its_version_and_hides_versions_only_when_it_says_so() {
+    let context = Context::builder(session_runner(), check())
+        .server_name("graphersal-server")
+        .server_version("9.9.9")
+        .build();
+    let info = body_json(&handle(&context, request(Method::Get, "/api/info", b"")));
+    assert_eq!(
+        info["server"],
+        json!({"name": "graphersal-server", "version": "9.9.9"})
+    );
+    assert_eq!(info["engine_version"], crate::VERSION);
+    // Per request (an anonymous caller of a host that shows versions to signed-in callers).
+    let mut hidden = request(Method::Get, "/api/info", b"");
+    hidden.mark_hide_versions();
+    let info = body_json(&handle(&context, hidden));
+    assert_eq!(info["server"], json!({"name": "graphersal-server"}));
+    assert!(info.get("engine_version").is_none(), "{info}");
+    // The mark is per request: the next one shows them again.
+    let info = body_json(&handle(&context, request(Method::Get, "/api/info", b"")));
+    assert_eq!(info["server"]["version"], "9.9.9");
+    // Statically for the whole context.
+    let context = Context::builder(session_runner(), check())
+        .hide_versions(true)
+        .build();
+    let info = body_json(&handle(&context, request(Method::Get, "/api/info", b"")));
+    assert_eq!(info["server"], json!({"name": crate::DEFAULT_SERVER_NAME}));
+    assert!(info.get("engine_version").is_none(), "{info}");
+    assert_eq!(info["api"], "graphersal-database/1");
+}
+
+#[test]
+fn read_only_is_this_request_and_database_read_only_is_the_mode() {
+    let context = Context::builder(session_runner(), check()).build();
+    let info = body_json(&handle(&context, request(Method::Get, "/api/info", b"")));
+    assert_eq!(info["read_only"], false);
+    assert_eq!(info["database_read_only"], false);
+    let mut marked = request(Method::Get, "/api/info", b"");
+    marked.mark_read_only();
+    let info = body_json(&handle(&context, marked));
+    assert_eq!(info["read_only"], true);
+    assert_eq!(info["database_read_only"], false, "{info}");
+    let read_only = Context::builder(session_runner(), check())
+        .read_only(true)
+        .build();
+    let info = body_json(&handle(&read_only, request(Method::Get, "/api/info", b"")));
+    assert_eq!(info["read_only"], true);
+    assert_eq!(info["database_read_only"], true);
+}
+
+#[test]
+fn the_change_feed_names_no_client_for_an_anonymous_change() {
+    let context = context();
+    let write = json_request(
+        "/api/v1/gremlin",
+        br#"{"query": "g.add_v(\"x\").iterate()"}"#,
+    );
+    assert_eq!(handle(&context, write).status(), 200);
+    let feed = body_json(&handle(
+        &context,
+        request(Method::Get, "/api/v1/changes", b""),
+    ));
+    assert!(feed["commit_seq"].is_u64(), "{feed}");
+    let recent = feed["recent"].as_array().expect("recent");
+    assert!(!recent.is_empty(), "{feed}");
+    assert_eq!(recent[0]["by"], Value::Null, "{feed}");
+    assert!(recent[0]["commit_seq"].is_u64(), "{feed}");
+    assert!(feed.get("commitSeq").is_none() && feed.get("readOnly").is_none());
+}
+
+#[test]
+fn cancel_refuses_an_unknown_body_key_and_cancels_nothing() {
+    const ENDLESS: &str = "g.inject(1).repeat(__.identity()).times(100000000).count().next()";
+    let runs = Arc::new(Runs::default());
+    let context = context_with(runs.clone(), None);
+    let body = json!({ "script": ENDLESS, "run_id": 1 }).to_string();
+    let running = {
+        let context = context.clone();
+        std::thread::spawn(move || {
+            handle(
+                &context,
+                json_request("/api/ui/execute", body.as_bytes())
+                    .with_header("X-Graphersal-Client", "tab-a"),
+            )
+        })
+    };
+    wait_for_runs(&runs, 1);
+    // An old client's camelCase key is a 400 (0004), never "cancel every run of the client".
+    let old = handle(
+        &context,
+        json_request("/api/v1/cancel", br#"{"runId": 1}"#)
+            .with_header("X-Graphersal-Client", "tab-a"),
+    );
+    assert_eq!(old.status(), 400);
+    let problem = body_json(&old);
+    assert_eq!(problem["code"], 4, "{problem}");
+    assert_eq!(problem["details"]["field"], "runId", "{problem}");
+    assert_eq!(runs.list().unwrap().len(), 1, "the run is still there");
+    // Now stop it properly.
+    let own = handle(
+        &context,
+        json_request("/api/v1/cancel", br#"{"run_id": 1}"#)
+            .with_header("X-Graphersal-Client", "tab-a"),
+    );
+    assert_eq!(body_json(&own)["cancelled"], true);
+    running.join().unwrap();
 }

@@ -4,7 +4,7 @@
     "title": "Graphersal HTTP API v1: database management",
     "version": "0.11.1",
     "summary": "Schema writes and checks, catalog (saved queries, compression, indexes), jobs, store, memory, workload, advisor, export, run administration.",
-    "description": "**Public, versioned.** The public management part of the HTTP API of a Graphersal server: schema writes and checks, the catalog (saved query definitions, compression rules, property indexes, export/load), scheduled jobs, the Store (checkpoints, marks, views, forks, rollback, attic, backups, compaction), memory and workload reports, the storage advisor, export and save, layers, the system journal, the run administration and the MCP statistics. Data access (queries, profiling, reads) is described in `openapi.json`.\n\nThe HTTP API is versioned in its path: the public endpoints are served under `/api/v1/` (this file and `openapi-admin.json`), the endpoints of Graphersal's own UI under `/api/ui/` (`openapi-ui.json`, not public). The former unversioned `/api/<endpoint>` aliases were removed in 0.12.0 (part of the one-time in-place fix of this API): an old path answers `404` with the problem code `endpoint_moved` and names the versioned path. `GET /api/info` (also `/api/v1/info`) is the version-neutral discovery endpoint: its `protocol` (`graphersal/1`) names the major version of this API, `apiPaths` and `openapiFiles` where it lives. Compatibility: additive changes (new endpoints, new optional request fields, new response fields) come in any release, so a client must ignore response fields it does not know; a removal or other breaking change of a public endpoint goes deprecate-then-remove. Before 1.0 such a removal may come in a minor release, never in a patch release, and only after the deprecation window (at least two minor releases). The policy: https://graphersal.dev/compatibility.html\n\nThe server binds the loopback interface only and has no authentication besides the optional MCP token (a host built on graphersal-serve may add its own).\n\nConventions: answers are JSON; an error is `{\"error\": \"...\"}` with a 4xx status (422 when the engine refuses). Form-like operations (`*/define`, `*/create`, `element/*`) answer 200 with `{ok: false, errors: [{field, message, help?}]}` for refused input. A page sends `X-Graphersal-Client: <id>` with every request so the change feed can name who committed. Request bodies are JSON (`Content-Type: application/json`). The schemas below are deliberately loose (objects with the documented keys); the authoritative descriptions of every answer are the Graphersal book's pages linked from `externalDocs`.",
+    "description": "**Public, versioned.** The public management part of the HTTP API of a Graphersal server: schema writes and checks, the catalog (saved query definitions, compression rules, property indexes, export/load), scheduled jobs, the Store (checkpoints, marks, views, forks, rollback, attic, backups, compaction), memory and workload reports, the storage advisor, export and save, layers, the system journal, the run administration and the MCP statistics. Data access (queries, profiling, reads) is described in `openapi.json`.\n\nThe HTTP API is versioned in its path: the public endpoints are served under `/api/v1/` (this file and `openapi-admin.json`), the endpoints of Graphersal's own UI under `/api/ui/` (`openapi-ui.json`, not public). The former unversioned `/api/<endpoint>` aliases were removed in 0.12.0 (part of the one-time in-place fix of this API): an old path answers `404` with the problem code `endpoint_moved` and names the versioned path. `GET /api/info` (also `/api/v1/info`) is the version-neutral discovery endpoint: its `api` (`graphersal-database/1`) names the major version of this API, `api_paths` and `openapi_files` where it lives. Compatibility: additive changes (new endpoints, new optional request fields, new response fields) come in any release, so a client must ignore response fields it does not know; a removal or other breaking change of a public endpoint goes deprecate-then-remove. Before 1.0 such a removal may come in a minor release, never in a patch release, and only after the deprecation window (at least two minor releases). The policy: https://graphersal.dev/compatibility.html\n\nThe server binds the loopback interface only and has no authentication besides the optional MCP token (a host built on graphersal-serve may add its own).\n\nConventions: answers are JSON; an error is `{\"error\": \"...\"}` with a 4xx status (422 when the engine refuses). Form-like operations (`*/define`, `*/create`, `element/*`) answer 200 with `{ok: false, errors: [{field, message, help?}]}` for refused input. A page sends `X-Graphersal-Client: <id>` with every request so the change feed can name who committed. Request bodies are JSON (`Content-Type: application/json`). The schemas below are deliberately loose (objects with the documented keys); the authoritative descriptions of every answer are the Graphersal book's pages linked from `externalDocs`.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -96,7 +96,7 @@
           "MCP"
         ],
         "summary": "MCP usage statistics",
-        "description": "How the MCP endpoint (`--mcp`) was used since the process started, kept in memory only (nothing is written; a restart starts from zero): `{startedAtMs, uptimeS, note, requests: {total, withoutSession, busy503}, methods: {<JSON-RPC method>: n, (notification), (other)}, sessions: {initialized, activeLast5Min, activeIsEstimate}, refusals: {queueFull, queueTimeout, clientLimit, tooManyConnections, stopping, unknownSession, unauthorized, invalidRequest}, latencyBucketsMs, tools: [..], savedQueries: [..], clients: [{name, version, initialized, requests, toolCalls}], clientsKept, clientsMax, readOnly, statelessSessions}`; a tool or saved-query row is `{name, calls, errors, totalMs, meanMs, maxMs, histogram, answerChars}` (most calls first; `histogram[i]` counts calls below `latencyBucketsMs[i]`, the last entry the slower ones). 404 without `--mcp`.",
+        "description": "How the MCP endpoint (`--mcp`) was used since the process started, kept in memory only (nothing is written; a restart starts from zero): `{started_at, uptimeS, note, requests: {total, withoutSession, busy503}, methods: {<JSON-RPC method>: n, (notification), (other)}, sessions: {initialized, activeLast5Min, activeIsEstimate}, refusals: {queueFull, queueTimeout, clientLimit, tooManyConnections, stopping, unknownSession, unauthorized, invalidRequest}, latencyBucketsMs, tools: [..], savedQueries: [..], clients: [{name, version, initialized, requests, toolCalls}], clientsKept, clientsMax, read_only, statelessSessions}`; a tool or saved-query row is `{name, calls, errors, totalMs, meanMs, maxMs, histogram, answerChars}` (most calls first; `histogram[i]` counts calls below `latencyBucketsMs[i]`, the last entry the slower ones). 404 without `--mcp`.",
         "operationId": "getApiV1McpStats",
         "responses": {
           "200": {
@@ -119,7 +119,7 @@
           "Server"
         ],
         "summary": "Run administration: every client's runs (off by default)",
-        "description": "EXPERIMENTAL, off by default (`graphersal --server --admin-runs`, `ContextBuilder::admin_runs`): every run of this graph that is queued or running, whatever its client (pages, MCP sessions, AI Chat turns), oldest first; `textHeadChars` is how much of a query text is shown. The query texts are other clients' data: a host turns it on only for its administrator. A mounted graph lists only its own runs.",
+        "description": "EXPERIMENTAL, off by default (`graphersal --server --admin-runs`, `ContextBuilder::admin_runs`): every run of this graph that is queued or running, whatever its client (pages, MCP sessions, AI Chat turns), oldest first; `text_head_chars` is how much of a query text is shown. The query texts are other clients' data: a host turns it on only for its administrator. A mounted graph lists only its own runs.",
         "operationId": "getApiV1AdminRuns",
         "parameters": [
           {
@@ -129,7 +129,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The run administration's token, when the host set one (`--admin-runs-token`, `ContextBuilder::admin_runs(Some(token))`; `GET /api/v1/info` `adminRuns.tokenRequired`). Missing or wrong: 403."
+            "description": "The run administration's token, when the host set one (`--admin-runs-token`, `ContextBuilder::admin_runs(Some(token))`; `GET /api/v1/info` `admin_runs.token_required`). Missing or wrong: 403."
           }
         ],
         "responses": {
@@ -153,12 +153,12 @@
                             "type": "string",
                             "description": "The client's key: `page:<X-Graphersal-Client>`, `mcp:<MCP session id>` (or `mcp`), `ai:<conversation>`."
                           },
-                          "alias": {
+                          "run_id": {
                             "type": [
                               "string",
                               "null"
                             ],
-                            "description": "The client's own id of the run (a page's `runId`, an MCP request id)."
+                            "description": "The client's own id of the run (a page's `run_id`, an MCP request id)."
                           },
                           "kind": {
                             "type": "string",
@@ -182,11 +182,12 @@
                             "type": "boolean",
                             "description": "Cancelled; it ends when it starts or at its next check."
                           },
-                          "startedAtMs": {
-                            "type": "integer",
-                            "description": "When the run was registered, milliseconds since the Unix epoch."
+                          "started_at": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the run was registered, an RFC 3339 UTC instant ending in `Z`."
                           },
-                          "durationMs": {
+                          "duration_ms": {
                             "type": "integer",
                             "description": "Milliseconds since it was registered (waiting included)."
                           },
@@ -195,7 +196,7 @@
                               "string",
                               "null"
                             ],
-                            "description": "The first `textHeadChars` characters of the query text, when the run has one."
+                            "description": "The first `text_head_chars` characters of the query text, when the run has one."
                           },
                           "identity": {
                             "type": [
@@ -214,7 +215,7 @@
                         }
                       }
                     },
-                    "textHeadChars": {
+                    "text_head_chars": {
                       "type": "integer"
                     }
                   }
@@ -271,7 +272,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "The run administration's token, when the host set one (`--admin-runs-token`, `ContextBuilder::admin_runs(Some(token))`; `GET /api/v1/info` `adminRuns.tokenRequired`). Missing or wrong: 403."
+            "description": "The run administration's token, when the host set one (`--admin-runs-token`, `ContextBuilder::admin_runs(Some(token))`; `GET /api/v1/info` `admin_runs.token_required`). Missing or wrong: 403."
           }
         ],
         "requestBody": {
@@ -2255,7 +2256,7 @@
           "Files"
         ],
         "summary": "Save to the source file",
-        "description": "Writes the graph back to its `--graph` file (and the schema to `--schema`): `{path, format, bytes, warnings, schemaPath?, warning?}`.",
+        "description": "Writes the graph back to its `--graph` file (and the schema to `--schema`): `{path, format, bytes, warnings, schema_path?, warning?}`.",
         "operationId": "postApiV1Save",
         "responses": {
           "200": {

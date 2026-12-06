@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { HttpEngine, loginRedirect, loginTarget } from '../js/engine/http-engine.js';
 
 const BASE = 'http://127.0.0.1:8080/db/acme/';
-const INFO = { protocol: 'graphersal/1', server: 'graphersal-server', version: '0.1.0', mountPath: '/db/acme' };
+const INFO = { api: 'graphersal-database/1', server: { name: 'graphersal-server' }, engine_version: '0.1.0', mount_path: '/db/acme' };
 
 /** A fake page location at `path` (pathname + search) recording `assign`. */
 function fakeLocation(path = '/db/acme/?profile=full') {

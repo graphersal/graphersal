@@ -308,14 +308,14 @@ fn versioned_paths_answer_and_the_removed_aliases_name_their_new_home() {
     assert_eq!(info.status(), 200);
     assert_eq!(header(&info, "Deprecation"), None);
     let info = body_json(&info);
-    assert_eq!(info["protocol"], "graphersal/1");
-    assert_eq!(info["apiPaths"]["v1"], "/api/v1");
-    assert_eq!(info["apiPaths"]["ui"], "/api/ui");
-    assert_eq!(info["openapiFiles"]["data"], "/openapi.json");
-    assert_eq!(info["openapiFiles"]["admin"], "/openapi-admin.json");
-    assert_eq!(info["openapiFiles"]["ui"], "/openapi-ui.json");
+    assert_eq!(info["api"], "graphersal-database/1");
+    assert_eq!(info["api_paths"]["v1"], "/api/v1");
+    assert_eq!(info["api_paths"]["ui"], "/api/ui");
+    assert_eq!(info["openapi_files"]["data"], "/openapi.json");
+    assert_eq!(info["openapi_files"]["admin"], "/openapi-admin.json");
+    assert_eq!(info["openapi_files"]["ui"], "/openapi-ui.json");
     let v1_info = body_json(&call(&context, Method::Get, "/api/v1/info", ""));
-    assert_eq!(v1_info["apiPaths"], info["apiPaths"]);
+    assert_eq!(v1_info["api_paths"], info["api_paths"]);
 }
 
 #[test]
@@ -353,8 +353,11 @@ fn a_mounted_context_names_its_paths_under_its_mount() {
     assert_eq!(old.status(), 404);
     assert_eq!(header(&old, "Link"), None);
     let info = body_json(&call(&context, Method::Get, "/api/v1/info", ""));
-    assert_eq!(info["apiPaths"]["v1"], "/db/acme/api/v1");
-    assert_eq!(info["openapiFiles"]["admin"], "/db/acme/openapi-admin.json");
+    assert_eq!(info["api_paths"]["v1"], "/db/acme/api/v1");
+    assert_eq!(
+        info["openapi_files"]["admin"],
+        "/db/acme/openapi-admin.json"
+    );
 }
 
 /// The playground's list of UI endpoints (`playground/js/engine/http-engine.js` `UI_ENDPOINTS`,

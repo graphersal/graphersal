@@ -53,7 +53,7 @@ fn same_token(sent: &[u8], token: &[u8]) -> bool {
             == 0
 }
 
-/// `GET /api/v1/admin/runs`: `{runs: [...], textHeadChars}`, the runs registered under this
+/// `GET /api/v1/admin/runs`: `{runs: [...], text_head_chars}`, the runs registered under this
 /// context's mount path, oldest first.
 pub(crate) fn list(context: &Context) -> Result<Value, HttpError> {
     let mount = context.mount_path.as_deref();
@@ -67,27 +67,27 @@ pub(crate) fn list(context: &Context) -> Result<Value, HttpError> {
         .collect();
     Ok(json!({
         "runs": runs,
-        "textHeadChars": crate::RUN_TEXT_HEAD_CHARS,
+        "text_head_chars": crate::RUN_TEXT_HEAD_CHARS,
     }))
 }
 
 /// One run of the list.
 fn run_value(run: &RunEntry) -> Value {
     let info = run.info();
-    let started_at_ms = info
+    let started_at_us = info
         .started_at()
         .duration_since(UNIX_EPOCH)
-        .map(|since| since.as_millis() as u64)
+        .map(|since| since.as_micros() as i64)
         .unwrap_or(0);
     json!({
         "id": info.id(),
         "client": info.client(),
-        "alias": info.alias(),
+        "run_id": info.alias(),
         "kind": info.kind().name(),
         "state": run.state().name(),
         "cancelled": run.is_cancelled(),
-        "startedAtMs": started_at_ms,
-        "durationMs": run.duration().as_millis() as u64,
+        "started_at": graphersal_session::store::instant(started_at_us),
+        "duration_ms": run.duration().as_millis() as u64,
         "text": info.text(),
         "identity": info.identity(),
         "mount": info.mount(),

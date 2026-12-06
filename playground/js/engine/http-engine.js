@@ -1,4 +1,4 @@
-// The engine over HTTP: a Graphersal host, recognized by `GET /api/info` `protocol`
+// The engine over HTTP: a Graphersal host, recognized by `GET /api/info` `api`
 // (`isEngineInfo`): the DEV server of the CLI (`graphersal --graph <src> --server`, see the book
 // page "Dev Server and MCP"; DEV mode, unstable, local only; `info().dev`) or another host built
 // on graphersal-serve. It implements the interface of
@@ -43,23 +43,23 @@ import { packGraphView } from '../graph-data.js';
 import { adminRunsOf } from '../admin-runs.js';
 
 /**
- * The protocol ids of the playground HTTP API this engine speaks: a Graphersal host names its
- * protocol in every `GET /api/info` answer (`protocol`, graphersal-serve's `PROTOCOL`). The number
- * is the API's major version; a breaking API change bumps it.
+ * The API ids of the HTTP API this engine speaks: a Graphersal host names its API in every
+ * `GET /api/info` answer (`api`, graphersal-serve's `API`). The number is the API's major
+ * version; a breaking API change bumps it.
  */
-export const PROTOCOLS = Object.freeze(['graphersal/1']);
+export const PROTOCOLS = Object.freeze(['graphersal-database/1']);
 
 /**
  * Whether a `GET /api/info` answer comes from a Graphersal host this engine talks to: it names a
- * protocol of `PROTOCOLS` (`protocol: 'graphersal/1'`), whatever host it is (the CLI's dev server,
+ * API id of `PROTOCOLS` (`api: 'graphersal-database/1'`), whatever host it is (the CLI's dev server,
  * a multi-database server, a third-party host built on graphersal-serve). The host's name
- * (`server`) only names it: it never decides. An answer without `protocol` (a static file server,
+ * (`server.name`) only names it: it never decides. An answer without `api` (a static file server,
  * an older host) is no engine; the WebAssembly playground is used then.
  * @param {*} info
  */
 export function isEngineInfo(info) {
   if (!info || typeof info !== 'object' || Array.isArray(info)) return false;
-  return typeof info.protocol === 'string' && PROTOCOLS.includes(info.protocol);
+  return typeof info.api === 'string' && PROTOCOLS.includes(info.api);
 }
 
 /**
@@ -403,8 +403,8 @@ export class HttpEngine extends Engine {
     const i = this.serverInfo;
     return {
       name: 'server',
-      version: i.version,
-      memoryTracked: !!i.memoryTracked,
+      version: i.engine_version,
+      memoryTracked: !!i.memory_tracked,
       server: true,
       // A development server (`GET /api/info` `dev`, the CLI's dev server): the DEV badge.
       dev: i.dev === true,
@@ -416,45 +416,50 @@ export class HttpEngine extends Engine {
       // A damaged store opened read-only (maintenance mode): its damage report.
       maintenance: i.maintenance || null,
       // Damage found on disk while the store is open: {text, frozen, foundBy, policy}, or null.
-      damageFound: i.damageFound || null,
+      damageFound: i.damage_found || null,
       // A backup directory served read-only: its marker (commit, time, the restore command).
       backup: i.backup || null,
       // A read-only view of a past state of the store (openView), or null: the live graph.
       view: i.view || null,
-      // The MCP endpoint (`--mcp`): {endpoint, readOnly, client}, or null.
+      // The MCP endpoint (`--mcp`): {endpoint, read_only, client}, or null.
       mcp: i.mcp || null,
-      // The AI Chat (`--ai FILE`): {provider, model, readOnly, sendsDataTo, maxToolCallsPerTurn},
+      // The AI Chat (`--ai FILE`): {provider, model, read_only, sends_data_to, max_tool_calls_per_turn},
       // or null (the server runs without --ai).
       ai: i.ai || null,
-      // --read-only (or a Store this process may not write): every write is refused.
-      readOnly: !!i.readOnly,
+      // Read-only for this request (`read_only`: --read-only, a Store this process may not write,
+      // the runtime toggle, or a request the host marked): every write is refused.
+      readOnly: !!i.read_only,
+      // The database's own mode (`database_read_only`), without the request's mark.
+      databaseReadOnly: !!i.database_read_only,
+      // What the host offers (`capabilities`: gql, gremlin, saved_queries, ...).
+      capabilities: Array.isArray(i.capabilities) ? i.capabilities.slice() : [],
       // Discard all changes of a layer (`POST /api/layer/reset`): every server of this UI has it.
       layerReset: true,
       // The UI profile the server names (`--ui-profile`, `ContextBuilder::ui_profile`): a
       // built-in name or a profile object (js/ui-profiles.js validates it), or null: `full`.
-      uiProfile: i.uiProfile === undefined ? null : i.uiProfile,
+      uiProfile: i.ui_profile === undefined ? null : i.ui_profile,
       // 'allow-list' (`ContextBuilder::api_allow_list`): the server answers only `info`,
       // `changes` and `query` (runSavedQuery) of its selected saved queries; else 'full'.
-      apiMode: i.apiMode === 'allow-list' ? 'allow-list' : 'full',
-      // The run administration (`--admin-runs`, `ContextBuilder::admin_runs`): {tokenRequired},
+      apiMode: i.api_mode === 'allow-list' ? 'allow-list' : 'full',
+      // The run administration (`--admin-runs`, `ContextBuilder::admin_runs`): {token_required},
       // or null while the host has it off (js/admin-runs.js).
       adminRuns: adminRunsOf(i),
       // The URL prefix a multi-database server serves this graph under (`/db/<name>`), or null
       // at the root (the dev server): it namespaces the page's storage (js/util.js).
-      mountPath: typeof i.mountPath === 'string' && i.mountPath ? i.mountPath : null,
+      mountPath: typeof i.mount_path === 'string' && i.mount_path ? i.mount_path : null,
       // The database name that server gives (optional; js/server-mode.js `databaseName`).
       database: typeof i.database === 'string' && i.database ? i.database : null,
       // The host's home page (EXPERIMENTAL): a path from the server root, e.g. `/`; the header's
       // database badge links there (js/server-mode.js `homeHref`), or null.
       home: typeof i.home === 'string' && i.home ? i.home : null,
       // The whole `/api/info` answer as the host sent it (EXPERIMENTAL; a copy): fields of the
-      // host's own (e.g. `uploadBytes`) for a UI profile's modules (`api.info.host`).
+      // host's own (e.g. `upload_bytes`) for a UI profile's modules (`api.info.host`).
       host: JSON.parse(JSON.stringify(i)),
     };
   }
 
   /**
-   * The change feed: `{version, commitSeq, recent: [{version, by, commitSeq}], view, mcp}`
+   * The change feed: `{version, commit_seq, recent: [{version, by, commit_seq}], view, mcp}`
    * (js/change-feed.js reads it); answered by the server without waiting for a running query.
    */
   async changes() {
@@ -469,8 +474,8 @@ export class HttpEngine extends Engine {
   /**
    * The run administration (only when `info().adminRuns` is set: the host turned it on): every
    * queued or running run of the served graph, whatever its client: `{runs: [{id, client,
-   * alias, kind, state, cancelled, startedAtMs, durationMs, text, identity, mount}],
-   * textHeadChars}`. `token`: the administration's token when `adminRuns.tokenRequired`.
+   * run_id, kind, state, cancelled, started_at, duration_ms, text, identity, mount}],
+   * text_head_chars}`. `token`: the administration's token when `adminRuns.tokenRequired`.
    */
   async adminRuns(token = '') {
     return this.request('GET', 'admin/runs', undefined, adminTokenHeader(token));
@@ -883,7 +888,7 @@ export class HttpEngine extends Engine {
 
   async execute(script, opts = {}, { runId } = {}) {
     this.stopRequested = false;
-    const body = runId != null ? { script, options: opts, runId } : { script, options: opts };
+    const body = runId != null ? { script, options: opts, run_id: runId } : { script, options: opts };
     const res = await this.request('POST', 'execute', JSON.stringify(body));
     if (res && res.graph) this.graph = res.graph;
     if (res) packGraphView(res.subgraph);
@@ -1055,11 +1060,11 @@ export class HttpEngine extends Engine {
 
   /**
    * "Save to file": writes the graph back to the server's `--graph` file (atomically), and the
-   * schema to the `--schema` file when the server was started with one (`schemaPath`).
+   * schema to the `--schema` file when the server was started with one (`schema_path`).
    * `warning` is set when a stored schema could not be saved (GraphML/GraphSON without
    * `--schema`).
    * @returns {Promise<{path:string, format:string, bytes:number, warnings:string[],
-   *   schemaPath?:string, warning?:string}>}
+   *   schema_path?:string, warning?:string}>}
    */
   async saveToSource() {
     return this.request('POST', 'save');
@@ -1081,7 +1086,7 @@ export class HttpEngine extends Engine {
    */
   async stop(runId) {
     this.stopRequested = true;
-    const res = await this.request('POST', 'cancel', runId != null ? JSON.stringify({ runId }) : undefined);
+    const res = await this.request('POST', 'cancel', runId != null ? JSON.stringify({ run_id: runId }) : undefined);
     return { restored: null, cancelled: !!(res && res.cancelled) };
   }
 }

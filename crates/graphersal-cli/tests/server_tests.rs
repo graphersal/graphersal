@@ -616,8 +616,8 @@ fn info_execute_graph_and_static_files() {
     let port = server.port;
 
     let info = get(port, "/api/info").json();
-    assert_eq!(info["protocol"], "graphersal/1");
-    assert_eq!(info["server"], "graphersal-dev");
+    assert_eq!(info["api"], "graphersal-database/1");
+    assert_eq!(info["server"]["name"], "graphersal-dev");
     assert_eq!(info["dev"], true);
     assert_eq!(info["saveable"], false);
 
@@ -707,12 +707,12 @@ fn the_ui_profile_flag_reaches_the_info() {
     assert!(
         get(server.port, "/api/info")
             .json()
-            .get("uiProfile")
+            .get("ui_profile")
             .is_none()
     );
     drop(server);
     let server = start(&["--graph", "empty", "--ui-profile", "demo"]);
-    assert_eq!(get(server.port, "/api/info").json()["uiProfile"], "demo");
+    assert_eq!(get(server.port, "/api/info").json()["ui_profile"], "demo");
     drop(server);
     // A profile file: its object as it is (the page validates it).
     let ui = ui_dir("profile");
@@ -732,8 +732,8 @@ fn the_ui_profile_flag_reaches_the_info() {
         file.to_str().unwrap(),
     ]);
     let info = get(server.port, "/api/info").json();
-    assert_eq!(info["uiProfile"]["name"], "mine");
-    assert_eq!(info["uiProfile"]["tabs"][0]["module"], "hello.js");
+    assert_eq!(info["ui_profile"]["name"], "mine");
+    assert_eq!(info["ui_profile"]["tabs"][0]["module"], "hello.js");
 }
 
 #[test]
@@ -962,7 +962,7 @@ fn cancel_stops_a_running_query_and_rolls_it_back() {
 /// A query of the page `page` (`X-Graphersal-Client`) with its own id `run_id`.
 fn page_run(port: u16, page: &str, script: &str, run_id: Option<u64>) -> Value {
     let body = match run_id {
-        Some(id) => serde_json::json!({ "script": script, "runId": id }),
+        Some(id) => serde_json::json!({ "script": script, "run_id": id }),
         None => serde_json::json!({ "script": script }),
     };
     let client = format!("X-Graphersal-Client: {page}");
@@ -980,7 +980,7 @@ fn page_run(port: u16, page: &str, script: &str, run_id: Option<u64>) -> Value {
 /// `POST /api/v1/cancel` of the page `page`, for its run `run_id` or all its runs: `cancelled`.
 fn page_stop(port: u16, page: &str, run_id: Option<u64>) -> bool {
     let body = match run_id {
-        Some(id) => serde_json::json!({ "runId": id }).to_string(),
+        Some(id) => serde_json::json!({ "run_id": id }).to_string(),
         None => String::new(),
     };
     let client = format!("X-Graphersal-Client: {page}");
@@ -1007,7 +1007,7 @@ fn stop_until_found(port: u16, page: &str, run_id: Option<u64>) {
     }
 }
 
-/// Issue #30: on the read-write server a Stop reaches only the page's own runs (by `runId`, or
+/// Issue #30: on the read-write server a Stop reaches only the page's own runs (by `run_id`, or
 /// all of them), also while they wait for the session thread behind another page's query, and
 /// never that other query.
 #[test]
@@ -1042,17 +1042,17 @@ fn a_stop_reaches_only_the_pages_own_runs_also_while_they_wait() {
     // Nothing runs any more.
     assert!(!page_stop(port, "a", None));
     assert!(!page_stop(port, "b", None));
-    // A malformed runId is refused.
+    // A malformed run_id is refused.
     let client = "X-Graphersal-Client: b";
     let refused = request(
         port,
         "POST",
         "/api/v1/cancel",
-        Some(r#"{"runId": "7"}"#),
+        Some(r#"{"run_id": "7"}"#),
         &[JSON, client],
     );
     assert_eq!(refused.status, 400, "{}", refused.body);
-    let long = serde_json::json!({ "script": "1", "runId": "x" }).to_string();
+    let long = serde_json::json!({ "script": "1", "run_id": "x" }).to_string();
     let refused = request(
         port,
         "POST",
@@ -1071,7 +1071,12 @@ fn the_run_administration_lists_and_kills_other_clients_runs() {
     let ui_arg = ui.to_str().unwrap();
     // Off by default.
     let off = start(&["--graph", "modern", "--ui-dir", ui_arg]);
-    assert!(get(off.port, "/api/info").json().get("adminRuns").is_none());
+    assert!(
+        get(off.port, "/api/info")
+            .json()
+            .get("admin_runs")
+            .is_none()
+    );
     let refused = get(off.port, "/api/v1/admin/runs");
     assert_eq!(refused.status, 404, "{}", refused.body);
     assert!(refused.body.contains("--admin-runs"), "{}", refused.body);
@@ -1088,8 +1093,8 @@ fn the_run_administration_lists_and_kills_other_clients_runs() {
     ]);
     let port = server.port;
     assert_eq!(
-        get(port, "/api/info").json()["adminRuns"],
-        serde_json::json!({ "tokenRequired": true })
+        get(port, "/api/info").json()["admin_runs"],
+        serde_json::json!({ "token_required": true })
     );
     assert_eq!(get(port, "/api/v1/admin/runs").status, 403);
     let token = "X-Graphersal-Admin-Token: s3cret";
@@ -1111,7 +1116,7 @@ fn the_run_administration_lists_and_kills_other_clients_runs() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert_eq!(run["client"], "page:a");
-    assert_eq!(run["alias"], "1");
+    assert_eq!(run["run_id"], "1");
     assert_eq!(run["kind"], "query");
     assert_eq!(run["text"], endless);
     let kill = serde_json::json!({ "id": run["id"] }).to_string();
@@ -2781,7 +2786,7 @@ fn mcp_lifecycle_tools_resources_and_the_change_feed() {
     assert!(text.contains("committed as commit 1"), "{text}");
     let feed = changes(port);
     assert_eq!(feed["version"], 1, "{feed}");
-    assert_eq!(feed["commitSeq"], 1, "{feed}");
+    assert_eq!(feed["commit_seq"], 1, "{feed}");
     assert_eq!(feed["recent"][0]["by"], "mcp", "{feed}");
     let (error, text) = mcp.call(
         "query",
@@ -3098,7 +3103,7 @@ fn saved_queries_over_http() {
     assert_eq!(defined["ok"], true, "{defined}");
     assert_eq!(defined["query"]["params"][0]["default"], 30);
     // A catalog change is a commit: the change feed records it.
-    assert_eq!(changes(port)["commitSeq"], 1);
+    assert_eq!(changes(port)["commit_seq"], 1);
     let refused = post(
         port,
         "/api/v1/queries/define",
@@ -3179,7 +3184,7 @@ fn compression_rules_over_http() {
     assert_eq!(defined["ok"], true, "{defined}");
     assert_eq!(defined["rule"]["path"], "$.name");
     // A rule change is a commit: the change feed records it.
-    assert_eq!(changes(port)["commitSeq"], 1);
+    assert_eq!(changes(port)["commit_seq"], 1);
     let refused = post(
         port,
         "/api/v1/compression/define",
@@ -3241,7 +3246,7 @@ fn property_indexes_over_http() {
     assert_eq!(created["index"]["name"], "person_age");
     assert_eq!(created["index"]["stats"]["entries"], 4);
     // Creating an index is a commit: the change feed records it.
-    assert_eq!(changes(port)["commitSeq"], 1);
+    assert_eq!(changes(port)["commit_seq"], 1);
     let refused = post(
         port,
         "/api/v1/indexes/create",
@@ -3272,7 +3277,7 @@ fn property_indexes_over_http() {
         post(port, "/api/v1/indexes/drop", r#"{"name": "person_age"}"#).json()["dropped"],
         true
     );
-    assert_eq!(changes(port)["commitSeq"], 2);
+    assert_eq!(changes(port)["commit_seq"], 2);
     assert_eq!(get(port, "/api/v1/graph").json()["property_indexes"], 0);
     let loaded = post(port, "/api/v1/catalog/load?replace=true", &file).json();
     assert_eq!(loaded["graph"]["property_indexes"], 1, "{loaded}");
@@ -3297,7 +3302,7 @@ fn mcp_property_index_tools_and_read_only() {
         serde_json::json!({"label": "person", "key": "age"}),
     );
     assert!(!error && text.contains("person_age"), "{text}");
-    assert_eq!(changes(port)["commitSeq"], 1);
+    assert_eq!(changes(port)["commit_seq"], 1);
     let (error, text) = mcp.call("create_index", serde_json::json!({"label": "person"}));
     assert!(error && text.contains("\"key\""), "{text}");
     let (error, text) = mcp.call("list_indexes", serde_json::json!({}));
@@ -4655,9 +4660,9 @@ fn backups_over_http_and_damage_found_while_served() {
     assert!(damaged.body.contains("store repair"), "{}", damaged.body);
     assert!(!base.join("bk1-other").exists());
     let info = get(port, "/api/info").json();
-    assert_eq!(info["damageFound"]["frozen"], true, "{info}");
-    assert_eq!(info["damageFound"]["found_by"], "backup", "{info}");
-    assert_eq!(changes(port)["damageFound"]["frozen"], true);
+    assert_eq!(info["damage_found"]["frozen"], true, "{info}");
+    assert_eq!(info["damage_found"]["found_by"], "backup", "{info}");
+    assert_eq!(changes(port)["damage_found"]["frozen"], true);
     let store = get(port, "/api/v1/store").json();
     assert_eq!(store["store"]["frozen_by_damage"], true, "{store}");
     assert_eq!(store["store"]["backup_from_memory"], true, "{store}");
@@ -4745,7 +4750,7 @@ fn schema_flag_loads_the_graph_against_the_schema() {
     let info = get(port, "/api/info").json();
     assert_eq!(info["saveable"], true);
     assert_eq!(
-        info["schemaSource"],
+        info["schema_source"],
         std::fs::canonicalize(&schema)
             .unwrap()
             .display()
@@ -4827,7 +4832,7 @@ fn save_without_schema_flag_warns_about_a_stored_schema() {
     // No schema: no warning.
     let saved = post(port, "/api/v1/save", "").json();
     assert!(saved["warning"].is_null(), "{saved}");
-    assert!(saved["schemaPath"].is_null(), "{saved}");
+    assert!(saved["schema_path"].is_null(), "{saved}");
     // A stored schema cannot go into GraphML: the answer says so, and no file is written
     // beside the graph.
     let inferred = get(port, "/api/v1/schema/infer").json();
@@ -4888,7 +4893,7 @@ fn save_writes_the_schema_back_to_the_schema_file() {
     let saved = post(port, "/api/v1/save", "").json();
     assert!(saved["warning"].is_null(), "{saved}");
     assert_eq!(
-        saved["schemaPath"],
+        saved["schema_path"],
         std::fs::canonicalize(&schema)
             .unwrap()
             .display()
@@ -5327,15 +5332,15 @@ mod ai_chat {
         let list = finished(port, "page-t", &id);
         let done = list.last().unwrap();
         assert_eq!(done["type"], "done", "{list:?}");
-        let elapsed = done["elapsedMs"].as_u64().expect("elapsedMs is a number");
-        let tools = done["toolMs"].as_u64().expect("toolMs is a number");
+        let elapsed = done["elapsed_ms"].as_u64().expect("elapsed_ms is a number");
+        let tools = done["tool_ms"].as_u64().expect("tool_ms is a number");
         assert!(tools <= elapsed, "{done}");
         // A turn without a tool call has a tool time of 0.
         assert_eq!(send(port, "page-t", &id, "hello").status, 200);
         let list = finished(port, "page-t", &id);
         let done = list.last().unwrap();
-        assert_eq!(done["toolMs"], 0, "{done}");
-        assert!(done["elapsedMs"].is_u64(), "{done}");
+        assert_eq!(done["tool_ms"], 0, "{done}");
+        assert!(done["elapsed_ms"].is_u64(), "{done}");
     }
 
     #[test]
@@ -5344,15 +5349,17 @@ mod ai_chat {
         let server = start_ai("ai-process", &mock, "");
         let port = server.port;
         let empty = get(port, "/api/v1/statistics").json();
-        assert_eq!(empty["process"]["aiChat"]["conversations"], 0, "{empty}");
-        assert_eq!(empty["process"]["aiChat"]["historyBytes"], 0, "{empty}");
+        assert_eq!(empty["process"]["ai_chat"]["conversations"], 0, "{empty}");
+        assert_eq!(empty["process"]["ai_chat"]["history_bytes"], 0, "{empty}");
         assert_eq!(empty["process"]["models"], serde_json::json!([]), "{empty}");
         let id = create(port, "page-p");
         assert_eq!(send(port, "page-p", &id, "hello there").status, 200);
         finished(port, "page-p", &id);
         let stats = get(port, "/api/v1/statistics").json();
-        assert_eq!(stats["process"]["aiChat"]["conversations"], 1, "{stats}");
-        let bytes = stats["process"]["aiChat"]["historyBytes"].as_u64().unwrap();
+        assert_eq!(stats["process"]["ai_chat"]["conversations"], 1, "{stats}");
+        let bytes = stats["process"]["ai_chat"]["history_bytes"]
+            .as_u64()
+            .unwrap();
         assert!(bytes >= "hello there".len() as u64, "{stats}");
         // The data counts stay data counts only.
         assert!(stats["statistics"].get("process").is_none(), "{stats}");
@@ -5369,8 +5376,8 @@ mod ai_chat {
         let ai = &info.json()["ai"];
         assert_eq!(ai["provider"], "openai", "{ai}");
         assert_eq!(ai["model"], "mock-model");
-        assert_eq!(ai["readOnly"], false);
-        assert_eq!(ai["sendsDataTo"], Value::Null, "a local provider: {ai}");
+        assert_eq!(ai["read_only"], false);
+        assert_eq!(ai["sends_data_to"], Value::Null, "a local provider: {ai}");
 
         let id = create(port, "page-1");
         let sent = send(
@@ -5497,7 +5504,7 @@ mod ai_chat {
             r#", "read_only": true, "max_tool_calls_per_turn": 2"#,
         );
         let port = server.port;
-        assert_eq!(get(port, "/api/info").json()["ai"]["readOnly"], true);
+        assert_eq!(get(port, "/api/info").json()["ai"]["read_only"], true);
 
         let id = create(port, "page-1");
         assert_eq!(
@@ -5534,7 +5541,7 @@ mod ai_chat {
         let message = error["message"].as_str().unwrap();
         assert!(message.contains("limit of 2 tool calls"), "{error}");
         assert_eq!(turn.last().unwrap()["type"], "done");
-        assert_eq!(turn.last().unwrap()["toolCalls"], 2);
+        assert_eq!(turn.last().unwrap()["tool_calls"], 2);
     }
 
     /// At the tool-call limit the model is asked once more, without tools, to answer from what
@@ -5552,14 +5559,14 @@ mod ai_chat {
         assert_eq!(of(&list, "assistant")[0]["text"], "FINAL from what I have");
         let done = list.last().unwrap();
         assert_eq!(done["type"], "done", "{list:?}");
-        assert_eq!(done["limitReached"], true, "{done}");
-        assert_eq!(done["toolCalls"], 2, "{done}");
+        assert_eq!(done["limit_reached"], true, "{done}");
+        assert_eq!(done["tool_calls"], 2, "{done}");
         // Four answered provider calls (two calls run, the third asked beyond the limit, the
         // final answer) of the mock's 10 prompt and 5 completion tokens each.
-        assert_eq!(done["llmCalls"], 4, "{done}");
-        assert_eq!(done["inputTokens"], 40, "{done}");
-        assert_eq!(done["outputTokens"], 20, "{done}");
-        assert_eq!(done["cachedTokens"], 0, "{done}");
+        assert_eq!(done["llm_calls"], 4, "{done}");
+        assert_eq!(done["input_tokens"], 40, "{done}");
+        assert_eq!(done["output_tokens"], 20, "{done}");
+        assert_eq!(done["cached_tokens"], 0, "{done}");
 
         let requests = mock.requests();
         assert_eq!(requests.len(), 4);
@@ -5592,9 +5599,9 @@ mod ai_chat {
 
         // The finished turn is stored compressed and still continues the chat.
         let stats = get(port, "/api/v1/statistics").json();
-        let chat = &stats["process"]["aiChat"];
-        let stored = chat["historyBytes"].as_u64().unwrap();
-        let raw = chat["historyUncompressedBytes"].as_u64().unwrap();
+        let chat = &stats["process"]["ai_chat"];
+        let stored = chat["history_bytes"].as_u64().unwrap();
+        let raw = chat["history_uncompressed_bytes"].as_u64().unwrap();
         assert!(stored > 0 && stored <= raw, "{chat}");
         assert_eq!(send(port, "page-l", &id, "hello").status, 200);
         let all = finished(port, "page-l", &id);
@@ -5927,7 +5934,7 @@ fn the_server_keeps_serving_with_a_closed_stderr() {
     let server = DevServer { child, port };
 
     let info = get(server.port, "/api/info").json();
-    assert_eq!(info["server"], "graphersal-dev");
+    assert_eq!(info["server"]["name"], "graphersal-dev");
     let r = execute(server.port, "g.v().fail_here()");
     assert_eq!(r["ok"], false, "{r}");
     assert_eq!(get(server.port, "/api/info").status, 200);
@@ -6135,7 +6142,7 @@ fn the_banner_lists_the_database_models() {
             .iter()
             .any(|e| e["name"] == "hash-ngram/1" && e["default"] == false)
     );
-    assert_eq!(info["modelsNote"], Value::Null, "{info}");
+    assert_eq!(info["models_note"], Value::Null, "{info}");
     let r = execute(server.port, r#"embed("lop").dimension"#);
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(r["execution"]["results"], serde_json::json!([2]), "{r}");
@@ -6251,7 +6258,7 @@ fn the_statistics_list_a_loaded_model_in_the_process_memory() {
     assert_eq!(models[0]["dimension"], 2);
     // 3 rows x 2 columns of f32 plus the tokenizer file.
     assert!(models[0]["bytes"].as_u64().unwrap() >= 24, "{stats}");
-    assert!(stats["process"].get("aiChat").is_none(), "{stats}");
+    assert!(stats["process"].get("ai_chat").is_none(), "{stats}");
     drop(server);
     let _ = std::fs::remove_dir_all(store.parent().unwrap());
 }
@@ -7087,7 +7094,7 @@ fn scheduled_jobs_over_http() {
         "{defined}"
     );
     // Defining a job is a commit: the change feed records it.
-    assert_eq!(changes(port)["commitSeq"], 1);
+    assert_eq!(changes(port)["commit_seq"], 1);
     let refused = post(
         port,
         "/api/v1/jobs/define",
@@ -7247,13 +7254,13 @@ fn a_running_job_holds_up_no_other_request() {
         false
     );
     let defined = get(port, "/api/v1/changes").json();
-    assert!(defined["commitSeq"].as_u64() > before["commitSeq"].as_u64());
+    assert!(defined["commit_seq"].as_u64() > before["commit_seq"].as_u64());
     let ran = post(port, "/api/v1/jobs/run", r#"{"name": "grow_job"}"#).json();
     assert!(ran["last"]["error"].is_null(), "{ran}");
     let after = get(port, "/api/v1/changes").json();
     assert_eq!(
-        after["commitSeq"].as_u64().unwrap(),
-        defined["commitSeq"].as_u64().unwrap() + 1,
+        after["commit_seq"].as_u64().unwrap(),
+        defined["commit_seq"].as_u64().unwrap() + 1,
         "{after}"
     );
     assert_eq!(
@@ -7785,7 +7792,7 @@ fn sigterm_closes_the_store_of_a_server_cleanly() {
 }
 
 /// `--read-only` on a server of a Store: every write through the API is refused (queries,
-/// schema, saved queries, "Save to file"), reads work, `/api/info` says `readOnly`, MCP is
+/// schema, saved queries, "Save to file"), reads work, `/api/info` says `read_only`, MCP is
 /// read-only too, and the store's files are not touched.
 #[test]
 fn a_read_only_server_refuses_every_write_and_writes_nothing() {
@@ -7810,7 +7817,7 @@ fn a_read_only_server_refuses_every_write_and_writes_nothing() {
     ]);
     let port = server.port;
     let info = get(port, "/api/info").json();
-    assert_eq!(info["readOnly"], true, "{info}");
+    assert_eq!(info["read_only"], true, "{info}");
     assert_eq!(info["store"], Value::Null, "{info}");
     assert_eq!(info["mcp"]["read_only"], true, "{info}");
     let read = execute(port, r#"g.v().values("name").to_list()"#);
@@ -8472,7 +8479,7 @@ mod read_only_serving {
         assert!(busy.join().unwrap().body.contains("cancelled"));
         assert_eq!(waiting.join().unwrap().json()["ok"], true);
         let info = get(port, "/api/info").json();
-        assert_eq!(info["serving"]["refused"]["queueFull"], 1, "{info}");
+        assert_eq!(info["serving"]["refused"]["queue_full"], 1, "{info}");
     }
 
     #[test]
@@ -8567,7 +8574,7 @@ mod read_only_serving {
         ]);
         let port = server.port;
         let info = get(port, "/api/info").json();
-        assert_eq!(info["readOnly"], true, "{info}");
+        assert_eq!(info["read_only"], true, "{info}");
         assert_eq!(info["serving"]["workers"], 2, "{info}");
         // The safe defaults of the mode.
         assert_eq!(

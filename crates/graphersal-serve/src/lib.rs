@@ -10,8 +10,7 @@
 //!   of its own server into a [`Request`], calls [`Server::handle`] (or [`handle`] with one
 //!   context), and writes the [`Response`] back; versioned in its path: the public endpoints
 //!   under `/api/v1/` (described by `openapi.json` and `openapi-admin.json`), the endpoints only
-//!   Graphersal's own UI uses under `/api/ui/` (`openapi-ui.json`, no compatibility promise), the
-//!   former `/api/...` paths as deprecated aliases (headers `Deprecation` and `Link`);
+//!   Graphersal's own UI uses under `/api/ui/` (`openapi-ui.json`, no compatibility promise);
 //!   `GET /api/info` is the version-neutral discovery endpoint;
 //! - every error answer as an RFC 9457 problem document (`application/problem+json`, [`Problem`],
 //!   [`Response::problem`]) with a numeric code of ONE table ([`ProblemCode`], [`codes`]; the
@@ -22,13 +21,16 @@
 //!   answers while it loads or stops ([`Server`]);
 //! - the `Host`/`Origin` checks of a listening server ([`HostCheck`]; where it listens is the
 //!   host's decision);
-//! - the protocol marker every `GET /api/info` answers ([`PROTOCOL`], `"graphersal/1"`), by
-//!   which the playground recognizes any Graphersal host; `server` only names the host
-//!   ([`ContextBuilder::server_name`], default [`DEFAULT_SERVER_NAME`]) and `dev` says whether it
-//!   is a development server ([`ContextBuilder::dev`], the playground's DEV badge);
+//! - the discovery every `GET /api/info` answers: `api` ([`API`], `"graphersal-database/1"`), by
+//!   which the playground recognizes any Graphersal host, `api_version` ([`API_VERSION`]),
+//!   `engine_version` ([`VERSION`]), `server {name, version}` ([`ContextBuilder::server_name`],
+//!   default [`DEFAULT_SERVER_NAME`]; [`ContextBuilder::server_version`]; both versions left out
+//!   by [`ContextBuilder::hide_versions`] or [`Request::mark_hide_versions`]), `capabilities`,
+//!   `read_only` (this request) and `database_read_only` (the database's mode); `dev` says
+//!   whether it is a development server ([`ContextBuilder::dev`], the playground's DEV badge);
 //! - the playground UI: a UI directory over the copy embedded at build time ([`Ui`], feature
 //!   `ui-assets`), and the UI profile its pages show ([`ContextBuilder::ui_profile`], `GET
-//!   /api/info` `uiProfile`; a host whose profile brings its own files serves them itself
+//!   /api/info` `ui_profile`; a host whose profile brings its own files serves them itself
 //!   before [`Server::handle`], or puts them into the [`Ui`] directory, an overlay);
 //! - the glue that implements `graphersal-mcp`'s `Host`/`Executor` over the runtime and serves
 //!   `POST /mcp` (feature `mcp`).
@@ -45,7 +47,7 @@
 //! A host serving several graphs mounts each [`Context`] under a URL prefix (`/db/<name>/`,
 //! EXPERIMENTAL): it strips the prefix when it builds the [`Request`] and picks the context in
 //! its [`GraphResolver`]; [`ContextBuilder::mount_path`] only tells the clients where they are
-//! (`GET /api/info` `mountPath`, the MCP endpoint `<mount>/mcp`), [`HostCheck::with_hint`]
+//! (`GET /api/info` `mount_path`, the MCP endpoint `<mount>/mcp`), [`HostCheck::with_hint`]
 //! puts the host's own advice into the `403` answers, and [`Request::copy_body_to`] streams an
 //! upload into a sink of the host.
 //!
@@ -150,7 +152,7 @@ mod read_only_tests;
 #[cfg(test)]
 mod readers_tests;
 
-pub use api::{DEFAULT_SERVER_NAME, PROTOCOL, handle};
+pub use api::{API, API_VERSION, DEFAULT_SERVER_NAME, VERSION, handle};
 pub use context::{
     Busy, BusyReason, Context, ContextBuilder, Hooks, Job, JobQueue, JobTicker, RequestFilter,
     Runner, SCHEDULED_JOBS_REFUSAL, SESSION_STACK_BYTES, ServeError, spawn_session,

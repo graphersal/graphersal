@@ -8,7 +8,7 @@ import { adminRunsOf, adminRunsModel, clientText, durationText } from '../js/adm
 import { HttpEngine, ADMIN_TOKEN_HEADER } from '../js/engine/http-engine.js';
 
 const BASE = 'http://127.0.0.1:8080/';
-const INFO = { protocol: 'graphersal/1', server: 'graphersal-dev', version: '0.7.0', dev: true };
+const INFO = { api: 'graphersal-database/1', server: { name: 'graphersal-dev' }, engine_version: '0.7.0', dev: true };
 
 /** A fake fetch: `routes` maps "METHOD path" to a function of (init) -> [status, body]. */
 function fakeFetch(routes) {
@@ -28,26 +28,26 @@ function fakeFetch(routes) {
 test('the panel shows only when /api/info names adminRuns', async () => {
   assert.equal(adminRunsOf(null), null);
   assert.equal(adminRunsOf(INFO), null, 'off by default');
-  assert.equal(adminRunsOf({ ...INFO, adminRuns: true }), null, 'only an object counts');
-  assert.equal(adminRunsOf({ ...INFO, adminRuns: [] }), null);
-  assert.deepEqual(adminRunsOf({ ...INFO, adminRuns: {} }), { tokenRequired: false });
-  assert.deepEqual(adminRunsOf({ ...INFO, adminRuns: { tokenRequired: true } }), { tokenRequired: true });
+  assert.equal(adminRunsOf({ ...INFO, admin_runs: true }), null, 'only an object counts');
+  assert.equal(adminRunsOf({ ...INFO, admin_runs: [] }), null);
+  assert.deepEqual(adminRunsOf({ ...INFO, admin_runs: {} }), { tokenRequired: false });
+  assert.deepEqual(adminRunsOf({ ...INFO, admin_runs: { token_required: true } }), { tokenRequired: true });
 
   const off = new HttpEngine(INFO, { base: BASE, fetch: fakeFetch({}).fetch });
   assert.equal((await off.info()).adminRuns, null);
-  const on = new HttpEngine({ ...INFO, adminRuns: { tokenRequired: true } }, { base: BASE, fetch: fakeFetch({}).fetch });
+  const on = new HttpEngine({ ...INFO, admin_runs: { token_required: true } }, { base: BASE, fetch: fakeFetch({}).fetch });
   assert.deepEqual((await on.info()).adminRuns, { tokenRequired: true });
 });
 
 test('the engine lists and kills with the admin token header, never in the URL', async () => {
-  const runs = { runs: [{ id: 7, client: 'mcp:s1', kind: 'tool', state: 'running' }], textHeadChars: 200 };
+  const runs = { runs: [{ id: 7, client: 'mcp:s1', kind: 'tool', state: 'running' }], text_head_chars: 200 };
   const { fetch, calls } = fakeFetch({
     'GET /api/v1/admin/runs': (init) => (init.headers[ADMIN_TOKEN_HEADER] === 's3cret'
       ? [200, runs]
       : [403, { error: 'the run administration needs its token: send the header X-Graphersal-Admin-Token' }]),
     'POST /api/v1/admin/runs/cancel': (init) => [200, { cancelled: JSON.parse(init.body).id === 7 }],
   });
-  const engine = new HttpEngine({ ...INFO, adminRuns: { tokenRequired: true } }, { base: BASE, fetch, headers: { Authorization: 'Bearer host' } });
+  const engine = new HttpEngine({ ...INFO, admin_runs: { token_required: true } }, { base: BASE, fetch, headers: { Authorization: 'Bearer host' } });
   assert.deepEqual(await engine.adminRuns(' s3cret '), runs);
   const listed = calls.at(-1);
   assert.equal(listed.path, '/api/v1/admin/runs');
@@ -81,11 +81,11 @@ test('the model names clients, durations and the cut query text', () => {
   assert.equal(durationText(-5), '0 ms');
 
   const model = adminRunsModel({
-    textHeadChars: 5,
+    text_head_chars: 5,
     runs: [
-      { id: 1, client: 'page:me', alias: 'r1', kind: 'query', state: 'running', cancelled: false, startedAtMs: 1700000000000, durationMs: 1500, text: 'g.v()', identity: null, mount: null },
-      { id: 2, client: 'ai:c', kind: 'tool', state: 'queued', cancelled: true, durationMs: 3, text: 'g.e', identity: 'alice', mount: '/db/a' },
-      { id: 3, client: 'page:x', kind: 'layout', state: 'running', cancelled: false, durationMs: 0, text: null },
+      { id: 1, client: 'page:me', run_id: 'r1', kind: 'query', state: 'running', cancelled: false, started_at: '2023-11-14T22:13:20Z', duration_ms: 1500, text: 'g.v()', identity: null, mount: null },
+      { id: 2, client: 'ai:c', kind: 'tool', state: 'queued', cancelled: true, duration_ms: 3, text: 'g.e', identity: 'alice', mount: '/db/a' },
+      { id: 3, client: 'page:x', kind: 'layout', state: 'running', cancelled: false, duration_ms: 0, text: null },
     ],
   }, 'me');
   assert.equal(model.textHeadChars, 5);

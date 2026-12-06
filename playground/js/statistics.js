@@ -79,11 +79,11 @@ export function processMemoryRows(process) {
     const estimate = m.measured === false ? ', estimate' : '';
     rows.push({ name: `Model ${m.name}`, text: `${formatBytes(m.bytes)} (${m.dimension} dimensions${m.default ? ', default' : ''}${estimate})` });
   }
-  const chat = process.aiChat;
+  const chat = process.ai_chat;
   if (chat) {
     const n = chat.conversations;
-    const raw = chat.historyUncompressedBytes > chat.historyBytes ? `, ${formatBytes(chat.historyUncompressedBytes)} uncompressed` : '';
-    rows.push({ name: 'AI Chat history', text: `${formatBytes(chat.historyBytes)} (${n} ${n === 1 ? 'conversation' : 'conversations'}${raw})` });
+    const raw = chat.history_uncompressed_bytes > chat.history_bytes ? `, ${formatBytes(chat.history_uncompressed_bytes)} uncompressed` : '';
+    rows.push({ name: 'AI Chat history', text: `${formatBytes(chat.history_bytes)} (${n} ${n === 1 ? 'conversation' : 'conversations'}${raw})` });
   }
   return rows.length ? rows : null;
 }

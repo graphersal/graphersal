@@ -39,8 +39,8 @@
 //! - `POST /api/ui/ai/conversations/<id>/messages` `{text}` -> `{turn}` (`409` while a turn runs);
 //! - `GET /api/ui/ai/conversations/<id>/events?after=N` -> `{events, running, last}`: the events
 //!   after sequence number `N` (`user`, `assistant`, `tool_call {name, args}`, `tool_result
-//!   {name, ok, summary, text}`, `error {message, help}`, `done {stopped, toolCalls, elapsedMs,
-//!   toolMs, llmCalls, inputTokens, outputTokens, cachedTokens, limitReached}`: the turn's wall
+//!   {name, ok, summary, text}`, `error {message, help}`, `done {stopped, tool_calls, elapsed_ms,
+//!   tool_ms, llm_calls, input_tokens, output_tokens, cached_tokens, limit_reached}`: the turn's wall
 //!   time and the part of it spent in tool calls, its provider calls and their tokens summed
 //!   (input = every request token, the cached ones included), and whether it reached the
 //!   tool-call limit);
@@ -217,12 +217,12 @@ impl TurnTiming {
     fn done_fields(&self) -> Value {
         let elapsed = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
         json!({
-            "elapsedMs": elapsed,
-            "toolMs": self.tool_ms.min(elapsed),
-            "llmCalls": self.llm_calls,
-            "inputTokens": self.input_tokens,
-            "outputTokens": self.output_tokens,
-            "cachedTokens": self.cached_tokens,
+            "elapsed_ms": elapsed,
+            "tool_ms": self.tool_ms.min(elapsed),
+            "llm_calls": self.llm_calls,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "cached_tokens": self.cached_tokens,
         })
     }
 }
@@ -249,7 +249,7 @@ impl State {
     /// Pushes the `done` event of the ending turn and seals the turn into the compressed
     /// history.
     fn push_done(&mut self, stopped: bool, tool_calls: Value, limit_reached: bool) {
-        let mut done = json!({"type": "done", "stopped": stopped, "toolCalls": tool_calls});
+        let mut done = json!({"type": "done", "stopped": stopped, "tool_calls": tool_calls});
         let figures = self
             .timing
             .take()
@@ -257,7 +257,7 @@ impl State {
         if let (Some(done), Value::Object(figures)) = (done.as_object_mut(), figures) {
             done.extend(figures);
         }
-        done["limitReached"] = json!(limit_reached);
+        done["limit_reached"] = json!(limit_reached);
         self.push(done);
         self.log.seal();
     }
@@ -398,16 +398,16 @@ impl Ai {
     }
 }
 
-/// `{provider, model, readOnly, sendsDataTo}` for `GET /api/info` (never the key), or null
-/// without `--ai`. `sendsDataTo` is the provider's host, null for a provider on this machine.
+/// `{provider, model, read_only, sends_data_to}` for `GET /api/info` (never the key), or null
+/// without `--ai`. `sends_data_to` is the provider's host, null for a provider on this machine.
 pub(super) fn status(ai: &Ai) -> Value {
     let config = ai.config();
     json!({
         "provider": config.provider.name(),
         "model": config.model,
-        "readOnly": config.read_only,
-        "sendsDataTo": (!config.is_local()).then(|| config.host()),
-        "maxToolCallsPerTurn": config.max_tool_calls_per_turn,
+        "read_only": config.read_only,
+        "sends_data_to": (!config.is_local()).then(|| config.host()),
+        "max_tool_calls_per_turn": config.max_tool_calls_per_turn,
     })
 }
 
@@ -424,7 +424,7 @@ fn budget_rule(max_calls: u32) -> String {
     )
 }
 
-/// `{conversations, historyBytes, historyUncompressedBytes}` for the process memory report
+/// `{conversations, history_bytes, history_uncompressed_bytes}` for the process memory report
 /// (`None` without `--ai`): the number of conversations kept, the bytes their stored history
 /// takes (compressed per finished turn: the messages sent to the provider, the events shown to
 /// the page and each conversation's graph summary) and the bytes it would take uncompressed.
@@ -436,8 +436,8 @@ pub(super) fn process_memory(ai: &Ai) -> Option<Value> {
         .fold((0, 0), |(s, r), (stored, raw)| (s + stored, r + raw));
     Some(json!({
         "conversations": list.len(),
-        "historyBytes": stored,
-        "historyUncompressedBytes": raw,
+        "history_bytes": stored,
+        "history_uncompressed_bytes": raw,
     }))
 }
 

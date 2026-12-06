@@ -84,6 +84,7 @@ pub struct Request<'a> {
     body: Box<dyn Read + 'a>,
     identity: Option<String>,
     read_only: bool,
+    hide_versions: bool,
     disconnect: Option<crate::Disconnect>,
 }
 
@@ -99,6 +100,7 @@ impl<'a> Request<'a> {
             body: Box::new(body),
             identity: None,
             read_only: false,
+            hide_versions: false,
             disconnect: None,
         }
     }
@@ -178,7 +180,7 @@ impl<'a> Request<'a> {
     /// every other route that writes with `409` [`crate::READ_ONLY_HEADLINE`] and
     /// [`crate::READ_ONLY_REQUEST_HELP`] (the store's fork, backup and view included; exports
     /// and downloads stay open), serves `/mcp` under the context's MCP profile made read-only,
-    /// and answers `readOnly: true` in `GET /api/info` and `GET /api/v1/changes` (and in their
+    /// and answers `read_only: true` in `GET /api/info` and `GET /api/v1/changes` (and in their
     /// `mcp` status). The host's extra routes ([`crate::Hooks::route`]) read the mark here and
     /// decide themselves.
     pub fn mark_read_only(&mut self) {
@@ -188,6 +190,18 @@ impl<'a> Request<'a> {
     /// Whether the request is marked read-only ([`Self::mark_read_only`]).
     pub fn is_read_only(&self) -> bool {
         self.read_only
+    }
+
+    /// Marks the request to leave the versions out of `GET /api/info` (`server.version`,
+    /// `engine_version`): a host that shows them to signed-in callers only marks the anonymous
+    /// ones (EXPERIMENTAL; the static switch is [`crate::ContextBuilder::hide_versions`]).
+    pub fn mark_hide_versions(&mut self) {
+        self.hide_versions = true;
+    }
+
+    /// Whether the request is marked to hide the versions ([`Self::mark_hide_versions`]).
+    pub fn is_hide_versions(&self) -> bool {
+        self.hide_versions
     }
 
     /// The body.

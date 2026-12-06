@@ -4,10 +4,10 @@
 // as possibly stale. Pure logic plus a small poller with injectable timers, so both are tested
 // under Node (playground/tests/change-feed.test.mjs).
 //
-// The server answers `{version, commitSeq, recent: [{version, by, commitSeq}], view, mcp}`:
+// The server answers `{version, commit_seq, recent: [{version, by, commit_seq}], view, mcp}`:
 // `version` grows with every change of the served graph (a commit, a view opened or closed, a
 // rollback), `recent` names who made the last ones (`by`: the `X-Graphersal-Client` id of a page,
-// `mcp`, or empty; `"another identity"` for a change made under another identity than this
+// `mcp`, or null for a request without a client id; `"another identity"` for a change made under another identity than this
 // page's when the host attaches identities, which is never this page's id).
 
 /** Poll interval while the page is visible. */
@@ -17,14 +17,14 @@ export const POLL_MS = 2000;
  * What a feed answer means for a page that knows `knownVersion` and sends `clientId`.
  * `external` is true when at least one change after `knownVersion` was not made by this page,
  * also when the feed no longer lists all of them (a gap: somebody changed a lot).
- * @param {{version:number, commitSeq:number, recent?:Array<{version:number, by:string}>}} answer
+ * @param {{version:number, commit_seq:number, recent?:Array<{version:number, by:string}>}} answer
  * @param {number|null} knownVersion  null: the first answer (sets the baseline, never external)
  * @param {string} clientId
  * @returns {{version:number, commitSeq:number, changed:boolean, external:boolean}}
  */
 export function readChanges(answer, knownVersion, clientId) {
   const version = Number(answer && answer.version) || 0;
-  const commitSeq = Number(answer && answer.commitSeq) || 0;
+  const commitSeq = Number(answer && answer.commit_seq) || 0;
   if (knownVersion === null || knownVersion === undefined || version <= knownVersion) {
     // A restarted server counts from 0 again: a smaller version is a new baseline.
     const restarted = knownVersion !== null && knownVersion !== undefined && version < knownVersion;

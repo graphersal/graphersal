@@ -1,6 +1,6 @@
 // The run administration dialog's model (pure): the rows of `GET /api/admin/runs` (every queued
 // or running run of the served graph, whatever its client), shown only when `/api/info` names
-// `adminRuns` (the host turned it on: `graphersal --server --admin-runs`, graphersal-serve
+// `admin_runs` (the host turned it on: `graphersal --server --admin-runs`, graphersal-serve
 // `ContextBuilder::admin_runs`). Issue #32.
 
 /** How often the open dialog reloads the list, in milliseconds. */
@@ -12,9 +12,9 @@ export const ADMIN_RUNS_REFRESH_MS = 2000;
  * @returns {null|{tokenRequired: boolean}}
  */
 export function adminRunsOf(info) {
-  const admin = info && info.adminRuns;
+  const admin = info && info.admin_runs;
   if (!admin || typeof admin !== 'object' || Array.isArray(admin)) return null;
-  return { tokenRequired: admin.tokenRequired === true };
+  return { tokenRequired: admin.token_required === true };
 }
 
 /** Milliseconds as a short duration: `850 ms`, `12.4 s`, `3 min 5 s`, `2 h 1 min`. */
@@ -42,7 +42,7 @@ export function clientText(client) {
 
 /**
  * The dialog's rows from a list answer, or null without one.
- * @param {Object|null} answer  `GET /api/admin/runs`: `{runs: [...], textHeadChars}`.
+ * @param {Object|null} answer  `GET /api/admin/runs`: `{runs: [...], text_head_chars}`.
  * @param {string} [ownClient]  This page's `X-Graphersal-Client` id: its own runs are marked.
  * @returns {null|{rows: Array<{id:number, client:string, own:boolean, kind:string, state:string,
  *   cancelled:boolean, started:string, duration:string, text:string, truncated:boolean,
@@ -50,7 +50,7 @@ export function clientText(client) {
  */
 export function adminRunsModel(answer, ownClient = '') {
   if (!answer || typeof answer !== 'object' || !Array.isArray(answer.runs)) return null;
-  const head = Number(answer.textHeadChars) || 0;
+  const head = Number(answer.text_head_chars) || 0;
   const rows = answer.runs.map((run) => {
     const text = typeof run.text === 'string' ? run.text : '';
     return {
@@ -60,10 +60,10 @@ export function adminRunsModel(answer, ownClient = '') {
       kind: String(run.kind || 'other'),
       state: run.cancelled ? `${run.state || 'queued'}, cancelled` : String(run.state || 'queued'),
       cancelled: run.cancelled === true,
-      started: run.startedAtMs ? new Date(run.startedAtMs).toLocaleTimeString() : '',
-      duration: durationText(run.durationMs),
+      started: run.started_at ? new Date(run.started_at).toLocaleTimeString() : '',
+      duration: durationText(run.duration_ms),
       text,
-      // The server shows only the first `textHeadChars` characters.
+      // The server shows only the first `text_head_chars` characters.
       truncated: head > 0 && [...text].length >= head,
       identity: typeof run.identity === 'string' ? run.identity : '',
       mount: typeof run.mount === 'string' ? run.mount : '',

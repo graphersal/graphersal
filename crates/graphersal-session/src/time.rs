@@ -4,8 +4,10 @@
 
 use serde_json::Value;
 
-/// Microseconds since the Unix epoch as an RFC 3339 UTC string ending in `Z`.
-pub(crate) fn instant_text(micros: i64) -> String {
+/// Microseconds since the Unix epoch as an RFC 3339 UTC string ending in `Z`: the one
+/// formatter of the session's instants (also behind `store::instant` and `store::format_time`).
+/// A fraction of up to six digits is written only when `fraction` is set and it is not zero.
+pub(crate) fn rfc3339(micros: i64, fraction: bool) -> String {
     let secs = micros.div_euclid(1_000_000);
     let sub = micros.rem_euclid(1_000_000);
     let days = secs.div_euclid(86_400);
@@ -20,17 +22,22 @@ pub(crate) fn instant_text(micros: i64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    let fraction = if sub == 0 {
+    let frac = if !fraction || sub == 0 {
         String::new()
     } else {
         format!(".{sub:06}").trim_end_matches('0').to_string()
     };
     format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}{fraction}Z",
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}{frac}Z",
         rem / 3600,
         rem / 60 % 60,
         rem % 60
     )
+}
+
+/// Microseconds since the Unix epoch as an RFC 3339 UTC string with its fraction.
+pub(crate) fn instant_text(micros: i64) -> String {
+    rfc3339(micros, true)
 }
 
 /// An instant as a JSON string (`null` for none).

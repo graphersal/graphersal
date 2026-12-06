@@ -1,5 +1,5 @@
 //! The run administration over the HTTP boundary (`ContextBuilder::admin_runs`, issue #32): off
-//! by default (404, no `adminRuns` in `/api/info`), the list sees other clients' queued and
+//! by default (404, no `admin_runs` in `/api/info`), the list sees other clients' queued and
 //! running runs, the kill cancels one by id, the token, the allow-list mode, the mount path.
 
 use std::io::Cursor;
@@ -63,7 +63,7 @@ fn execute(
 ) -> std::thread::JoinHandle<Response> {
     let context = context.clone();
     std::thread::spawn(move || {
-        let body = json!({ "script": script, "runId": 1 }).to_string();
+        let body = json!({ "script": script, "run_id": 1 }).to_string();
         handle(
             &context,
             json_request("/api/ui/execute", body.as_bytes())
@@ -115,7 +115,7 @@ fn the_run_administration_is_off_by_default() {
     let context = builder(Arc::new(Runs::default())).build();
     assert!(!context.admin_runs_enabled());
     let info = body_json(&handle(&context, request(Method::Get, "/api/info", b"")));
-    assert!(info.get("adminRuns").is_none(), "{info}");
+    assert!(info.get("admin_runs").is_none(), "{info}");
     let listed = list(&context, None);
     assert_eq!(listed.status(), 404);
     assert_eq!(
@@ -133,7 +133,7 @@ fn the_list_sees_other_clients_runs_and_the_kill_cancels_them() {
     let runs = Arc::new(Runs::default());
     let context = builder(runs.clone()).admin_runs(None).build();
     let info = body_json(&handle(&context, request(Method::Get, "/api/info", b"")));
-    assert_eq!(info["adminRuns"], json!({ "tokenRequired": false }));
+    assert_eq!(info["admin_runs"], json!({ "token_required": false }));
 
     // One running query of tab-a, and one of tab-c queued behind it (one session thread), with a
     // text longer than the head the list shows.
@@ -144,20 +144,20 @@ fn the_list_sees_other_clients_runs_and_the_kill_cancels_them() {
     let listed = wait_for(&context, 2, |_| true);
     assert_eq!(listed[0]["id"], first[0]["id"]);
     assert_eq!(listed[0]["client"], "page:tab-a");
-    assert_eq!(listed[0]["alias"], "1");
+    assert_eq!(listed[0]["run_id"], "1");
     assert_eq!(listed[0]["kind"], "query");
     assert_eq!(listed[0]["state"], "running");
     assert_eq!(listed[0]["text"], ENDLESS);
     assert_eq!(listed[0]["cancelled"], false);
     assert_eq!(listed[0]["mount"], Value::Null);
-    assert!(listed[0]["startedAtMs"].as_u64().unwrap() > 0);
-    assert!(listed[0]["durationMs"].is_u64());
+    assert!(listed[0]["started_at"].as_str().unwrap().ends_with('Z'));
+    assert!(listed[0]["duration_ms"].is_u64());
     assert_eq!(listed[1]["client"], "page:tab-c");
     assert_eq!(listed[1]["state"], "queued");
     let head: String = long.chars().take(RUN_TEXT_HEAD_CHARS).collect();
     assert_eq!(listed[1]["text"], head.as_str());
     assert_eq!(
-        body_json(&list(&context, None))["textHeadChars"],
+        body_json(&list(&context, None))["text_head_chars"],
         RUN_TEXT_HEAD_CHARS
     );
 
@@ -199,7 +199,7 @@ fn the_token_is_checked() {
         .admin_runs(Some("s3cret".to_string()))
         .build();
     let info = body_json(&handle(&context, request(Method::Get, "/api/info", b"")));
-    assert_eq!(info["adminRuns"], json!({ "tokenRequired": true }));
+    assert_eq!(info["admin_runs"], json!({ "token_required": true }));
     let missing = list(&context, None);
     assert_eq!(missing.status(), 403);
     assert_eq!(

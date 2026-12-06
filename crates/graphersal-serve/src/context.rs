@@ -351,6 +351,8 @@ pub(crate) struct Client {
     /// The request is marked read-only ([`Request::mark_read_only`]); reset with every request
     /// like the identity.
     pub(crate) read_only: bool,
+    /// The request is marked to hide the versions ([`Request::mark_hide_versions`]).
+    pub(crate) hide_versions: bool,
     /// The number of a request without `X-Graphersal-Client`: its runs are keyed by it, so no
     /// other request can cancel them by id ([`Client::run_key`]).
     pub(crate) anonymous: Option<u64>,
@@ -368,6 +370,7 @@ impl Client {
             key: None,
             identity: None,
             read_only: false,
+            hide_versions: false,
             anonymous: None,
             disconnect: None,
         }
@@ -448,17 +451,18 @@ impl Feed {
     pub(crate) fn to_value(&self, viewer: Option<&str>) -> Value {
         json!({
             "version": self.version,
-            "commitSeq": self.commit_seq,
+            "commit_seq": self.commit_seq,
             "recent": self.recent.iter().map(|entry| {
                 if entry.client.identity.as_deref() != viewer {
                     return json!({
                         "version": entry.version, "by": FEED_OTHER_IDENTITY,
-                        "commitSeq": entry.commit_seq,
+                        "commit_seq": entry.commit_seq,
                     });
                 }
                 let mut change = json!({
-                    "version": entry.version, "by": entry.client.name,
-                    "commitSeq": entry.commit_seq,
+                    "version": entry.version,
+                    "by": (!entry.client.name.is_empty()).then_some(&entry.client.name),
+                    "commit_seq": entry.commit_seq,
                 });
                 if let Some(detail) = &entry.client.detail {
                     change["detail"] = json!(detail);
@@ -480,6 +484,12 @@ thread_local! {
 /// `false` on a thread that answers no request (a stream connection, the session thread).
 pub(crate) fn request_read_only() -> bool {
     CLIENT.with(|c| c.borrow().read_only)
+}
+
+/// Whether the request this thread answers is marked to hide the versions
+/// ([`Request::mark_hide_versions`]).
+pub(crate) fn request_hide_versions() -> bool {
+    CLIENT.with(|c| c.borrow().hide_versions)
 }
 
 /// Runs `run` with `client` as this thread's client (restored afterwards).
@@ -617,14 +627,19 @@ pub struct Context {
     pub(crate) check: HostCheck,
     /// The host's request filter, run after the checks; `None`: none.
     pub(crate) filter: Option<Arc<dyn RequestFilter>>,
-    /// Whether the host process counts its allocations (`GET /api/info` `memoryTracked`).
+    /// Whether the host process counts its allocations (`GET /api/info` `memory_tracked`).
     pub(crate) memory_tracked: bool,
-    /// The playground UI profile `GET /api/info` names (`uiProfile`), or `None`: the field is
+    /// The playground UI profile `GET /api/info` names (`ui_profile`), or `None`: the field is
     /// absent and the UI shows its built-in `full` profile.
     pub(crate) ui_profile: Option<Value>,
     /// The host's name, `GET /api/info` `server` ([`ContextBuilder::server_name`]); `None`:
     /// [`crate::DEFAULT_SERVER_NAME`].
     pub(crate) server_name: Option<String>,
+    /// The host's own version, `GET /api/info` `server.version`
+    /// ([`ContextBuilder::server_version`]); `None`: [`crate::VERSION`].
+    pub(crate) server_version: Option<String>,
+    /// Versions left out of `GET /api/info` ([`ContextBuilder::hide_versions`]).
+    pub(crate) hide_versions: bool,
     /// Whether the host is a development server (`GET /api/info` `dev`,
     /// [`ContextBuilder::dev`]).
     pub(crate) dev: bool,
@@ -735,6 +750,8 @@ pub struct ContextBuilder {
     memory_tracked: bool,
     ui_profile: Option<Value>,
     server_name: Option<String>,
+    server_version: Option<String>,
+    hide_versions: bool,
     dev: bool,
     mount_path: Option<String>,
     allow_list: Option<AllowList>,
@@ -788,7 +805,7 @@ impl ContextBuilder {
     /// The graph refuses every write; "Save to file" is refused. With
     /// [`Self::runtime_read_only`] the toggle's initial value; without it the host makes the
     /// graph refuse its writes itself (the CLI's `--read-only` registers a commit hook of its
-    /// own), and the flag only answers `GET /api/info` `readOnly` and refuses "Save to file".
+    /// own), and the flag only answers `GET /api/info` `read_only` and refuses "Save to file".
     pub fn read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
         self
@@ -809,7 +826,7 @@ impl ContextBuilder {
     /// `enable`, `schedule`, `run`; save to file keeps its `409` "nothing is saved"); the job
     /// ticker starts no scheduled job (all of them pause, the workload statistics flush too).
     /// Reading, backups, forks, snapshots, views and verify stay allowed. `GET /api/info` and
-    /// `GET /api/v1/changes` answer `readOnly`, as does the MCP status of the context.
+    /// `GET /api/v1/changes` answer `read_only`, as does the MCP status of the context.
     ///
     /// The hook is on the graph, not on the context: two contexts over one session (or a graph
     /// a host serves in several contexts) refuse each other's writes while either one is
@@ -903,14 +920,14 @@ impl ContextBuilder {
     }
 
     /// Whether the host process counts its allocations (it installs
-    /// `graphersal::alloc_tracking`'s allocator), as `GET /api/info` `memoryTracked` tells the
+    /// `graphersal::alloc_tracking`'s allocator), as `GET /api/info` `memory_tracked` tells the
     /// UI; default: `false`.
     pub fn memory_tracked(mut self, tracked: bool) -> Self {
         self.memory_tracked = tracked;
         self
     }
 
-    /// The playground UI profile this context's pages show, as `GET /api/info` `uiProfile`
+    /// The playground UI profile this context's pages show, as `GET /api/info` `ui_profile`
     /// tells the UI: the name of a built-in profile (`"full"`, the playground as it always was;
     /// `"demo"`) or a profile object (`{name, title, startTab, can, tabs, cards, files}`, the
     /// format of the playground's `js/ui-profiles.js`); default: none, the field is absent and
@@ -923,12 +940,31 @@ impl ContextBuilder {
         self
     }
 
-    /// The host's name, as `GET /api/info` `server` answers it (`"graphersal-server"`, ...);
-    /// default: [`crate::DEFAULT_SERVER_NAME`], the CLI's dev server. It only names the host:
-    /// the playground recognizes a Graphersal host by `protocol` ([`crate::PROTOCOL`]), never
-    /// by this name (EXPERIMENTAL).
+    /// The host's name, as `GET /api/info` `server.name` answers it (`"graphersal-server"`,
+    /// ...); default: [`crate::DEFAULT_SERVER_NAME`], the CLI's dev server. It only names the
+    /// host: the playground recognizes a Graphersal host by `api` ([`crate::API`]), never by
+    /// this name (EXPERIMENTAL).
     pub fn server_name(mut self, name: impl Into<String>) -> Self {
         self.server_name = Some(name.into());
+        self
+    }
+
+    /// The host's own version, as `GET /api/info` `server.version` answers it; default:
+    /// [`crate::VERSION`] (the dev server is the engine's own host). A host with its own
+    /// release number (graphersal-server) sets it; `engine_version` stays this crate's
+    /// (EXPERIMENTAL).
+    pub fn server_version(mut self, version: impl Into<String>) -> Self {
+        self.server_version = Some(version.into());
+        self
+    }
+
+    /// Leaves the versions out of `GET /api/info` (`server.version` and `engine_version`):
+    /// nothing hides them unless the host says so (graphersal-server does for an anonymous
+    /// caller when its `show_version_to_anonymous` is off). This is the static switch; a host
+    /// that decides per request marks the request ([`crate::Request::mark_hide_versions`]).
+    /// Default: `false` (EXPERIMENTAL).
+    pub fn hide_versions(mut self, hide: bool) -> Self {
+        self.hide_versions = hide;
         self
     }
 
@@ -944,14 +980,14 @@ impl ContextBuilder {
     /// EXPERIMENTAL. The core does not route by it: the HOST strips the prefix from the request
     /// target when it builds the [`crate::Request`] (`/db/acme/api/info` -> `/api/info`, `/db/acme/`
     /// -> `/`) and picks the context in its [`crate::GraphResolver`]. The core only tells the
-    /// clients where they are: `GET /api/info` answers it as `mountPath` (and `openapi` as
+    /// clients where they are: `GET /api/info` answers it as `mount_path` (and `openapi` as
     /// `<mount>/openapi.json`), the MCP status (`/api/info` and `/api/v1/changes` `mcp.endpoint`)
     /// as `<mount>/mcp`. The playground's own URLs are relative, so its pages work under the
     /// prefix as long as the host redirects `/db/acme` to `/db/acme/`.
     ///
     /// The path is normalised to one leading `/` and no trailing `/` (`db/acme/` ->
     /// `/db/acme`); an empty path or `/` means the root (`None`). Default: `None`, the server's root
-    /// (`mountPath` absent, `endpoint` `/mcp`: the answers of a host that sets none are
+    /// (`mount_path` absent, `endpoint` `/mcp`: the answers of a host that sets none are
     /// unchanged).
     pub fn mount_path(mut self, path: Option<String>) -> Self {
         self.mount_path = path.and_then(|path| normalize_mount_path(&path));
@@ -959,7 +995,7 @@ impl ContextBuilder {
     }
 
     /// The **allow-list mode** of the HTTP API (EXPERIMENTAL, like this crate): the context
-    /// answers only `GET /api/info` (with `apiMode: "allow-list"`), `GET /api/v1/changes` and
+    /// answers only `GET /api/info` (with `api_mode: "allow-list"`), `GET /api/v1/changes` and
     /// `POST /api/v1/query` `{name, params}` for the saved queries `selection` selects, each run
     /// under `policy` (the engine authorizes the run once, before it starts: a write the policy
     /// does not allow changes nothing and answers `{ok: false, error}`). Every other `/api/`
@@ -991,7 +1027,7 @@ impl ContextBuilder {
     /// `token`: when set, every admin request must carry it in the header
     /// `X-Graphersal-Admin-Token` (else `403`); `None` (or empty): no token, the request
     /// filter and the [`HostCheck`] are the only gates. `GET /api/info` then answers
-    /// `adminRuns: {"tokenRequired": bool}`. Default: off, the field is absent and both
+    /// `admin_runs: {"token_required": bool}`. Default: off, the field is absent and both
     /// endpoints answer `404` (the query texts are other clients' data); the allow-list mode
     /// refuses them (`403`) like every other endpoint.
     pub fn admin_runs(mut self, token: Option<String>) -> Self {
@@ -1076,6 +1112,8 @@ impl ContextBuilder {
             memory_tracked: self.memory_tracked,
             ui_profile: self.ui_profile,
             server_name: self.server_name,
+            server_version: self.server_version,
+            hide_versions: self.hide_versions,
             dev: self.dev,
             mount_path: self.mount_path,
             presets: Arc::new(crate::presets::Presets::new(self.presets)),
@@ -1133,6 +1171,8 @@ impl Context {
             memory_tracked: false,
             ui_profile: None,
             server_name: None,
+            server_version: None,
+            hide_versions: false,
             dev: false,
             mount_path: None,
             allow_list: None,
@@ -1170,7 +1210,7 @@ impl Context {
     }
 
     /// Whether the graph is served read-only now: the builder's [`ContextBuilder::read_only`],
-    /// or what [`Context::set_read_only`] set last (`GET /api/info` `readOnly`).
+    /// or what [`Context::set_read_only`] set last (`GET /api/info` `read_only`).
     pub fn is_read_only(&self) -> bool {
         self.read_only.load(Ordering::SeqCst)
     }

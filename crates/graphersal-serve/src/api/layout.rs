@@ -66,7 +66,7 @@ pub(super) fn route(
     let body = request.json_body()?;
     let budget_ms = budget(&body);
     // A slice is a run of the page with a token of its own: the page's Stop (`POST
-    // /api/v1/cancel` without a `runId`) ends it, also while it waits for the session.
+    // /api/v1/cancel` without a `run_id`) ends it, also while it waits for the session.
     let slice = |job: SliceJob| {
         let cancel = CancelToken::new();
         let _run = context.register_run(None, cancel.clone(), RunKind::Layout, None)?;
