@@ -479,7 +479,7 @@ fn a_cancel_reaches_only_the_clients_own_run() {
     const ENDLESS: &str = "g.inject(1).repeat(__.identity()).times(100000000).count().next()";
     let runs = Arc::new(Runs::default());
     let context = context_with(runs.clone(), None);
-    let body = json!({ "script": ENDLESS, "runId": "r1" }).to_string();
+    let body = json!({ "script": ENDLESS, "runId": 1 }).to_string();
     let running = {
         let context = context.clone();
         std::thread::spawn(move || {
@@ -494,20 +494,17 @@ fn a_cancel_reaches_only_the_clients_own_run() {
     // Another client's Stop and another run id of the same client reach nothing.
     let other = handle(
         &context,
-        json_request("/api/cancel", br#"{"runId": "r1"}"#)
-            .with_header("X-Graphersal-Client", "tab-b"),
+        json_request("/api/cancel", br#"{"runId": 1}"#).with_header("X-Graphersal-Client", "tab-b"),
     );
     assert_eq!(body_json(&other)["cancelled"], false);
     let wrong_id = handle(
         &context,
-        json_request("/api/cancel", br#"{"runId": "r2"}"#)
-            .with_header("X-Graphersal-Client", "tab-a"),
+        json_request("/api/cancel", br#"{"runId": 2}"#).with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(body_json(&wrong_id)["cancelled"], false);
     let own = handle(
         &context,
-        json_request("/api/cancel", br#"{"runId": "r1"}"#)
-            .with_header("X-Graphersal-Client", "tab-a"),
+        json_request("/api/cancel", br#"{"runId": 1}"#).with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(body_json(&own)["cancelled"], true);
     let answer = running.join().unwrap();
@@ -521,8 +518,8 @@ fn a_cancel_reaches_only_the_clients_own_run() {
         request(Method::Post, "/api/cancel", b"").with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(body_json(&stop)["cancelled"], false);
-    // A runId that is not a short string is refused.
-    let bad = handle(&context, json_request("/api/cancel", br#"{"runId": 7}"#));
+    // A runId that is not an integer is refused.
+    let bad = handle(&context, json_request("/api/cancel", br#"{"runId": "7"}"#));
     assert_eq!(bad.status(), 400);
 }
 
@@ -565,7 +562,7 @@ fn start_endless(
     const ENDLESS: &str = "g.inject(1).repeat(__.identity()).times(100000000).count().next()";
     let context = context.clone();
     std::thread::spawn(move || {
-        let body = json!({ "script": ENDLESS, "runId": "r1" }).to_string();
+        let body = json!({ "script": ENDLESS, "runId": 1 }).to_string();
         handle(
             &context,
             as_user(json_request("/api/execute", body.as_bytes()), user, tab),
@@ -576,7 +573,7 @@ fn start_endless(
 /// `POST /api/cancel` of `user` from the page `tab`: the run `r1`, or every run of the page.
 fn cancel_as(context: &Arc<Context>, user: Option<&str>, tab: &str, run_id: bool) -> Value {
     let request = if run_id {
-        json_request("/api/cancel", br#"{"runId": "r1"}"#)
+        json_request("/api/cancel", br#"{"runId": 1}"#)
     } else {
         request(Method::Post, "/api/cancel", b"")
     };
@@ -964,7 +961,7 @@ fn every_error_answer_is_a_problem_document() {
         ),
         (
             &plain,
-            json_request("/api/v1/cancel", b"{\"runId\": 7}"),
+            json_request("/api/v1/cancel", b"{\"runId\": \"7\"}"),
             codes::INVALID_RUN_ID,
         ),
         (

@@ -63,7 +63,7 @@ fn execute(
 ) -> std::thread::JoinHandle<Response> {
     let context = context.clone();
     std::thread::spawn(move || {
-        let body = json!({ "script": script, "runId": "r1" }).to_string();
+        let body = json!({ "script": script, "runId": 1 }).to_string();
         handle(
             &context,
             json_request("/api/execute", body.as_bytes())
@@ -144,7 +144,7 @@ fn the_list_sees_other_clients_runs_and_the_kill_cancels_them() {
     let listed = wait_for(&context, 2, |_| true);
     assert_eq!(listed[0]["id"], first[0]["id"]);
     assert_eq!(listed[0]["client"], "page:tab-a");
-    assert_eq!(listed[0]["alias"], "r1");
+    assert_eq!(listed[0]["alias"], "1");
     assert_eq!(listed[0]["kind"], "query");
     assert_eq!(listed[0]["state"], "running");
     assert_eq!(listed[0]["text"], ENDLESS);

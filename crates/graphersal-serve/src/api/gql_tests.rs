@@ -235,7 +235,7 @@ fn a_malformed_body_is_a_400() {
             json!({ "query": "RETURN 1", "options": { "nope": true } }),
             "invalid options",
         ),
-        (json!({ "query": "RETURN 1", "runId": "" }), "runId"),
+        (json!({ "query": "RETURN 1", "runId": "" }), "run_id"),
     ] {
         let answer = gql_request(&context, &body);
         assert_eq!(answer.status(), 400, "{body}: {}", text(&answer));
@@ -404,7 +404,7 @@ fn a_run_is_registered_as_a_gql_run_with_its_call_text() {
         json!({
             "query": "MATCH (p:person) WHERE p.age > $min RETURN p.name",
             "params": { "min": 30 },
-            "runId": "r1",
+            "runId": 1,
         }),
     );
     assert_eq!(answer["ok"], true, "{answer}");
@@ -412,7 +412,7 @@ fn a_run_is_registered_as_a_gql_run_with_its_call_text() {
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].kind(), RunKind::Gql);
     assert_eq!(RunKind::Gql.name(), "gql");
-    assert_eq!(runs[0].alias(), Some("r1"));
+    assert_eq!(runs[0].alias(), Some("1"));
     assert_eq!(
         runs[0].text(),
         Some("g.gql(\"MATCH (p:person) WHERE p.age > $min RETURN p.name\", #{min: 30})")

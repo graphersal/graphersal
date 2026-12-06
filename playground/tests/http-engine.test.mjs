@@ -97,16 +97,16 @@ test('stop cancels on the server and flags the cancelled run as stopped', async 
     return fetch(url, init);
   };
   const engine = new HttpEngine(INFO, { base: BASE, fetch: slowFetch });
-  const running = engine.execute('loop {}', {}, { runId: 'run-7' });
-  const stopped = await engine.stop('run-7');
+  const running = engine.execute('loop {}', {}, { runId: 7 });
+  const stopped = await engine.stop(7);
   assert.deepEqual(stopped, { restored: null, cancelled: true });
   release();
   const res = await running;
   assert.equal(res.stopped, true);
   assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ['POST /api/cancel', 'POST /api/execute']);
   // Both name the run: the server cancels exactly it.
-  assert.deepEqual(JSON.parse(calls[0].init.body), { runId: 'run-7' });
-  assert.deepEqual(JSON.parse(calls[1].init.body), { script: 'loop {}', options: {}, runId: 'run-7' });
+  assert.deepEqual(JSON.parse(calls[0].init.body), { runId: 7 });
+  assert.deepEqual(JSON.parse(calls[1].init.body), { script: 'loop {}', options: {}, runId: 7 });
 });
 
 test('stop without a run id cancels every run of the page (no body)', async () => {
