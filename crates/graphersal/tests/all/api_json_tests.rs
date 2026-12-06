@@ -490,26 +490,24 @@ fn the_typed_writer_is_not_slower_than_the_plain_one() {
         let exec = eval_value(graph.clone(), &format!("{script}.execute()"))
             .expect("runs")
             .cast::<ScriptExecution>();
-        let time = |encoding: ValueEncoding| {
-            let mut runs: Vec<f64> = (0..7)
-                .map(|_| {
-                    let mut out = String::new();
-                    let started = std::time::Instant::now();
-                    exec.write_results_json_with(&mut out, encoding)
-                        .expect("written");
-                    let elapsed = started.elapsed().as_secs_f64();
-                    assert!(out.len() > 1_000_000);
-                    elapsed
-                })
-                .collect();
-            runs.sort_by(f64::total_cmp);
-            runs[runs.len() / 2]
+        let run = |encoding: ValueEncoding| {
+            let mut out = String::new();
+            let started = std::time::Instant::now();
+            exec.write_results_json_with(&mut out, encoding)
+                .expect("written");
+            let elapsed = started.elapsed().as_secs_f64();
+            assert!(out.len() > 1_000_000);
+            elapsed
         };
-        // Warm up both, then measure alternately.
-        time(ValueEncoding::Plain);
-        time(ValueEncoding::Typed);
-        let plain = time(ValueEncoding::Plain);
-        let typed = time(ValueEncoding::Typed);
+        // Warm up both, then measure interleaved (a load burst hits both sides alike) and
+        // compare the fastest runs (the least disturbed by other work on the machine).
+        run(ValueEncoding::Plain);
+        run(ValueEncoding::Typed);
+        let (mut plain, mut typed) = (f64::INFINITY, f64::INFINITY);
+        for _ in 0..9 {
+            plain = plain.min(run(ValueEncoding::Plain));
+            typed = typed.min(run(ValueEncoding::Typed));
+        }
         eprintln!(
             "{script}: 100000 rows, plain {:.1} ms, typed {:.1} ms ({:.2}x)",
             plain * 1e3,
