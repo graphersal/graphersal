@@ -8,9 +8,10 @@ use crate::value::{ElementProperty, compact_string_heap_bytes};
 /// A path returned as a value: its objects, first position first, and per position the step
 /// labels (`as("a")`) attached there, as TinkerPop's `Path` carries them.
 ///
-/// A position without a label has an empty label list, so [`PathValue::objects`] and
-/// [`PathValue::labels`] always have the same length. A GQL path has no step labels: every list
-/// is empty.
+/// A position without a label has an empty label list: [`PathValue::labels_at`] answers an empty
+/// slice for it and [`PathValue::labels`] yields one slice per position, as many as
+/// [`PathValue::objects`] has. A path none of whose positions is labelled (every GQL path, most
+/// `path()` results) stores no label lists at all, so it costs no more than its objects.
 ///
 /// **A path is the list of its objects for comparison.** Equality, hashing and ordering of
 /// [`ElementProperty::Path`] look only at the objects and ignore the labels, so a path equals
@@ -22,6 +23,8 @@ use crate::value::{ElementProperty, compact_string_heap_bytes};
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PathValue {
     objects: Vec<ElementProperty>,
+    /// Empty when no position is labelled (the invariant that keeps `==` exact); otherwise
+    /// one list per position.
     labels: Vec<Vec<CompactString>>,
 }
 
@@ -32,13 +35,25 @@ impl PathValue {
         steps: impl IntoIterator<Item = (ElementProperty, Vec<CompactString>)>,
     ) -> Self {
         let (objects, labels) = steps.into_iter().unzip();
+        Self::new(objects, labels)
+    }
+
+    /// Builds a path, dropping the label lists when every one is empty.
+    pub(crate) fn new(objects: Vec<ElementProperty>, labels: Vec<Vec<CompactString>>) -> Self {
+        let labels = if labels.iter().all(Vec::is_empty) {
+            Vec::new()
+        } else {
+            labels
+        };
         Self { objects, labels }
     }
 
     /// A path of `objects` without step labels (every label list empty).
     pub fn from_objects(objects: Vec<ElementProperty>) -> Self {
-        let labels = vec![Vec::new(); objects.len()];
-        Self { objects, labels }
+        Self {
+            objects,
+            labels: Vec::new(),
+        }
     }
 
     /// The number of positions.
@@ -61,10 +76,16 @@ impl PathValue {
         &self.objects
     }
 
-    /// The step labels per position, as long as [`Self::objects`] (an empty list for a
+    /// The step labels attached at `position` (empty for a position without a label or one
+    /// past the end).
+    pub fn labels_at(&self, position: usize) -> &[CompactString] {
+        self.labels.get(position).map_or(&[], Vec::as_slice)
+    }
+
+    /// The step labels per position, as many slices as [`Self::objects`] (an empty slice for a
     /// position without a label).
-    pub fn labels(&self) -> &[Vec<CompactString>] {
-        &self.labels
+    pub fn labels(&self) -> impl ExactSizeIterator<Item = &[CompactString]> {
+        (0..self.objects.len()).map(|position| self.labels_at(position))
     }
 
     /// The objects, mutable (crate-internal: the labels stay as they are).
@@ -77,9 +98,11 @@ impl PathValue {
         self.objects
     }
 
-    /// The objects and the labels per position, consuming the path.
+    /// The objects and the labels per position (as many lists as objects), consuming the path.
     pub fn into_parts(self) -> (Vec<ElementProperty>, Vec<Vec<CompactString>>) {
-        (self.objects, self.labels)
+        let mut labels = self.labels;
+        labels.resize_with(self.objects.len(), Vec::new);
+        (self.objects, labels)
     }
 
     /// The heap bytes this value owns outside its own struct, without the objects' own heap

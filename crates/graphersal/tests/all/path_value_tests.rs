@@ -17,7 +17,6 @@ fn modern() -> Arc<Graph> {
 
 fn labels(path: &PathValue) -> Vec<Vec<&str>> {
     path.labels()
-        .iter()
         .map(|step| step.iter().map(CompactString::as_str).collect())
         .collect()
 }
@@ -276,5 +275,20 @@ fn a_gql_path_result_is_a_path_value_without_labels() {
         .and_then(ElementProperty::as_path)
         .expect("a path value");
     assert_eq!(path.len(), 3);
-    assert!(path.labels().iter().all(Vec::is_empty));
+    assert!(path.labels().all(<[CompactString]>::is_empty));
+}
+
+#[test]
+fn an_unlabelled_path_is_equal_across_both_constructors() {
+    let steps = || {
+        [
+            (ElementProperty::from(1_i64), Vec::new()),
+            (2_i64.into(), Vec::new()),
+        ]
+    };
+    let a = PathValue::from_steps(steps());
+    let b = PathValue::from_objects(vec![1_i64.into(), 2_i64.into()]);
+    assert_eq!(a, b);
+    assert_eq!(a.labels().count(), 2);
+    assert!(a.labels_at(1).is_empty() && a.labels_at(9).is_empty());
 }

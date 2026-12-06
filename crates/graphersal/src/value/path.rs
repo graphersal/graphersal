@@ -128,6 +128,11 @@ impl<S: GraphStorage> TraverserPath<S> {
         self.steps.iter().map(|step| &step.value)
     }
 
+    /// Whether any position carries a step label.
+    pub(crate) fn has_labels(&self) -> bool {
+        self.steps.iter().any(|step| step.label.is_some())
+    }
+
     /// Returns the step labels attached to the object at `position`, if any.
     pub fn labels(&self, position: usize) -> Option<&[CompactString]> {
         self.steps

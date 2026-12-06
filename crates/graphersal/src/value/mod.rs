@@ -1667,7 +1667,7 @@ impl<S: GraphStorage> From<&ElementProperty> for TraverserValue<S> {
                 path.objects()
                     .iter()
                     .zip(path.labels())
-                    .map(|(object, labels)| (TraverserValue::from(object), labels.clone())),
+                    .map(|(object, labels)| (TraverserValue::from(object), labels.to_vec())),
             )),
             ElementProperty::Object(obj) => TraverserValue::Object(
                 obj.iter()
@@ -1933,14 +1933,17 @@ impl<S: GraphStorage> TraverserValue<S> {
     // Out of line: `materialize` recurses through nested values.
     #[inline(never)]
     fn path_with_labels(path: &TraverserPath<S>, objects: Vec<ElementProperty>) -> ElementProperty {
-        let labels = (0..objects.len()).map(|position| {
-            path.labels(position)
-                .map(<[CompactString]>::to_vec)
-                .unwrap_or_default()
-        });
-        ElementProperty::Path(Box::new(PathValue::from_steps(
-            objects.into_iter().zip(labels),
-        )))
+        if !path.has_labels() {
+            return ElementProperty::Path(Box::new(PathValue::from_objects(objects)));
+        }
+        let labels = (0..objects.len())
+            .map(|position| {
+                path.labels(position)
+                    .map(<[CompactString]>::to_vec)
+                    .unwrap_or_default()
+            })
+            .collect();
+        ElementProperty::Path(Box::new(PathValue::new(objects, labels)))
     }
 
     // Out of line: `into_node_property` recurses through nested values, so every arm that

@@ -183,6 +183,7 @@ pub(crate) struct ExecutedItems<T> {
     pub(crate) changes: crate::graph::UnitChanges,
     /// The `RETURN` column names of a GQL query (see [`GraphTraversalSource::gql_columns`]);
     /// set by the script layer after the run, `None` here.
+    #[cfg_attr(not(feature = "script"), allow(dead_code))]
     pub(crate) columns: Option<std::sync::Arc<[CompactString]>>,
 }
 
