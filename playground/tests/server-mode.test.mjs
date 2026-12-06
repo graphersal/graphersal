@@ -174,7 +174,7 @@ test('the HTTP engine passes mountPath, database, home and the raw info on', asy
     return { ok: true, status: 200, text: async () => JSON.stringify(info) };
   };
   const base = 'http://127.0.0.1:8484/db/acme/';
-  const raw = { ...DEV_INFO, version: '1', mountPath: '/db/acme', home: '/', uploadBytes: 4096, mcp: { endpoint: '/db/acme/mcp', readOnly: false, client: null } };
+  const raw = { ...DEV_INFO, version: '1', mountPath: '/db/acme', home: '/', uploadBytes: 4096, mcp: { endpoint: '/db/acme/mcp', read_only: false, client: null } };
   const engine = await HttpEngine.detect({ base, fetch: fake(raw) });
   const info = await engine.info();
   assert.equal(info.mountPath, '/db/acme');

@@ -311,12 +311,12 @@ impl Mcp {
         self.token.is_some()
     }
 
-    /// `{endpoint, readOnly, client: {name, version} | null}`: what a status page shows of the
-    /// endpoint (`readOnly` of the default profile, `client` = the last `initialize`'s client).
+    /// `{endpoint, read_only, client: {name, version} | null}`: what a status page shows of the
+    /// endpoint (`read_only` of the default profile, `client` = the last `initialize`'s client).
     pub fn status(&self) -> Value {
         json!({
             "endpoint": self.endpoint,
-            "readOnly": self.profile.read_only,
+            "read_only": self.profile.read_only,
             "client": self.client.lock().ok().and_then(|c| c.clone()),
         })
     }
@@ -1104,7 +1104,7 @@ failing query changes nothing. Errors carry a `Help:` line that names the fix. A
 compact JSON. `query`, `gql` and `run_saved_query` page their results: at most `max_rows` \
 results (default 100) after the first `offset` ones (default 0), `max_items` items of every \
 nested list (default 100), and only whole results within the server's answer limit \
-(`graph_info`: `answerLimitChars`); a trailing note says what was shown and names the next \
+(`graph_info`: `answer_limit_chars`); a trailing note says what was shown and names the next \
 page's `offset`. Bound large answers in the query itself (LIMIT, `values(..)`) or page them. \
 Persistence \
 (checkpoints, history, views of past states) is the user's, in the browser: when the user opens \

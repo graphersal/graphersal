@@ -231,14 +231,14 @@ impl GraphEntry {
     fn to_text(&self) -> String {
         let mut pairs = vec![("name", json!(self.name))];
         if let Some(target) = &self.alias_of {
-            pairs.push(("aliasOf", json!(target)));
+            pairs.push(("alias_of", json!(target)));
         }
         pairs.push(("kind", json!(self.kind.as_str())));
         pairs.push(("state", json!(self.state.as_str())));
         if let Some(reason) = self.state.reason() {
             pairs.push(("reason", json!(reason)));
         }
-        pairs.push(("readOnly", json!(self.read_only)));
+        pairs.push(("read_only", json!(self.read_only)));
         if let Some(description) = &self.description {
             pairs.push(("description", json!(description)));
         }
@@ -633,7 +633,7 @@ impl Mcp {
             .as_deref()
             .and_then(|name| directory.resolve(name).ok());
         Ok(format!(
-            "{{\"graphs\":[{}],\"selected\":{},\"selectedGraph\":{}}}",
+            "{{\"graphs\":[{}],\"selected\":{},\"selected_graph\":{}}}",
             graphs.join(","),
             json!(selected),
             json!(target)
@@ -689,7 +689,7 @@ impl Mcp {
             pairs.push(("state", json!(entry.state.as_str())));
         }
         let read_only = profile.read_only || entry.is_some_and(|e| e.read_only);
-        pairs.push(("readOnly", json!(read_only)));
+        pairs.push(("read_only", json!(read_only)));
         pairs.push((
             "note",
             json!(

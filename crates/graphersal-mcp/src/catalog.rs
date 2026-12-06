@@ -178,7 +178,7 @@ pub(crate) fn all_tools() -> Vec<Tool> {
                             {"type": "array", "items": {"type": "string", "enum": ["lz4", "dedup"]}},
                         ],
                     },
-                    "minBytes": {"type": "integer", "minimum": 0, "description": "Measure only this threshold (default: several; 0 only for dedup)."},
+                    "min_bytes": {"type": "integer", "minimum": 0, "description": "Measure only this threshold (default: several; 0 only for dedup)."},
                     "dictionary": {"type": "boolean", "description": "Measure only with (true) or without (false) a dictionary (default: both)."},
                 },
                 "required": ["label", "path"],
@@ -196,7 +196,7 @@ pub(crate) fn all_tools() -> Vec<Tool> {
                     "path": {"type": "string", "description": "The property path: a name or a jpath of names (details.career.cv)."},
                     "element": {"type": "string", "enum": ["vertex", "edge"], "description": "Default vertex."},
                     "codec": {"type": "string", "enum": ["lz4", "dedup"], "description": "lz4 (default) compresses each value; dedup stores each distinct value once."},
-                    "minBytes": {"type": "integer", "minimum": 0, "description": "Shorter strings stay plain (lz4: 1 or more, default 256; dedup: default 0, every string; dedup on a top-level key also stores every number, boolean, date, array or object value once)."},
+                    "min_bytes": {"type": "integer", "minimum": 0, "description": "Shorter strings stay plain (lz4: 1 or more, default 256; dedup: default 0, every string; dedup on a top-level key also stores every number, boolean, date, array or object value once)."},
                     "dictionary": {"type": "boolean", "description": "lz4 only: build a dictionary from the rule's values (default true; a dedup rule has none)."},
                     "replaces": {"type": "string", "description": "Rename: the rule this one replaces (dropped in the same commit)."},
                 },
@@ -375,7 +375,7 @@ pub(crate) fn all_tools() -> Vec<Tool> {
             json!({
                 "type": "object",
                 "properties": {
-                    "max_rows": {"type": "integer", "minimum": 1, "description": "Rows per list (tools, savedQueries, clients), most calls first (default 50)."},
+                    "max_rows": {"type": "integer", "minimum": 1, "description": "Rows per list (tools, saved_queries, clients), most calls first (default 50)."},
                 },
             }),
         ),
@@ -585,7 +585,7 @@ pub(crate) fn description(name: &str, read_only: bool) -> &'static str {
         }
         "graph_info" => {
             "What the server serves: the graph's name, counts, schema mode, source, a \
-             read-only view the user opened, and answerLimitChars."
+             read-only view the user opened, and answer_limit_chars."
         }
         _ => "",
     }

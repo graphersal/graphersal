@@ -112,7 +112,7 @@ export function mcpEndpointUrl(mcp, host, protocol = 'http:') {
 export function mcpBadgeTitle(mcp, host, protocol = 'http:') {
   if (!mcp) return '';
   const where = `MCP endpoint ${mcpEndpointUrl(mcp, host, protocol)}`;
-  const mode = mcp.readOnly ? ' (read-only for agents)' : '';
+  const mode = mcp.read_only ? ' (read-only for agents)' : '';
   const client = mcp.client
     ? `; connected: ${mcp.client.name}${mcp.client.version ? ' ' + mcp.client.version : ''}`
     : '; no agent connected yet';

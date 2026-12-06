@@ -793,13 +793,19 @@ fn two_contexts_over_one_session_serve_two_mcp_profiles() {
         tool_call("graph_info", json!({})),
         &[("X-Graph", "b")],
     );
-    assert!(tool_text(&info).contains("\"mcpReadOnly\":true"), "{info}");
+    assert!(
+        tool_text(&info).contains("\"mcp_read_only\":true"),
+        "{info}"
+    );
     let info = mcp_post(&server, tool_call("graph_info", json!({})), &[]);
-    assert!(tool_text(&info).contains("\"mcpReadOnly\":false"), "{info}");
+    assert!(
+        tool_text(&info).contains("\"mcp_read_only\":false"),
+        "{info}"
+    );
     let api =
         |graph: &str| body_json(&server.handle(get("/api/info").with_header("X-Graph", graph)));
-    assert_eq!(api("b")["mcp"]["readOnly"], true);
-    assert_eq!(api("a")["mcp"]["readOnly"], false);
+    assert_eq!(api("b")["mcp"]["read_only"], true);
+    assert_eq!(api("a")["mcp"]["read_only"], false);
 }
 
 #[cfg(feature = "mcp")]
