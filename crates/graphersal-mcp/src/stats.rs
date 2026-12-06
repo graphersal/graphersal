@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(gql["calls"], 2);
         assert_eq!(gql["errors"], 1);
         assert_eq!(gql["answer_chars"], 15);
-        assert_eq!(gql["max_ms"], 25.0);
+        assert_eq!(gql["max_us"], 25_000);
         assert_eq!(gql["histogram"], json!([1, 0, 1, 0, 0, 0]));
         assert_eq!(json["saved_queries"][0]["name"], "kb.symbol");
         assert_eq!(
