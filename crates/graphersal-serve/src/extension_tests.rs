@@ -172,7 +172,7 @@ fn a_run_observer_sees_every_run_and_cancels_one() {
     server.ready(context).expect("ready once");
     // A script longer than the head the observer is shown.
     let script = format!("{ENDLESS} // {}", "x".repeat(300));
-    let body = json!({ "script": script, "runId": "r1" }).to_string();
+    let body = json!({ "script": script, "runId": 1 }).to_string();
     let running = {
         let server = server.clone();
         std::thread::spawn(move || {
@@ -185,7 +185,7 @@ fn a_run_observer_sees_every_run_and_cancels_one() {
     let (info, handle) = recorder.started().remove(0);
     assert_eq!(info.kind(), RunKind::Query);
     assert_eq!(info.client(), "page:tab-a");
-    assert_eq!(info.alias(), Some("r1"));
+    assert_eq!(info.alias(), Some("1"));
     assert_eq!(info.identity(), None);
     let head = info.text().expect("the query text");
     assert_eq!(head.chars().count(), crate::RUN_TEXT_HEAD_CHARS);

@@ -253,6 +253,11 @@ mod enabled {
                 .identity()
                 .map(str::to_string)
                 .or_else(|| CLIENT.with(|c| c.borrow().identity.clone()));
+            // The host's disconnect signal of the request this tool call answers: a client
+            // that is gone cancels the call.
+            if let Some(disconnect) = CLIENT.with(|c| c.borrow().disconnect.clone()) {
+                disconnect.attach(cancel);
+            }
             // The Host trait answers plain values: a registry failure is logged and the run is
             // not registered (id 0, which no run has: the registry counts from 1).
             self.runs
@@ -265,6 +270,7 @@ mod enabled {
                         text: (!text.is_empty()).then(|| text.to_string()),
                         identity,
                         mount: self.mount_path.clone(),
+                        unique_alias: false,
                     },
                 )
                 .unwrap_or_else(|err| {

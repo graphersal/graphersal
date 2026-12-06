@@ -500,7 +500,7 @@ export async function loadGraph(request) {
   }
 }
 
-/** Numbers the runs of this page (`state.runningRunId`). */
+/** Numbers the runs of this page (`state.runningRunId`): the integer `run_id` the server takes. */
 let runSeq = 0;
 
 /**
@@ -544,7 +544,7 @@ export async function run(script, tabId = state.activeId, { selection = null } =
   state.running = true;
   state.runningTabId = tab.id;
   // The dev server cancels exactly this run on Stop (never another page's or AI Chat's query).
-  state.runningRunId = `run-${++runSeq}`;
+  state.runningRunId = ++runSeq;
   state.runningElapsedMs = 0;
   const startedAt = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
   const timer = setInterval(() => {

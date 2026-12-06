@@ -894,7 +894,7 @@ export class HttpEngine extends Engine {
 
   async execute(script, opts = {}, { runId } = {}) {
     this.stopRequested = false;
-    const body = runId ? { script, options: opts, runId } : { script, options: opts };
+    const body = runId != null ? { script, options: opts, runId } : { script, options: opts };
     const res = await this.request('POST', 'execute', JSON.stringify(body));
     if (res && res.graph) this.graph = res.graph;
     if (res) packGraphView(res.subgraph);
@@ -1087,12 +1087,12 @@ export class HttpEngine extends Engine {
   /**
    * Stop: cancels the query `runId` of this page on the server (without one: every run of this
    * page); it rolls back, the graph stays as before it.
-   * @param {string} [runId]
+   * @param {number} [runId] the page's integer run id
    * @returns {Promise<{restored: null, cancelled: boolean}>}
    */
   async stop(runId) {
     this.stopRequested = true;
-    const res = await this.request('POST', 'cancel', runId ? JSON.stringify({ runId }) : undefined);
+    const res = await this.request('POST', 'cancel', runId != null ? JSON.stringify({ runId }) : undefined);
     return { restored: null, cancelled: !!(res && res.cancelled) };
   }
 }
