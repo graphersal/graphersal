@@ -108,6 +108,31 @@ in its path (from 0.11.0 on):
   `endpoint_moved` with the versioned path. Only `GET /api/info` stays unversioned.
 - Clients must ignore unknown fields of an answer.
 
+**One-time in-place fix of `/api/v1` in 0.12.0.** `/api/v1` was published in 0.11.0 and was only
+days old, with few if any clients depending on it, when its design was found wanting: camelCase
+and snake_case keys mixed, errors as `200 {ok: false}`, several value encodings, a different
+envelope per query endpoint. Instead of freezing it and adding `/api/v2` at once, 0.12.0 fixed
+`/api/v1` in place, ONCE, without the deprecation window. What broke: every camelCase key of the
+public API became snake_case (`runId` is `run_id`); errors are problem documents with their HTTP
+status instead of `200 {ok: false}`; the query endpoints share one request and answer and write
+results in the typed value encoding; the unversioned `/api/<endpoint>` paths were removed; the
+`protocol` key of `GET /api/info` became `api`; `execute`, `element`, `schema` and `schema/view`
+moved to `/api/ui/`. The list is in the [release notes](release_notes/release_notes_0.12.0.md).
+This is an exception, not a precedent: from 0.12.0 on `/api/v1` follows the policy below.
+
+**The policy after 0.12.0.** An additive change (a path, an optional field or option, an answer
+field, a new code) keeps `/api/v1`. A removal or an incompatible change is deprecated first
+(`deprecated: true`, `x-deprecated-since`, `x-replacement`, the `Deprecation` header) and removed
+no sooner than two minor releases later; an incompatible redesign comes as `/api/v2`.
+
+**What the API promises:** the paths and methods of the public files, the names of request and
+answer fields and options, the typed value encoding and its tags, the error codes with their
+titles and HTTP statuses, `ETag`/`If-Match` semantics, and the keys of `GET /api/info`
+(`api`, `api_version`, `capabilities`). **What it does not promise:** the texts of `detail` and
+`help` (free text), the `/api/ui/` endpoints and their answers (any casing, any shape), the
+internals of a `profile` (its metric names and plan texts), the order of keys inside an object,
+and the EXPERIMENTAL Rust API of `graphersal-serve` and `graphersal-session`.
+
 A compatibility check compares the two public files with the snapshot of the last release on
 every test run and lists breaks, retirements and new deprecations for the release review. The
 details: [Dev Server and MCP, versions and deprecation](persistence/dev_server.md#versions-files-and-deprecation).
