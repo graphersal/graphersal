@@ -3,16 +3,16 @@
 // ceiling and where the memory goes. Pure functions, no Vue, no DOM (tests/memory-bar.test.mjs).
 //
 // The figures are computed ONCE, in Rust (crates/graphersal-session `process::MemoryBar`, the
-// same numbers the REPL's `/memory` prints): `statistics().process.memory` carries `usedBytes`,
-// `usedTracked`, `limitBytes?`, `limitSource`, `usedPercent?`, `segments: [{name, bytes, parts?}]`
+// same numbers the REPL's `/memory` prints): `statistics().process.memory` carries `used_bytes`,
+// `used_tracked`, `limit_bytes?`, `limit_source`, `used_percent?`, `segments: [{name, bytes, parts?}]`
 // (with the process's components: also `live_graph`, `store`, `engine`; `parts` lists the
 // components a segment sums, shown in its tooltip) and
-// `compression?: {plainBytes, storedBytes}`. This model only renders them; it never recomputes a
+// `compression?: {plain_bytes, stored_bytes}`. This model only renders them; it never recomputes a
 // segment.
 //
 // A LAYER (a layered graph over a shared base) owns only its delta: the segments are the layer's
 // own bytes, and the base it shares with every other layer over it is `statistics().memory
-// .shared_bytes` (the graph's `memory_usage`; also `info.layer.sharedBytes`). The bar shows it as
+// .shared_bytes` (the graph's `memory_usage`; also `info.layer.shared_bytes`). The bar shows it as
 // `shared`, a striped track of its own beside the segments, never as one of them: the base is not
 // the layer's, and in the tracked process heap it is already part of `other`.
 //
@@ -111,23 +111,23 @@ export function percentText(percent) {
 
 /**
  * The bar's model from a `statistics()` answer, or null when the answer has no bar
- * (`process.memory.segments` absent: an older engine, or `limitError`).
+ * (`process.memory.segments` absent: an older engine, or `limit_error`).
  * @param {Object|null} raw  The engine's `statistics()` answer.
  * @returns {null|{usedText:string, limitText:string|null, sourceText:string, percent:number|null,
  *   percentText:string, level:'normal'|'amber'|'red'|null,
  *   segments:Array<{name:string, bytes:number, text:string, share:number, colour:string, hint:string}>,
  *   shared:null|{bytes:number, text:string, share:number, hint:string, label:string},
  *   label:string, savingText:string|null, notTracked:boolean, noCeiling:boolean,
- *   estimateAboveHeap:boolean, error:string|null}}
+ *   estimate_above_heap:boolean, error:string|null}}
  */
 export function memoryBarModel(raw) {
   const mem = raw && raw.process && raw.process.memory;
   if (!mem || !Array.isArray(mem.segments)) return null;
-  const used = typeof mem.usedBytes === 'number' ? mem.usedBytes : 0;
-  const limit = typeof mem.limitBytes === 'number' && mem.limitBytes > 0 ? mem.limitBytes : null;
-  const percent = limit !== null && typeof mem.usedPercent === 'number' ? mem.usedPercent : null;
+  const used = typeof mem.used_bytes === 'number' ? mem.used_bytes : 0;
+  const limit = typeof mem.limit_bytes === 'number' && mem.limit_bytes > 0 ? mem.limit_bytes : null;
+  const percent = limit !== null && typeof mem.used_percent === 'number' ? mem.used_percent : null;
   const noCeiling = percent === null;
-  const notTracked = mem.usedTracked === false;
+  const notTracked = mem.used_tracked === false;
   const known = mem.segments.reduce((sum, s) => sum + (s.bytes || 0), 0);
   // With a ceiling the bar is the ceiling (empty room at the right); without one, the used part.
   const whole = limit !== null ? limit : Math.max(known, used, 1);
@@ -139,16 +139,16 @@ export function memoryBarModel(raw) {
     colour: `var(--mem-${s.name}, var(--text-faint))`,
     hint: [SEGMENT_HINTS[s.name] || '', ...partLines(s.parts)].filter(Boolean).join('\n'),
   }));
-  const source = mem.limitSource || 'unknown';
+  const source = mem.limit_source || 'unknown';
   const sourceText = SOURCE_TEXT[source] || source;
   let savingText = null;
   const c = mem.compression;
-  if (c && typeof c.plainBytes === 'number' && typeof c.storedBytes === 'number') {
-    if (c.plainBytes > c.storedBytes) {
-      const saved = c.plainBytes - c.storedBytes;
-      savingText = `compression saves ${formatBytes(saved)} (plain ${formatBytes(c.plainBytes)} → ${formatBytes(c.storedBytes)}, −${Math.round((saved / c.plainBytes) * 100)} %)`;
+  if (c && typeof c.plain_bytes === 'number' && typeof c.stored_bytes === 'number') {
+    if (c.plain_bytes > c.stored_bytes) {
+      const saved = c.plain_bytes - c.stored_bytes;
+      savingText = `compression saves ${formatBytes(saved)} (plain ${formatBytes(c.plain_bytes)} → ${formatBytes(c.stored_bytes)}, −${Math.round((saved / c.plain_bytes) * 100)} %)`;
     } else {
-      savingText = `compression saves nothing (plain ${formatBytes(c.plainBytes)} → ${formatBytes(c.storedBytes)})`;
+      savingText = `compression saves nothing (plain ${formatBytes(c.plain_bytes)} → ${formatBytes(c.stored_bytes)})`;
     }
   }
   const shared = sharedSegment(raw, whole);
@@ -172,8 +172,8 @@ export function memoryBarModel(raw) {
     savingText,
     notTracked,
     noCeiling,
-    estimateAboveHeap: mem.estimateAboveHeap === true,
-    error: mem.limitError || null,
+    estimate_above_heap: mem.estimate_above_heap === true,
+    error: mem.limit_error || null,
   };
 }
 

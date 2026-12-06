@@ -186,10 +186,16 @@ export function checkpointDue(store, rulesCommit) {
 /** The days a "Snooze" dismisses a recommendation for. */
 export const SNOOZE_DAYS = 7;
 
+/** An engine instant (RFC 3339 UTC text, or microseconds) as microseconds since the Unix epoch. */
+export function instantMicros(value) {
+  if (typeof value === 'string') return Date.parse(value) * 1000;
+  return value;
+}
+
 /** A day count or a date for "dismissed until": `for good`, `for 3 more days`, `until tomorrow`. */
 function untilText(until, now) {
   if (until == null) return 'for good';
-  const days = Math.ceil((until - now) / TIERS.days.width);
+  const days = Math.ceil((instantMicros(until) - now) / TIERS.days.width);
   if (days <= 1) return 'until tomorrow';
   return `for ${days} more days`;
 }
@@ -202,7 +208,7 @@ export function dismissedRows(advice, now = Date.now() * 1000) {
 /** The outcomes of applied recommendations: `[{id, title, when, promised, measured, lookups}]`. */
 export function appliedRows(advice, now = Date.now() * 1000) {
   return ((advice && advice.applied) || []).map((a) => {
-    const days = Math.floor((now - a.at) / TIERS.days.width);
+    const days = Math.floor((now - instantMicros(a.at)) / TIERS.days.width);
     return {
       id: a.id,
       title: a.title,
@@ -225,7 +231,7 @@ export function adviceSummary(advice, now = Date.now() * 1000) {
   if (advice.workload_level === 'off') {
     parts.push('no workload statistics (the graph is not in a store): only the data was looked at');
   } else if (advice.observed_since != null) {
-    const days = Math.max(0, Math.floor((now - advice.observed_since) / TIERS.days.width));
+    const days = Math.max(0, Math.floor((now - instantMicros(advice.observed_since)) / TIERS.days.width));
     parts.push(days === 0 ? 'workload observed today' : `workload observed for ${days} day${days === 1 ? '' : 's'}`);
   }
   return parts.join(' · ');
@@ -263,13 +269,13 @@ export function bucketSeries(history, tier, now) {
   const out = [];
   for (let i = first; i <= last; i++) out.push({ start: i * width, count: 0, failed: 0, mean: 0, max: 0 });
   for (const b of history || []) {
-    const index = Math.floor(b.start / width) - first;
+    const index = Math.floor(instantMicros(b.start) / width) - first;
     if (index < 0 || index >= out.length) continue;
     const slot = out[index];
     slot.count = b.count || 0;
     slot.failed = b.failed || 0;
-    slot.mean = b.count ? (b.total_micros || 0) / b.count : 0;
-    slot.max = b.max_micros || 0;
+    slot.mean = b.count ? (b.total_us || 0) / b.count : 0;
+    slot.max = b.max_us || 0;
   }
   return out;
 }
@@ -308,7 +314,7 @@ export function workloadRows(report, listId, windowId, channel = 'all', now = Da
     if (channel !== 'all' && row.channel !== channel) continue;
     const c = row[window.field] || {};
     if (!c.count) continue;
-    if ((c.max_micros || 0) < minMicros) continue;
+    if ((c.max_us || 0) < minMicros) continue;
     const name = rowName(listId, row);
     rows.push({
       key: `${listId}|${name}|${row.channel}`,
@@ -317,9 +323,9 @@ export function workloadRows(report, listId, windowId, channel = 'all', now = Da
       count: c.count,
       failed: c.failed || 0,
       items: c.items || 0,
-      total: c.total_micros || 0,
-      mean: c.count ? (c.total_micros || 0) / c.count : 0,
-      max: c.max_micros || 0,
+      total: c.total_us || 0,
+      mean: c.count ? (c.total_us || 0) / c.count : 0,
+      max: c.max_us || 0,
       series: row.history ? bucketSeries(row.history, window.tier, now) : null,
       lastRun: row.last_run || null,
     });
@@ -404,7 +410,7 @@ export function memoryReportSpec(delta = false) {
 
 /**
  * What a layer's memory report says about the base (`report.scope`, `report.shared_bytes`), or
- * null for a report that shares nothing (every plain graph): `{scope, sharedBytes, text}`.
+ * null for a report that shares nothing (every plain graph): `{scope, shared_bytes, text}`.
  * @param {Object|null} report
  * @param {(n:number) => string} [format]
  */
@@ -415,7 +421,7 @@ export function memoryScopeNote(report, format = (n) => `${n} B`) {
   const text = scope === 'delta'
     ? `Delta only: the rows list the layer's own added and modified elements; the base it shares with other layers (${format(shared)}) is not walked.`
     : `The rows describe the whole visible graph, base included; the totals are the layer's own memory, the shared base is ${format(shared)}.`;
-  return { scope, sharedBytes: shared, text };
+  return { scope, shared_bytes: shared, text };
 }
 
 /** The property rows of a memory report, the most bytes first, at most `MEMORY_LIST_LIMIT`. */

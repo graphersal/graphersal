@@ -324,7 +324,7 @@ export const CompressionManager = {
         const res = await defineCompressionRule(local.spec);
         if (res && res.ok) {
           const r = res.rule && res.rule.stats;
-          toast(`Compression rule "${local.spec.name}" saved${r ? `: ${r.compressedValues} value${r.compressedValues === 1 ? '' : 's'} compressed` : ''}.`, 'info', 5000);
+          toast(`Compression rule "${local.spec.name}" saved${r ? `: ${r.compressed_values} value${r.compressed_values === 1 ? '' : 's'} compressed` : ''}.`, 'info', 5000);
           cancelForm();
         } else {
           d.errors = errorsByField((res && res.errors) || [{ field: 'general', message: 'The engine refused it.' }]);
@@ -341,7 +341,7 @@ export const CompressionManager = {
       try {
         const entry = await recompressRule(rule.name);
         const s = entry && entry.stats;
-        toast(`Recompressed "${rule.name}"${s ? `: ${s.compressedValues} values, ${formatBytes(s.storedBytes)} stored` : ''}.`, 'info', 5000);
+        toast(`Recompressed "${rule.name}"${s ? `: ${s.compressed_values} values, ${formatBytes(s.stored_bytes)} stored` : ''}.`, 'info', 5000);
       } catch (err) {
         toast(`Recompress failed: ${message(err)}`, 'error', 9000);
       } finally {
@@ -475,7 +475,7 @@ export const CompressionManager = {
               </template>
             </tbody>
           </table>
-          <p class="muted sq-note">Together: {{ sum.compressedValues }} values, {{ formatBytes(sum.plainBytes) }} plain stored as {{ formatBytes(sum.storedBytes) }}, dictionaries {{ formatBytes(sum.dictionaryBytes) }}.</p>
+          <p class="muted sq-note">Together: {{ sum.compressed_values }} values, {{ formatBytes(sum.plain_bytes) }} plain stored as {{ formatBytes(sum.stored_bytes) }}, dictionaries {{ formatBytes(sum.dictionary_bytes) }}.</p>
         </div>
         <div class="sq-buttons">
           <button type="button" class="btn primary" :disabled="state.running" @click="startNew">New rule…</button>
@@ -510,8 +510,8 @@ export const CompressionManager = {
           </select>
           <span class="hint">{{ (d.draft.codec || 'lz4') === 'dedup' ? 'Each distinct value stored once, every element keeps a 4-byte code: for values repeated across many elements (any type on a top-level property). Reads cost nothing extra; writes look the value up.' : 'Each value LZ4-compressed: for large text that queries rarely read.' }}</span>
           <label for="cc-min">Minimum size</label>
-          <input id="cc-min" type="text" inputmode="numeric" v-model="d.draft.minBytesText" :class="{ invalid: d.errors.minBytes }" style="width:14ch;justify-self:start">
-          <div v-for="m in d.errors.minBytes || []" class="field-error sq-span">{{ m }}</div>
+          <input id="cc-min" type="text" inputmode="numeric" v-model="d.draft.minBytesText" :class="{ invalid: d.errors.min_bytes }" style="width:14ch;justify-self:start">
+          <div v-for="m in d.errors.min_bytes || []" class="field-error sq-span">{{ m }}</div>
           <span class="hint">Bytes (UTF-8); shorter strings stay plain.</span>
           <label for="cc-dict">Dictionary</label>
           <span><input id="cc-dict" type="checkbox" v-model="d.draft.dictionary" :disabled="d.draft.codec === 'dedup'"> <label for="cc-dict" class="muted">{{ d.draft.codec === 'dedup' ? 'lz4 only (a dedup rule has none)' : "built from a sample of the rule's values (better ratio for many similar texts)" }}</label></span>
@@ -906,7 +906,7 @@ export const JobsManager = {
     </div>
     <div class="dialog-body">
       <template v-if="!d.draft">
-        <p class="muted sq-note">Jobs run on a cron schedule ({{ view.timeZone || 'UTC' }}) in the store: the system jobs, and jobs you define (a saved query with fixed arguments, a checkpoint, a backup). A job runs with the rights it was defined with; a job of yours is part of the catalog and travels with the catalog file and backups.</p>
+        <p class="muted sq-note">Jobs run on a cron schedule ({{ view.time_zone || 'UTC' }}) in the store: the system jobs, and jobs you define (a saved query with fixed arguments, a checkpoint, a backup). A job runs with the rights it was defined with; a job of yours is part of the catalog and travels with the catalog file and backups.</p>
         <p v-if="state.jobs && !view.store" class="field-error">The graph is not in a store: jobs are kept but do not run.</p>
         <div v-if="state.jobsError" class="field-error">{{ state.jobsError }}</div>
         <ul v-else-if="rows.length" class="cj-list" aria-label="Scheduled jobs">
@@ -982,7 +982,7 @@ export const JobsManager = {
             </select>
           </span>
           <div v-for="m in d.errors.schedule || []" class="field-error sq-span">{{ m }}</div>
-          <span class="hint">5-field cron: minute hour day-of-month month day-of-week, in {{ view.timeZone || 'UTC' }}. {{ scheduleText(d.draft.schedule.trim()) !== d.draft.schedule.trim() ? scheduleText(d.draft.schedule.trim()) + '.' : '' }}</span>
+          <span class="hint">5-field cron: minute hour day-of-month month day-of-week, in {{ view.time_zone || 'UTC' }}. {{ scheduleText(d.draft.schedule.trim()) !== d.draft.schedule.trim() ? scheduleText(d.draft.schedule.trim()) + '.' : '' }}</span>
           <label for="cj-enabled">On</label>
           <span><input id="cj-enabled" type="checkbox" v-model="d.draft.enabled"> <label for="cj-enabled" class="muted">runs on its schedule (off: kept, not run)</label></span>
           <label for="cj-timeout">Timeout</label>

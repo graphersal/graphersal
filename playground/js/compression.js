@@ -1,7 +1,7 @@
 // The models of the Catalog dropdown and its Compression manager: what the engine's
 // `listCompressions()` returns (crates/graphersal-session `compression.rs`: `[{name, element,
-// label, path, codec, minBytes, dictionary, stats: {compressedValues, plainBytes, storedBytes,
-// dictionaryBytes, distinctValues}}]`; codec "lz4" or "dedup") turned into rows to show, the form's draft and its spec, the form's
+// label, path, codec, min_bytes, dictionary, stats: {compressed_values, plain_bytes, stored_bytes,
+// dictionary_bytes, distinct_values}}]`; codec "lz4" or "dedup") turned into rows to show, the form's draft and its spec, the form's
 // estimate (`estimateCompression()`: the candidates measured on the current data, the best one,
 // "Use"), and the items of the Catalog dropdown with their counts. Pure functions, no Vue, no DOM
 // (tested under Node: tests/compression.test.mjs).
@@ -36,7 +36,7 @@ export const CATALOG_KINDS = Object.freeze([
 
 /**
  * The items of the Catalog dropdown: one per kind with its count, from the graph info's
- * `catalog` (`{query: 2, compression: 1}`; older answers have only `savedQueries`).
+ * `catalog` (`{query: 2, compression: 1}`; older answers have only `saved_queries`).
  * @param {object|null} info the graph info
  * @returns {Array<{id:string, title:string, hint:string, count:number}>}
  */
@@ -44,8 +44,8 @@ export function catalogItems(info) {
   const counts = (info && info.catalog) || {};
   return CATALOG_KINDS.map((k) => {
     let count = counts[k.kind];
-    if (count === undefined && k.kind === 'query') count = info && info.savedQueries;
-    if (count === undefined && k.kind === 'compression') count = info && info.compressionRules;
+    if (count === undefined && k.kind === 'query') count = info && info.saved_queries;
+    if (count === undefined && k.kind === 'compression') count = info && info.compression_rules;
     return { id: k.id, title: k.title, hint: k.hint, count: Number(count) || 0 };
   });
 }
@@ -82,8 +82,8 @@ export function catalogCountsText(byKind, total) {
 
 /** `0.42` -> `42 %` (the stored share of the plain size); `—` without values. */
 export function ratioText(stats) {
-  if (!stats || !stats.plainBytes) return '—';
-  return `${Math.round((100 * stats.storedBytes) / stats.plainBytes)} %`;
+  if (!stats || !stats.plain_bytes) return '—';
+  return `${Math.round((100 * stats.stored_bytes) / stats.plain_bytes)} %`;
 }
 
 /**
@@ -102,30 +102,30 @@ export function ruleRow(rule) {
     codec: rule.codec || 'lz4',
     target: `${rule.element || 'vertex'} ${rule.label}`,
     path: rule.path,
-    threshold: `≥ ${formatBytes(rule.minBytes)}`,
-    dictionary: dedup ? '—' : (rule.dictionary ? (s.dictionaryBytes ? formatBytes(s.dictionaryBytes) : 'yes (none yet)') : 'no'),
+    threshold: `≥ ${formatBytes(rule.min_bytes)}`,
+    dictionary: dedup ? '—' : (rule.dictionary ? (s.dictionary_bytes ? formatBytes(s.dictionary_bytes) : 'yes (none yet)') : 'no'),
     // A dedup rule: how many distinct texts its shared values hold.
-    distinct: dedup ? String(s.distinctValues || 0) : '—',
-    values: s.compressedValues || 0,
-    sizes: s.compressedValues ? `${formatBytes(s.plainBytes)} → ${formatBytes(s.storedBytes)}` : '—',
+    distinct: dedup ? String(s.distinct_values || 0) : '—',
+    values: s.compressed_values || 0,
+    sizes: s.compressed_values ? `${formatBytes(s.plain_bytes)} → ${formatBytes(s.stored_bytes)}` : '—',
     ratio: ratioText(s),
-    saved: s.plainBytes > s.storedBytes ? formatBytes(s.plainBytes - s.storedBytes) : '—',
+    saved: s.plain_bytes > s.stored_bytes ? formatBytes(s.plain_bytes - s.stored_bytes) : '—',
   };
 }
 
 /** The bytes a rule saves: plain minus stored (0 without stats or when it saves nothing). */
 export function ruleSaved(rule) {
   const s = (rule && rule.stats) || {};
-  return Math.max(0, (s.plainBytes || 0) - (s.storedBytes || 0));
+  return Math.max(0, (s.plain_bytes || 0) - (s.stored_bytes || 0));
 }
 
 /** What the rules table sorts by (column -> value of a rule); text columns start ascending. */
 const SORT_VALUES = Object.freeze({
   name: (rule) => rule.name || '',
   codec: (rule) => rule.codec || 'lz4',
-  values: (rule) => (rule.stats && rule.stats.compressedValues) || 0,
-  plain: (rule) => (rule.stats && rule.stats.plainBytes) || 0,
-  ratio: (rule) => (rule.stats && rule.stats.plainBytes ? rule.stats.storedBytes / rule.stats.plainBytes : 1),
+  values: (rule) => (rule.stats && rule.stats.compressed_values) || 0,
+  plain: (rule) => (rule.stats && rule.stats.plain_bytes) || 0,
+  ratio: (rule) => (rule.stats && rule.stats.plain_bytes ? rule.stats.stored_bytes / rule.stats.plain_bytes : 1),
   saved: ruleSaved,
 });
 
@@ -235,13 +235,13 @@ export function dropSelection(rules, selected) {
 
 /** The totals of all rules: values, plain, stored and dictionary bytes. */
 export function totals(rules) {
-  const t = { compressedValues: 0, plainBytes: 0, storedBytes: 0, dictionaryBytes: 0 };
+  const t = { compressed_values: 0, plain_bytes: 0, stored_bytes: 0, dictionary_bytes: 0 };
   for (const r of rules || []) {
     const s = r.stats || {};
-    t.compressedValues += s.compressedValues || 0;
-    t.plainBytes += s.plainBytes || 0;
-    t.storedBytes += s.storedBytes || 0;
-    t.dictionaryBytes += s.dictionaryBytes || 0;
+    t.compressed_values += s.compressed_values || 0;
+    t.plain_bytes += s.plain_bytes || 0;
+    t.stored_bytes += s.stored_bytes || 0;
+    t.dictionary_bytes += s.dictionary_bytes || 0;
   }
   return t;
 }
@@ -271,7 +271,7 @@ export function draftFromRule(rule) {
     element: rule.element === 'edge' ? 'edge' : 'vertex',
     label: rule.label,
     path: plain ? path.slice(2) : path,
-    minBytesText: String(rule.minBytes ?? defaultMinBytes(rule.codec)),
+    minBytesText: String(rule.min_bytes ?? defaultMinBytes(rule.codec)),
     dictionary: rule.codec === 'dedup' ? false : rule.dictionary !== false,
     replaces: rule.name,
   };
@@ -307,12 +307,12 @@ export function draftToSpec(draft) {
   if (!label) errors.push({ field: 'label', message: 'Name the vertex or edge label the rule applies to.' });
   if (!path) errors.push({ field: 'path', message: 'Name the property path, for example cv or details.career.cv.' });
   const minText = String(draft.minBytesText ?? '').trim();
-  let minBytes = defaultMinBytes(draft.codec);
+  let min_bytes = defaultMinBytes(draft.codec);
   if (minText) {
-    minBytes = Number(minText);
+    min_bytes = Number(minText);
     const least = draft.codec === 'dedup' ? 0 : 1;
-    if (!Number.isInteger(minBytes) || minBytes < least || minBytes > MAX_MIN_BYTES) {
-      errors.push({ field: 'minBytes', message: `A whole number of bytes from ${least} to ${MAX_MIN_BYTES}.` });
+    if (!Number.isInteger(min_bytes) || min_bytes < least || min_bytes > MAX_MIN_BYTES) {
+      errors.push({ field: 'min_bytes', message: `A whole number of bytes from ${least} to ${MAX_MIN_BYTES}.` });
     }
   }
   if (errors.length) return { errors };
@@ -321,7 +321,7 @@ export function draftToSpec(draft) {
     element: draft.element === 'edge' ? 'edge' : 'vertex',
     label,
     path,
-    minBytes,
+    min_bytes,
     // A dedup rule has no dictionary.
     dictionary: draft.codec === 'dedup' ? false : !!draft.dictionary,
   };
@@ -373,22 +373,22 @@ export function candidateName(candidate) {
  */
 export function estimateRows(estimate) {
   const candidates = (estimate && estimate.candidates) || [];
-  const most = Math.max(0, ...candidates.map((c) => c.savedBytes || 0));
+  const most = Math.max(0, ...candidates.map((c) => c.saved_bytes || 0));
   return candidates.map((c, index) => ({
     index,
     candidate: c,
     name: candidateName(c),
-    threshold: `≥ ${formatBytes(c.minBytes)}`,
-    values: c.compressedValues || 0,
-    sizes: c.compressedValues ? `${formatBytes(c.plainBytes)} → ${formatBytes(c.storedBytes)}` : '—',
-    dictionary: c.dictionary ? (c.dictionaryBytes ? formatBytes(c.dictionaryBytes) : 'none (too little text)') : '—',
+    threshold: `≥ ${formatBytes(c.min_bytes)}`,
+    values: c.compressed_values || 0,
+    sizes: c.compressed_values ? `${formatBytes(c.plain_bytes)} → ${formatBytes(c.stored_bytes)}` : '—',
+    dictionary: c.dictionary ? (c.dictionary_bytes ? formatBytes(c.dictionary_bytes) : 'none (too little text)') : '—',
     // A dedup candidate: the distinct texts among the values it would share.
-    distinct: c.codec === 'dedup' ? String(c.distinctValues || 0) : '—',
-    saved: c.savedBytes > 0 ? formatBytes(c.savedBytes) : (c.savedBytes < 0 ? `costs ${formatBytes(-c.savedBytes)}` : '—'),
-    share: most > 0 && c.savedBytes > 0 ? c.savedBytes / most : 0,
+    distinct: c.codec === 'dedup' ? String(c.distinct_values || 0) : '—',
+    saved: c.saved_bytes > 0 ? formatBytes(c.saved_bytes) : (c.saved_bytes < 0 ? `costs ${formatBytes(-c.saved_bytes)}` : '—'),
+    share: most > 0 && c.saved_bytes > 0 ? c.saved_bytes / most : 0,
     ratio: ratioText(c),
     // A shared value reads like a plain one.
-    reads: c.codec === 'dedup' ? 'as plain' : rateText(c.decodeBytesPerSec),
+    reads: c.codec === 'dedup' ? 'as plain' : rateText(c.decode_bytes_per_sec),
     best: estimate.best === index,
     current: !!c.current,
   }));
@@ -406,7 +406,7 @@ export function estimateView(estimate) {
   for (const r of all) {
     if (rows.includes(r)) continue;
     const codec = r.candidate.codec || 'lz4';
-    smallest.set(codec, Math.min(smallest.get(codec) ?? Infinity, r.candidate.minBytes));
+    smallest.set(codec, Math.min(smallest.get(codec) ?? Infinity, r.candidate.min_bytes));
   }
   const parts = [...smallest].map(([codec, min]) => `${codec} from ≥ ${formatBytes(min)}`);
   const empty = parts.length
@@ -424,21 +424,21 @@ export function estimateSummary(estimate) {
   const element = estimate.element === 'edge' ? 'edge' : 'vertex';
   const n = (count, one, many) => `${count} ${count === 1 ? one : many}`;
   const found = `${n(estimate.elements || 0, element, element === 'edge' ? 'edges' : 'vertices')} labelled "${estimate.label}", `
-    + `${n(estimate.valuesFound || 0, 'value', 'values')} at ${estimate.path}, `
-    + `${n(estimate.stringValues || 0, 'string', 'strings')} (${formatBytes(estimate.stringBytes || 0)}).`;
+    + `${n(estimate.values_found || 0, 'value', 'values')} at ${estimate.path}, `
+    + `${n(estimate.string_values || 0, 'string', 'strings')} (${formatBytes(estimate.string_bytes || 0)}).`;
   const notes = ['Estimated on the current data; the graph was not changed.'];
   if (estimate.sampled) {
-    notes.push(`Measured on a sample of ${estimate.measuredValues} strings and extrapolated (the counts and sizes are exact).`);
+    notes.push(`Measured on a sample of ${estimate.measured_values} strings and extrapolated (the counts and sizes are exact).`);
   }
   const cur = estimate.current;
   if (cur && cur.codec === 'dedup') {
     const s = cur.stats || {};
-    notes.push(`Today the dedup rule "${cur.name}" (≥ ${formatBytes(cur.minBytes)}) shares ${s.compressedValues || 0} values `
-      + `(${s.distinctValues || 0} distinct), ${formatBytes(s.plainBytes || 0)} → ${formatBytes(s.storedBytes || 0)}.`);
+    notes.push(`Today the dedup rule "${cur.name}" (≥ ${formatBytes(cur.min_bytes)}) shares ${s.compressed_values || 0} values `
+      + `(${s.distinct_values || 0} distinct), ${formatBytes(s.plain_bytes || 0)} → ${formatBytes(s.stored_bytes || 0)}.`);
   } else if (cur) {
     const s = cur.stats || {};
-    notes.push(`Today the rule "${cur.name}" (≥ ${formatBytes(cur.minBytes)}, dictionary ${cur.dictionary ? 'on' : 'off'}) `
-      + `holds ${s.compressedValues || 0} values, ${formatBytes(s.plainBytes || 0)} → ${formatBytes(s.storedBytes || 0)}.`);
+    notes.push(`Today the rule "${cur.name}" (≥ ${formatBytes(cur.min_bytes)}, dictionary ${cur.dictionary ? 'on' : 'off'}) `
+      + `holds ${s.compressed_values || 0} values, ${formatBytes(s.plain_bytes || 0)} → ${formatBytes(s.stored_bytes || 0)}.`);
   }
   const warnings = (estimate.warnings || []).map((w) => w.message || w.code);
   return { found, notes, warnings };
@@ -451,7 +451,7 @@ export function histogramRows(estimate) {
   return ((estimate && estimate.histogram) || [])
     .filter((b) => b.values > 0)
     .map((b) => ({
-      range: b.maxBytes == null ? `≥ ${formatBytes(b.minBytes)}` : `${formatBytes(b.minBytes)} – ${formatBytes(b.maxBytes)}`,
+      range: b.max_bytes == null ? `≥ ${formatBytes(b.min_bytes)}` : `${formatBytes(b.min_bytes)} – ${formatBytes(b.max_bytes)}`,
       values: b.values,
       bytes: formatBytes(b.bytes),
     }));
@@ -462,7 +462,7 @@ export function applyCandidate(draft, candidate) {
   return {
     ...draft,
     codec: candidate.codec || 'lz4',
-    minBytesText: String(candidate.minBytes),
+    minBytesText: String(candidate.min_bytes),
     dictionary: !!candidate.dictionary,
   };
 }

@@ -64,6 +64,7 @@ pub mod selection;
 pub mod session;
 pub mod storage;
 pub mod store;
+mod time;
 pub mod views;
 
 #[cfg(test)]

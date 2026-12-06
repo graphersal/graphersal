@@ -140,8 +140,8 @@ export const GraphPanel = {
     const plan = computed(() => {
       if (!state.graph) return { mode: 'whole', notice: null };
       return wholeGraphPlan({
-        vertexCount: state.graph.vertexCount,
-        edgeCount: state.graph.edgeCount,
+        vertexCount: state.graph.vertex_count,
+        edgeCount: state.graph.edge_count,
         ...limits.value,
         // A filter draws what passes it, the engine cutting at the limits: never the overview.
         sliceRequested: sliceRequested.value || !!applied.value,
@@ -155,7 +155,7 @@ export const GraphPanel = {
     const allowed = ref(0);
     const expectedWhole = computed(() => {
       if (!state.graph) return 0;
-      return Math.min(state.graph.vertexCount, limits.value.maxNodes) + Math.min(state.graph.edgeCount, limits.value.maxEdges);
+      return Math.min(state.graph.vertex_count, limits.value.maxNodes) + Math.min(state.graph.edge_count, limits.value.maxEdges);
     });
     const wholeHeld = computed(() => {
       const d = chooseTier(tierInput(expectedWhole.value));
@@ -492,8 +492,8 @@ export const GraphPanel = {
       const g = state.graph;
       if (!g || source.value !== 'graph') return null;
       return {
-        vertices: Math.min(g.vertexCount, limits.value.maxNodes),
-        edges: Math.min(g.edgeCount, limits.value.maxEdges),
+        vertices: Math.min(g.vertex_count, limits.value.maxNodes),
+        edges: Math.min(g.edge_count, limits.value.maxEdges),
         size: d.confirm.size,
         reason: d.confirm.reason,
       };
@@ -766,7 +766,7 @@ export const GraphPanel = {
     const drawerStyle = computed(() => ({ top: drawerTop.value + 'px', maxHeight: `calc(100% - ${drawerTop.value + 8}px)` }));
     /** The Filter button's state: `count` = active restrictions, `enabled`, `open` (the drawer). */
     const filter = computed(() => ({ count: built.value.count, enabled: fstate.value.enabled, open: filterOpen.value }));
-    const graphSize = computed(() => (state.graph ? state.graph.vertexCount + state.graph.edgeCount : 0));
+    const graphSize = computed(() => (state.graph ? state.graph.vertex_count + state.graph.edge_count : 0));
     const filterMode = computed(() => applyMode(graphSize.value));
     const specText = (f) => (f ? JSON.stringify(f) : '');
     // The popover's colour swatch per vertex label (palette.js `labelSwatch`): the colour the

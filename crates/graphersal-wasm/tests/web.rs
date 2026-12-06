@@ -23,7 +23,7 @@ fn modern() -> Playground {
 fn creates_a_graph_and_runs_a_query() {
     let mut p = Playground::new();
     let info = json(&p.load_sample("modern").unwrap());
-    assert_eq!(info["vertexCount"], 6);
+    assert_eq!(info["vertex_count"], 6);
     let r = json(
         &p.execute(r#"g.v().has_label("person").values("name")"#, "{}")
             .unwrap(),
@@ -39,11 +39,11 @@ fn the_statistics_report_the_wasm_memory() {
     let stats = json(&modern().statistics().unwrap());
     let memory = &stats["process"]["memory"];
     assert!(
-        memory["wasmMemoryBytes"].as_u64().unwrap() >= 65536,
+        memory["wasm_memory_bytes"].as_u64().unwrap() >= 65536,
         "{stats}"
     );
     assert_eq!(memory["source"], "wasm");
-    assert!(memory.get("rssBytes").is_none(), "{stats}");
+    assert!(memory.get("rss_bytes").is_none(), "{stats}");
 }
 
 /// The process memory bar in the browser: the 3.5 GiB `wasm` ceiling, a percentage and the
@@ -52,10 +52,10 @@ fn the_statistics_report_the_wasm_memory() {
 fn statistics_have_a_wasm_limit_source() {
     let stats = json(&modern().statistics().unwrap());
     let memory = &stats["process"]["memory"];
-    assert_eq!(memory["limitSource"], "wasm", "{stats}");
-    assert_eq!(memory["limitBytes"], 3584u64 << 20, "{stats}");
-    assert!(memory["usedPercent"].as_f64().is_some(), "{stats}");
-    assert!(memory["usedBytes"].as_u64().unwrap() > 0, "{stats}");
+    assert_eq!(memory["limit_source"], "wasm", "{stats}");
+    assert_eq!(memory["limit_bytes"], 3584u64 << 20, "{stats}");
+    assert!(memory["used_percent"].as_f64().is_some(), "{stats}");
+    assert!(memory["used_bytes"].as_u64().unwrap() > 0, "{stats}");
     assert_eq!(memory["segments"][0]["name"], "structure", "{stats}");
 }
 
@@ -63,7 +63,7 @@ fn statistics_have_a_wasm_limit_source() {
 fn the_large_generator_builds() {
     let mut p = Playground::new();
     let info = json(&p.load_sample("large").unwrap());
-    assert!(info["vertexCount"].as_u64().unwrap() > 50_000, "{info}");
+    assert!(info["vertex_count"].as_u64().unwrap() > 50_000, "{info}");
 }
 
 #[wasm_bindgen_test]
@@ -149,9 +149,9 @@ fn graphml_save_and_load_with_the_schema_first_keeps_schema_and_types() {
         )
         .unwrap(),
     );
-    assert_eq!(info["vertexCount"], 6);
-    assert_eq!(info["edgeCount"], 6);
-    assert_eq!(info["schemaMode"], "closed");
+    assert_eq!(info["vertex_count"], 6);
+    assert_eq!(info["edge_count"], 6);
+    assert_eq!(info["schema_mode"], "closed");
     let schema = json(&p.schema().unwrap());
     assert_eq!(schema["mode"], "closed");
     assert_eq!(schema["source"], "stored");
@@ -188,7 +188,7 @@ fn graphml_save_and_load_with_the_schema_first_keeps_schema_and_types() {
         &p.load_graphml(saved["text"].as_str().unwrap(), "saved.graphml", None)
             .unwrap(),
     );
-    assert_eq!(info["schemaMode"], serde_json::Value::Null, "{info}");
+    assert_eq!(info["schema_mode"], serde_json::Value::Null, "{info}");
     assert_eq!(p.get_schema().unwrap(), "null");
     // A bad schema file fails the load and keeps the current graph.
     assert!(
@@ -220,8 +220,8 @@ fn graphson_save_and_load_keeps_types_and_reports_skips() {
         &q.load_graphson(saved["text"].as_str().unwrap(), "saved.json", None)
             .unwrap(),
     );
-    assert_eq!(info["vertexCount"], 6);
-    assert_eq!(info["edgeCount"], 6);
+    assert_eq!(info["vertex_count"], 6);
+    assert_eq!(info["edge_count"], 6);
     let typed = json(
         &q.execute(
             r#"g.v(1).values("uid").is(P.typeOf(GType.UUID)).count().next()"#,
@@ -458,7 +458,7 @@ fn a_loaded_graph_is_a_store_in_memory_in_the_browser() {
     p.mark("three").unwrap();
     json(&p.checkpoint("cp").unwrap());
     let rolled = json(&p.rollback(r#"{"target": {"commit": 1}}"#).unwrap());
-    assert_eq!(rolled["graph"]["vertexCount"], 7);
+    assert_eq!(rolled["graph"]["vertex_count"], 7);
     let fork = json(&p.fork(r#"{"target": {"commit": 0}}"#).unwrap());
     assert_eq!(fork["store"]["databases"].as_array().unwrap().len(), 2);
     assert_eq!(json(&p.verify_store().unwrap())["verify"]["ok"], true);
@@ -532,9 +532,9 @@ fn saved_queries_are_managed_and_run_in_the_browser() {
     let file = p.save_catalog().unwrap();
     let mut other = modern();
     let loaded = json(&other.load_catalog(&file, false).unwrap());
-    assert_eq!(loaded["graph"]["savedQueries"], 1);
+    assert_eq!(loaded["graph"]["saved_queries"], 1);
     assert_eq!(json(&p.drop_query("people").unwrap())["dropped"], true);
-    assert_eq!(json(&p.info().unwrap())["savedQueries"], 0);
+    assert_eq!(json(&p.info().unwrap())["saved_queries"], 0);
 }
 
 /// Compression rules in the browser build: define (a refused rule names its field), list with
@@ -544,7 +544,7 @@ fn compression_rules_in_the_browser() {
     let mut p = modern();
     let defined = json(
         &p.define_compression(
-            r#"{"name": "names", "label": "person", "path": "name", "minBytes": 1}"#,
+            r#"{"name": "names", "label": "person", "path": "name", "min_bytes": 1}"#,
         )
         .unwrap(),
     );
@@ -568,7 +568,7 @@ fn compression_rules_in_the_browser() {
     let file = p.save_catalog().unwrap();
     assert!(file.contains("\"compression\""), "{file}");
     assert_eq!(json(&p.drop_compression("names").unwrap())["dropped"], true);
-    assert_eq!(json(&p.info().unwrap())["compressionRules"], 0);
+    assert_eq!(json(&p.info().unwrap())["compression_rules"], 0);
 }
 
 /// Runs one GQL query through the browser session: it either answers (with `rows` rows) or is
@@ -932,7 +932,7 @@ fn files_read_in_chunks_load_like_their_bytes() {
             .unwrap(),
         );
         assert_eq!(
-            (info["vertexCount"].clone(), info["edgeCount"].clone()),
+            (info["vertex_count"].clone(), info["edge_count"].clone()),
             (2.into(), 1.into())
         );
     }
@@ -943,13 +943,13 @@ fn files_read_in_chunks_load_like_their_bytes() {
         &p.load_graphml_source(bytes_source(text.as_bytes(), 1000, -1.0), "g.xml", None)
             .unwrap(),
     );
-    assert_eq!(info["edgeCount"], 6);
+    assert_eq!(info["edge_count"], 6);
     let snapshot = modern().save_snapshot().unwrap();
     let info = json(
         &p.load_snapshot_source(bytes_source(&snapshot, 4096, -1.0), "g.gsnap")
             .unwrap(),
     );
-    assert_eq!(info["vertexCount"], 6);
+    assert_eq!(info["vertex_count"], 6);
     assert_eq!(info["name"], "g.gsnap");
     let err = p
         .load_graphson_source(bytes_source(graphson.as_bytes(), 16, 32.0), "g.json", None)

@@ -1,6 +1,6 @@
 // The model of the Catalog's Property indexes manager: what the engine's `listIndexes()`
 // returns (crates/graphersal-session `indexes.rs`: `[{name, element, label, key, type, transform,
-// unique, served, reason, stats: {entries, distinctValues, skipped, bytes} | null}]`) turned into rows to
+// unique, served, reason, stats: {entries, distinct_values, skipped, bytes} | null}]`) turned into rows to
 // show, the form's draft and its spec, the index types and transforms the form offers, and the
 // Catalog dropdown's items
 // with this kind added. Pure functions, no Vue, no DOM (tested under Node:
@@ -24,7 +24,7 @@ export const INDEX_KIND = Object.freeze({
 /**
  * The items of the Catalog dropdown: the kinds of js/compression.js's `catalogItems` and the
  * property indexes, each with its count from the graph info's `catalog` (`{property_index: 1}`;
- * the session's info also has `propertyIndexes`).
+ * the session's info also has `property_indexes`).
  * @param {object|null} info the graph info
  * @returns {Array<{id:string, title:string, hint:string, count:number}>}
  */
@@ -34,7 +34,7 @@ export function catalogMenuItems(info) {
   if (count !== undefined || counts[INDEX_KIND.extKind] !== undefined) {
     count = (Number(count) || 0) + (Number(counts[INDEX_KIND.extKind]) || 0);
   } else {
-    count = info && info.propertyIndexes;
+    count = info && info.property_indexes;
   }
   return [
     ...catalogItems(info),
@@ -73,9 +73,9 @@ export function indexRow(index) {
     key: index.key,
     served,
     entries: served ? s.entries : '—',
-    distinct: served ? s.distinctValues : '—',
+    distinct: served ? s.distinct_values : '—',
     // Elements per value: what an equality reads (the optimizer's estimate).
-    perValue: served && s.distinctValues ? (s.entries / s.distinctValues).toFixed(1).replace(/\.0$/u, '') : '—',
+    perValue: served && s.distinct_values ? (s.entries / s.distinct_values).toFixed(1).replace(/\.0$/u, '') : '—',
     bytes: served ? formatBytes(s.bytes) : '—',
   };
 }

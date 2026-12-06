@@ -40,12 +40,12 @@ test('the summary counts, adds up what can be freed and says what it rests on', 
 const REPORT = {
   level: 'persisted',
   queries: [
-    { query: 'v().count()', channel: 'mcp', last_hour: { count: 2, failed: 0, items: 2, total_micros: 300, max_micros: 200 }, last_two_days: { count: 2, total_micros: 300 }, last_ninety_days: { count: 2, total_micros: 300 }, history: [{ start: NOW - MIN, count: 2, failed: 0, items: 2, total_micros: 300, max_micros: 200 }] },
-    { query: 'v(labels: [?]).values(?)', channel: 'playground', last_hour: { count: 5, failed: 1, items: 20, total_micros: 5000, max_micros: 2000 }, last_two_days: { count: 5, total_micros: 5000 }, last_ninety_days: { count: 5, total_micros: 5000 }, history: [] },
-    { query: 'old()', channel: 'cli', last_hour: { count: 0 }, last_two_days: { count: 1, total_micros: 10 }, last_ninety_days: { count: 1, total_micros: 10 } },
+    { query: 'v().count()', channel: 'mcp', last_hour: { count: 2, failed: 0, items: 2, total_us: 300, max_us: 200 }, last_two_days: { count: 2, total_us: 300 }, last_ninety_days: { count: 2, total_us: 300 }, history: [{ start: NOW - MIN, count: 2, failed: 0, items: 2, total_us: 300, max_us: 200 }] },
+    { query: 'v(labels: [?]).values(?)', channel: 'playground', last_hour: { count: 5, failed: 1, items: 20, total_us: 5000, max_us: 2000 }, last_two_days: { count: 5, total_us: 5000 }, last_ninety_days: { count: 5, total_us: 5000 }, history: [] },
+    { query: 'old()', channel: 'cli', last_hour: { count: 0 }, last_two_days: { count: 1, total_us: 10 }, last_ninety_days: { count: 1, total_us: 10 } },
   ],
   properties: [
-    { element: 'vertex', label: 'person', key: 'age', access: 'filter_scan', channel: 'mcp', last_hour: { count: 1, items: 4, total_micros: 0 }, last_two_days: { count: 1 }, last_ninety_days: { count: 1 } },
+    { element: 'vertex', label: 'person', key: 'age', access: 'filter_scan', channel: 'mcp', last_hour: { count: 1, items: 4, total_us: 0 }, last_two_days: { count: 1 }, last_ninety_days: { count: 1 } },
   ],
   locks: [],
   jobs: [],
@@ -230,4 +230,13 @@ test('memoryTotals keeps its doc comment next to it', async () => {
   const { readFile } = await import('node:fs/promises');
   const text = await readFile(new URL('../js/optimize.js', import.meta.url), 'utf8');
   assert.match(text, /\/\*\* The memory totals of a report[^\n]*\*\/\nexport function memoryTotals\(/);
+});
+
+test('workload buckets and advice times are RFC 3339 UTC text', () => {
+  const iso = (micros) => new Date(micros / 1000).toISOString();
+  const series = bucketSeries([{ start: iso(NOW - 2 * MIN), count: 3, total_us: 300, max_us: 200 }], 'minutes', NOW);
+  assert.equal(series.reduce((s, b) => s + b.count, 0), 3);
+  assert.equal(series.find((b) => b.count === 3).max, 200);
+  const summary = adviceSummary({ recommendations: [], observed_since: iso(NOW - 3 * 86400e6) }, NOW);
+  assert.match(summary, /workload observed for 3 days/);
 });

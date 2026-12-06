@@ -486,8 +486,7 @@ impl Store {
     /// row with its ``channel`` (Python's own queries count under ``"python"``) and the
     /// windows ``last_hour`` / ``last_two_days`` / ``last_ninety_days``. ``history`` (``"minutes"``,
     /// ``"hours"``, ``"days"``) adds every row's buckets of that tier (``"history"``: ``{"start",
-    /// "count", "failed", "items", "total_micros", "max_micros"}``, ``start`` in microseconds since
-    /// the Unix epoch) and ``"history_tier"``.
+    /// "count", "failed", "items", "total_us", "max_us"}``, ``start`` an RFC 3339 UTC instant) and ``"history_tier"``.
     #[pyo3(signature = (history=None))]
     fn workload_report(&self, py: Python<'_>, history: Option<&str>) -> PyResult<Py<PyAny>> {
         let tier = match history {

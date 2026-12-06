@@ -151,7 +151,7 @@ assert_eq!(applied.unwrap().len(), group.ids.len());
 ```
 
 The JSON form (`Advice::to_json`, the answer of every front end) has `workload_level`,
-`observed_since`, `commit_seq`, `property_bytes`, `graph_bytes` (the memory impact is measured
+`observed_since` (RFC 3339 UTC), `commit_seq`, `property_bytes`, `graph_bytes` (the memory impact is measured
 against), `estimates` and `recommendations`, each with
 `id` (stable: the kind and the target), `kind`, `element`, `label`, `key`, `title`, `evidence`,
 `cost`, `memory_bytes` (freed; negative when it takes memory), `measured`, `impact` and

@@ -102,7 +102,7 @@ fn a_sample_launches_with_its_title_and_a_filled_builder() {
     let info = info(&context);
     assert_eq!(info["name"], "Modern (TinkerPop)");
     assert_eq!(info["kind"], "modern");
-    assert_eq!(info["vertexCount"], 6);
+    assert_eq!(info["vertex_count"], 6);
     // A write moves the change feed from the launch's commit position.
     let before = launched.commit_seq;
     run(&context, r#"g.add_v("person").iterate()"#);
@@ -148,7 +148,7 @@ fn graph_files_load_by_their_extension_with_the_import_warnings() {
     let info_gsnap = info(&context_of(&launched_gsnap));
     assert_eq!(info_gsnap["name"], "modern.gsnap");
     assert_eq!(info_gsnap["kind"], "file");
-    assert_eq!(info_gsnap["vertexCount"], 6);
+    assert_eq!(info_gsnap["vertex_count"], 6);
     // GraphSON with its first vertex line twice: the second one is skipped and reported (a
     // dangling edge fails the load since 0.10.0, so it no longer serves as the warning).
     let text = session.save_graphson().expect("GraphSON")["text"]
@@ -166,7 +166,7 @@ fn graph_files_load_by_their_extension_with_the_import_warnings() {
     );
     let info_json = info(&context_of(&launched_json));
     assert_eq!(info_json["name"], "modern.json");
-    assert_eq!(info_json["vertexCount"], 6);
+    assert_eq!(info_json["vertex_count"], 6);
     // A file that cannot be read.
     let Err(err) = launched(ServedSource::File(dir.join("missing.json"))) else {
         panic!("refused");
@@ -196,7 +196,7 @@ fn a_store_is_attached_as_the_sessions_database() {
     let info = info(&context);
     assert_eq!(info["kind"], "store");
     assert_eq!(info["name"], store.location());
-    assert_eq!(info["vertexCount"], 6);
+    assert_eq!(info["vertex_count"], 6);
     let has_store = context
         .call(|session| session.has_store())
         .expect("the session answers");
@@ -211,7 +211,7 @@ fn a_host_graph_is_served_with_its_title_and_kind() {
     let info = info(&context_of(&launched));
     assert_eq!(info["name"], "mine.json");
     assert_eq!(info["kind"], "file");
-    assert_eq!(info["vertexCount"], 6);
+    assert_eq!(info["vertex_count"], 6);
 }
 
 #[test]
@@ -222,7 +222,7 @@ fn a_base_served_as_an_empty_layer_is_a_layer_and_never_written() {
     assert!(launched.layered);
     let context = context_of(&launched);
     run(&context, r#"g.add_v("person").iterate()"#);
-    assert_eq!(info(&context)["vertexCount"], 7);
+    assert_eq!(info(&context)["vertex_count"], 7);
     assert_eq!(
         base.graph().vertex_count().ok(),
         Some(6),

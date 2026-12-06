@@ -1,5 +1,5 @@
 // The model of the Catalog's Scheduled jobs manager: what the engine's `jobs()` returns
-// (crates/graphersal-session `jobs.rs`: `{timeZone, store, jobs: [entry]}`) turned into rows to
+// (crates/graphersal-session `jobs.rs`: `{time_zone, store, jobs: [entry]}`) turned into rows to
 // show, the form's draft and its spec, and the schedule presets. Pure functions, no Vue, no DOM
 // (tested under Node: tests/jobs.test.mjs). Book page "Scheduled Jobs".
 
@@ -51,9 +51,17 @@ export function scheduleText(cron) {
   return cron || '';
 }
 
-/** A time in microseconds since the Unix epoch, relative to `now`: `in 4 min`, `2 h ago`. */
-export function relativeTime(micros, now) {
-  if (micros == null) return '—';
+/** An engine instant (RFC 3339 UTC text, or microseconds) as microseconds since the Unix epoch. */
+export function instantMicros(value) {
+  if (typeof value === 'string') return Date.parse(value) * 1000;
+  return value;
+}
+
+/** An instant (RFC 3339 text), relative to `now` in microseconds: `in 4 min`, `2 h ago`. */
+export function relativeTime(instant, now) {
+  if (instant == null) return '—';
+  const micros = instantMicros(instant);
+  if (!Number.isFinite(micros)) return '—';
   const s = Math.round((micros - now) / 1e6);
   const abs = Math.abs(s);
   let text;
@@ -92,10 +100,10 @@ export function jobRow(job, now) {
     scheduleText: scheduleText(job.schedule),
     enabled: !!job.enabled,
     running: !!job.running,
-    next: job.enabled && job.nextAt != null ? relativeTime(job.nextAt, now) : '—',
-    last: last ? relativeTime(last.startedAt, now) : 'never',
+    next: job.enabled && job.next_at != null ? relativeTime(job.next_at, now) : '—',
+    last: last ? relativeTime(last.started_at, now) : 'never',
     lastError: last && last.error ? last.error : null,
-    lastMs: last ? Math.round((last.micros || 0) / 1000) : null,
+    lastMs: last ? Math.round((last.duration_us || 0) / 1000) : null,
     runs: runs ? runs.count : 0,
     failed: runs ? runs.failed : 0,
     scheduled: job.scheduled !== false,
@@ -142,7 +150,7 @@ export function draftFromJob(job) {
     path: job.path || '',
     schedule: job.schedule,
     enabled: !!job.enabled,
-    timeoutText: job.timeoutMs ? String(job.timeoutMs) : '',
+    timeoutText: job.timeout_ms ? String(job.timeout_ms) : '',
     description: job.description || '',
     replaces: job.name,
   };

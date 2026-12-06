@@ -1,6 +1,6 @@
 //! The workload report as a value ([`WorkloadReport::to_property`]): the one form every front
 //! end shows (the session's and the MCP tool's JSON, the REPL, Python's dict), so that they all
-//! carry the same keys. Keys are snake_case; figures are integers (microseconds for times).
+//! carry the same keys. Keys are snake_case; figures are integers (`_us` durations in microseconds, instants RFC 3339 UTC).
 
 use super::{Counters, JobRunRecord, SeriesKind, SeriesTotals, WorkloadReport};
 use crate::value::{ElementProperty, PropertyMap};
@@ -8,6 +8,32 @@ use crate::value::{ElementProperty, PropertyMap};
 /// An integer figure (saturated at `i64::MAX`).
 fn int(value: u64) -> ElementProperty {
     ElementProperty::from(i64::try_from(value).unwrap_or(i64::MAX))
+}
+
+/// An instant (microseconds since the Unix epoch) as an RFC 3339 UTC string ending in `Z` (a
+/// fraction of up to six digits only when it is not zero): the one time form of the reports.
+pub(crate) fn instant_text(micros: i64) -> String {
+    let days = micros.div_euclid(crate::value::temporal::civil::MICROS_PER_DAY);
+    let rest = micros.rem_euclid(crate::value::temporal::civil::MICROS_PER_DAY);
+    let (year, month, day) =
+        crate::value::temporal::civil::civil_from_days(i32::try_from(days).unwrap_or(0));
+    let (secs, sub) = (rest / 1_000_000, rest % 1_000_000);
+    let fraction = if sub == 0 {
+        String::new()
+    } else {
+        format!(".{sub:06}").trim_end_matches('0').to_string()
+    };
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}{fraction}Z",
+        secs / 3600,
+        secs / 60 % 60,
+        secs % 60
+    )
+}
+
+/// An instant as a value.
+pub(crate) fn instant(micros: i64) -> ElementProperty {
+    ElementProperty::from(instant_text(micros))
 }
 
 fn text(value: &str) -> ElementProperty {
@@ -23,8 +49,8 @@ fn counters(c: &Counters) -> ElementProperty {
     map.insert("count", int(c.count));
     map.insert("failed", int(c.failed));
     map.insert("items", int(c.items));
-    map.insert("total_micros", int(c.total_micros));
-    map.insert("max_micros", int(c.max_micros));
+    map.insert("total_us", int(c.total_micros));
+    map.insert("max_us", int(c.max_micros));
     object(map)
 }
 
@@ -39,13 +65,13 @@ fn windows(map: &mut PropertyMap, series: &SeriesTotals, history: bool) {
             .iter()
             .map(|bucket| {
                 let mut map = PropertyMap::default();
-                map.insert("start", ElementProperty::from(bucket.start));
+                map.insert("start", instant(bucket.start));
                 let c = &bucket.counters;
                 map.insert("count", int(c.count));
                 map.insert("failed", int(c.failed));
                 map.insert("items", int(c.items));
-                map.insert("total_micros", int(c.total_micros));
-                map.insert("max_micros", int(c.max_micros));
+                map.insert("total_us", int(c.total_micros));
+                map.insert("max_us", int(c.max_micros));
                 object(map)
             })
             .collect();
@@ -58,8 +84,8 @@ fn last_run(run: Option<&JobRunRecord>) -> ElementProperty {
         return ElementProperty::Null;
     };
     let mut map = PropertyMap::default();
-    map.insert("started_at", ElementProperty::from(run.started_at));
-    map.insert("micros", int(run.micros));
+    map.insert("started_at", instant(run.started_at));
+    map.insert("duration_us", int(run.micros));
     map.insert(
         "error",
         run.error.as_deref().map_or(ElementProperty::Null, text),
@@ -72,11 +98,11 @@ impl WorkloadReport {
     /// the last 90 days first; `properties` (`element`, `label`, `key`, `access`; `null` element
     /// or label = not stated by the plan); `locks` (`lock`); `jobs` (`name`, `last_run`); every
     /// series row with its `channel` and the windows `last_hour` / `last_two_days` /
-    /// `last_ninety_days` (`count`, `failed`, `items`, `total_micros`, `max_micros`). A report
+    /// `last_ninety_days` (`count`, `failed`, `items`, `total_us`, `max_us`). A report
     /// with history ([`WorkloadStats::report_with_history`](super::WorkloadStats::report_with_history))
     /// adds `history_tier` (`minutes`, `hours`, `days`) and to every row `history`: its buckets,
     /// oldest first, only those with something counted, each `{start, count, failed, items,
-    /// total_micros, max_micros}` (`start` in microseconds since the Unix epoch).
+    /// total_us, max_us}` (`start` an RFC 3339 UTC instant).
     pub fn to_property(&self) -> ElementProperty {
         let history = self.history.is_some();
         let mut series: Vec<&SeriesTotals> = self.series.iter().collect();

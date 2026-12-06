@@ -429,7 +429,7 @@ fn creating_and_deleting_elements_over_http() {
         serde_json::json!({"kind": "vertex", "id": id}),
     );
     assert_eq!(deleted["deleted"], true, "{deleted}");
-    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 6);
 
     // A closed schema: only the labels its connections allow, refusals at their fields.
     let schema = r#"{"mode": "closed",
@@ -630,7 +630,7 @@ fn info_execute_graph_and_static_files() {
     // A mutation is kept; the graph info follows it.
     let r = execute(port, r#"g.addV("x").next()"#);
     assert_eq!(r["mutated"], true, "{r}");
-    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 7);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 7);
 
     let index = get(port, "/");
     assert_eq!(index.status, 200);
@@ -683,7 +683,7 @@ fn a_gql_query_with_parameters_runs_over_http() {
         serde_json::json!({ "query": "INSERT (:city {name: $name})", "params": {"name": "Rome"} });
     let answer = post(port, "/api/v1/gql", &write.to_string()).json();
     assert_eq!(answer["mutated"], true, "{answer}");
-    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 7);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 7);
     assert_eq!(post(port, "/api/v1/gql", r#"{"params": {}}"#).status, 400);
 
     let read_only = start(&["--graph", "modern", "--read-only"]);
@@ -693,7 +693,7 @@ fn a_gql_query_with_parameters_runs_over_http() {
     assert_eq!(answer["ok"], false, "{answer}");
     assert_eq!(answer["mutated"], false, "{answer}");
     assert_eq!(
-        get(read_only.port, "/api/v1/graph").json()["vertexCount"],
+        get(read_only.port, "/api/v1/graph").json()["vertex_count"],
         6
     );
 }
@@ -838,7 +838,7 @@ fn schema_methods_over_http() {
     let patched = post(port, "/api/v1/schema/patch", r#"{"mode": "open"}"#);
     assert_eq!(patched.status, 200, "{}", patched.body);
     assert_eq!(patched.json()["mode"], "open");
-    assert_eq!(get(port, "/api/v1/graph").json()["schemaMode"], "open");
+    assert_eq!(get(port, "/api/v1/graph").json()["schema_mode"], "open");
     let view = get(port, "/api/ui/schema").json();
     assert_eq!(view["source"], "stored");
     let validation = post(
@@ -855,7 +855,7 @@ fn schema_methods_over_http() {
         &inferred.to_string(),
     );
     assert_eq!(frozen.status, 200, "{}", frozen.body);
-    assert_eq!(frozen.json()["schemaMode"], "closed");
+    assert_eq!(frozen.json()["schema_mode"], "closed");
     let bad = post(
         port,
         "/api/v1/schema/set?mode=Closed",
@@ -951,7 +951,7 @@ fn cancel_stops_a_running_query_and_rolls_it_back() {
         assert_eq!(r["ok"], false, "{r}");
         let message = r["execution"]["error"]["diagnostic"].as_str().unwrap();
         assert!(message.contains("cancelled"), "{message}");
-        assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
+        assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 6);
     }
     // The next query runs normally.
     assert_eq!(execute(port, "g.v().count().next()")["ok"], true);
@@ -1272,7 +1272,7 @@ fn a_packed_snapshot_is_served_and_saved_back_as_a_snapshot() {
         ui.to_str().unwrap(),
     ]);
     let port = server.port;
-    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 6);
     assert_eq!(get(port, "/api/info").json()["saveable"], true);
     assert_eq!(execute(port, r#"g.addV("saved").next()"#)["ok"], true);
     let saved = post(port, "/api/v1/save", "");
@@ -1815,10 +1815,10 @@ fn the_limit_options_are_session_presets() {
         "{presets}"
     );
     assert_eq!(
-        presets["scriptLimits"]["max_operations"], 100000000,
+        presets["script_limits"]["max_operations"], 100000000,
         "{presets}"
     );
-    assert_eq!(presets["scriptTimeoutMs"], 200, "{presets}");
+    assert_eq!(presets["script_timeout_ms"], 200, "{presets}");
 
     // A small query fits every limit.
     assert_eq!(execute(port, "g.v().count().next()")["ok"], true);
@@ -1854,7 +1854,7 @@ fn the_limit_options_are_session_presets() {
         message.contains("Resource limit 'memory.limit' exceeded (limit 64000000"),
         "{message}"
     );
-    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 0);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 0);
     // The server serves on.
     assert_eq!(execute(port, "g.v().count().next()")["ok"], true);
 }
@@ -1883,7 +1883,7 @@ fn without_limit_options_the_server_runs_like_the_playground() {
     let presets = get(server.port, "/api/info").json()["presets"].clone();
     assert_eq!(
         presets,
-        serde_json::json!({"options": {}, "scriptLimits": {}, "scriptTimeoutMs": null})
+        serde_json::json!({"options": {}, "script_limits": {}, "script_timeout_ms": null})
     );
 }
 
@@ -2302,7 +2302,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
         "{rolled}"
     );
     assert_eq!(rolled["store"]["view"], Value::Null, "{rolled}");
-    assert_eq!(rolled["graph"]["vertexCount"], 1, "{rolled}");
+    assert_eq!(rolled["graph"]["vertex_count"], 1, "{rolled}");
     assert_eq!(names(port), serde_json::json!(["ann"]));
     let id = rolled["rollback"]["attic"].as_str().unwrap().to_string();
     let entry = &rolled["store"]["attic"][0];
@@ -2351,7 +2351,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
         &format!(r#"{{"id": "{id}"}}"#),
     ));
     assert_eq!(restored["restored"]["commitSeq"], 3, "{restored}");
-    assert_eq!(restored["graph"]["vertexCount"], 3, "{restored}");
+    assert_eq!(restored["graph"]["vertex_count"], 3, "{restored}");
     assert_eq!(names(port), serde_json::json!(["ann", "bob", "cy"]));
     assert_eq!(
         restored["store"]["attic"].as_array().unwrap().len(),
@@ -2789,7 +2789,7 @@ fn mcp_lifecycle_tools_resources_and_the_change_feed() {
         text.contains("rolled back") && text.contains("bogus"),
         "{text}"
     );
-    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 7);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 7);
     let (error, text) = mcp.call("query", serde_json::json!({}));
     assert!(error && text.contains("script"), "{text}");
 
@@ -2823,7 +2823,10 @@ fn mcp_lifecycle_tools_resources_and_the_change_feed() {
         "set_schema",
         serde_json::json!({"schema": inferred.to_string(), "mode": "open"}),
     );
-    assert!(!error && text.contains("\"schemaMode\":\"open\""), "{text}");
+    assert!(
+        !error && text.contains("\"schema_mode\":\"open\""),
+        "{text}"
+    );
     let patch = serde_json::json!({"vertices": {"person": {"schema": {"properties": {"email": {"type": "string"}}}}}});
     let (error, text) = mcp.call("validate_schema_patch", serde_json::json!({"patch": patch}));
     assert!(!error && text.contains("violations"), "{text}");
@@ -3066,7 +3069,7 @@ fn mcp_read_only_token_and_off() {
         assert!(error, "{script}: {text}");
         assert!(text.to_lowercase().contains("denied"), "{script}: {text}");
     }
-    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 6);
     assert_eq!(changes(port)["version"], 0);
     // The browser is not read-only.
     assert_eq!(execute(port, r#"g.add_v("ok").next()"#)["mutated"], true);
@@ -3146,10 +3149,10 @@ fn saved_queries_over_http() {
         post(port, "/api/v1/queries/drop", r#"{"name": "older_than"}"#).json()["dropped"],
         true
     );
-    assert_eq!(get(port, "/api/v1/graph").json()["savedQueries"], 0);
+    assert_eq!(get(port, "/api/v1/graph").json()["saved_queries"], 0);
     let loaded = post(port, "/api/v1/catalog/load?replace=true", &file).json();
     assert_eq!(loaded["loaded"], 1, "{loaded}");
-    assert_eq!(loaded["graph"]["savedQueries"], 1);
+    assert_eq!(loaded["graph"]["saved_queries"], 1);
     let bad = post(port, "/api/v1/catalog/load", r#"{"definitions": 1}"#);
     assert_eq!(bad.status, 422, "{}", bad.body);
     assert_eq!(post(port, "/api/v1/queries/drop", "{}").status, 400);
@@ -3167,7 +3170,7 @@ fn compression_rules_over_http() {
     let defined = post(
         port,
         "/api/v1/compression/define",
-        r#"{"name": "names", "label": "person", "path": "name", "minBytes": 1}"#,
+        r#"{"name": "names", "label": "person", "path": "name", "min_bytes": 1}"#,
     )
     .json();
     assert_eq!(defined["ok"], true, "{defined}");
@@ -3183,7 +3186,7 @@ fn compression_rules_over_http() {
     assert_eq!(refused.json()["details"]["errors"][0]["field"], "path");
     let listed = get(port, "/api/v1/compression").json();
     assert_eq!(listed[0]["name"], "names");
-    assert!(listed[0]["stats"]["compressedValues"].is_u64());
+    assert!(listed[0]["stats"]["compressed_values"].is_u64());
     let recompressed = post(
         port,
         "/api/v1/compression/recompress",
@@ -3199,7 +3202,7 @@ fn compression_rules_over_http() {
         run["execution"]["results"],
         serde_json::json!(["marko", "vadas", "josh", "peter"])
     );
-    assert_eq!(get(port, "/api/v1/graph").json()["compressionRules"], 1);
+    assert_eq!(get(port, "/api/v1/graph").json()["compression_rules"], 1);
     let missing = post(
         port,
         "/api/v1/compression/recompress",
@@ -3213,9 +3216,9 @@ fn compression_rules_over_http() {
         post(port, "/api/v1/compression/drop", r#"{"name": "names"}"#).json()["dropped"],
         true
     );
-    assert_eq!(get(port, "/api/v1/graph").json()["compressionRules"], 0);
+    assert_eq!(get(port, "/api/v1/graph").json()["compression_rules"], 0);
     let loaded = post(port, "/api/v1/catalog/load?replace=true", &file).json();
-    assert_eq!(loaded["graph"]["compressionRules"], 1, "{loaded}");
+    assert_eq!(loaded["graph"]["compression_rules"], 1, "{loaded}");
     assert_eq!(get(port, "/api/v1/compression/define").status, 405);
 }
 
@@ -3245,7 +3248,7 @@ fn property_indexes_over_http() {
     assert_eq!(refused.json()["details"]["errors"][0]["field"], "key");
     let listed = get(port, "/api/v1/indexes").json();
     assert_eq!(listed[0]["served"], true, "{listed}");
-    assert_eq!(get(port, "/api/v1/graph").json()["propertyIndexes"], 1);
+    assert_eq!(get(port, "/api/v1/graph").json()["property_indexes"], 1);
     let memory = &get(port, "/api/v1/statistics").json()["memory"];
     assert!(
         memory["property_index_bytes"].as_u64().unwrap() > 0,
@@ -3267,9 +3270,9 @@ fn property_indexes_over_http() {
         true
     );
     assert_eq!(changes(port)["commitSeq"], 2);
-    assert_eq!(get(port, "/api/v1/graph").json()["propertyIndexes"], 0);
+    assert_eq!(get(port, "/api/v1/graph").json()["property_indexes"], 0);
     let loaded = post(port, "/api/v1/catalog/load?replace=true", &file).json();
-    assert_eq!(loaded["graph"]["propertyIndexes"], 1, "{loaded}");
+    assert_eq!(loaded["graph"]["property_indexes"], 1, "{loaded}");
     assert_eq!(get(port, "/api/v1/indexes/create").status, 405);
 }
 
@@ -4212,7 +4215,7 @@ fn api_bodies() -> Vec<(&'static str, Value)> {
         ),
         (
             "/api/v1/compression/define",
-            json!({"name": "fz", "label": "person", "path": "name", "minBytes": 1}),
+            json!({"name": "fz", "label": "person", "path": "name", "min_bytes": 1}),
         ),
         ("/api/v1/compression/recompress", json!({"name": "fz"})),
         ("/api/v1/compression/drop", json!({"name": "fz"})),
@@ -4798,7 +4801,7 @@ fn the_server_listens_on_the_ipv6_loopback_too() {
     assert!(raw.starts_with("HTTP/1.1 200"), "{raw}");
     let body = raw.split("\r\n\r\n").nth(1).unwrap_or_default();
     let graph: Value = serde_json::from_str(body).unwrap();
-    assert_eq!(graph["vertexCount"], 6);
+    assert_eq!(graph["vertex_count"], 6);
 }
 
 #[test]
@@ -5391,7 +5394,7 @@ mod ai_chat {
             assert_eq!(event["seq"], n + 1);
         }
         // The query really ran on the served graph, and the feed names the agent.
-        assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 7);
+        assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 7);
         let feed = get(port, "/api/v1/changes").json();
         let last = feed["recent"].as_array().unwrap().last().unwrap().clone();
         assert_eq!(last["by"], "ai", "{feed}");
@@ -5503,7 +5506,7 @@ mod ai_chat {
         assert_eq!(result["ok"], false, "{result}");
         let text = result["text"].as_str().unwrap();
         assert!(text.contains("denied"), "{text}");
-        assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
+        assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 6);
         let first = &mock.requests()[0];
         let tools: Vec<&str> = first["tools"]
             .as_array()
@@ -5874,7 +5877,7 @@ mod ai_chat {
         assert_eq!(stop(port, "page-a", &a)["stopped"], true);
         let a_events = finished(port, "page-a", &a);
         assert_eq!(a_events.last().unwrap()["stopped"], true);
-        assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
+        assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 6);
         // Nothing runs any more: a second stop stops nothing.
         assert_eq!(stop(port, "page-a", &a)["stopped"], false);
         // The stopped conversation takes a new message; its history stays valid.
@@ -6145,11 +6148,13 @@ fn the_statistics_report_the_memory_of_the_whole_process() {
     let stats = get(server.port, "/api/v1/statistics").json();
     let memory = &stats["process"]["memory"];
     assert!(memory["source"].is_string(), "{stats}");
-    assert!(memory["liveHeapBytes"].as_u64().unwrap() > 0, "{stats}");
+    assert!(memory["live_heap_bytes"].as_u64().unwrap() > 0, "{stats}");
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        assert!(memory["rssBytes"].as_u64().unwrap() > 0, "{stats}");
-        assert!(memory["peakRssBytes"].as_u64().unwrap() >= memory["rssBytes"].as_u64().unwrap());
+        assert!(memory["rss_bytes"].as_u64().unwrap() > 0, "{stats}");
+        assert!(
+            memory["peak_rss_bytes"].as_u64().unwrap() >= memory["rss_bytes"].as_u64().unwrap()
+        );
     }
 }
 
@@ -6160,13 +6165,13 @@ fn statistics_report_used_limit_and_percent() {
     let server = start(&["--graph", "modern", "--memory-limit", "4294967296", "--mcp"]);
     let stats = get(server.port, "/api/v1/statistics").json();
     let memory = &stats["process"]["memory"];
-    assert_eq!(memory["limitBytes"], 4_294_967_296u64, "{memory}");
-    assert_eq!(memory["limitSource"], "configured", "{memory}");
+    assert_eq!(memory["limit_bytes"], 4_294_967_296u64, "{memory}");
+    assert_eq!(memory["limit_source"], "configured", "{memory}");
     // The CLI installs the tracking allocator: the used figure is the live heap.
-    assert_eq!(memory["usedTracked"], true, "{memory}");
-    let used = memory["usedBytes"].as_u64().unwrap();
+    assert_eq!(memory["used_tracked"], true, "{memory}");
+    let used = memory["used_bytes"].as_u64().unwrap();
     assert!(used > 0, "{memory}");
-    let percent = memory["usedPercent"].as_f64().unwrap();
+    let percent = memory["used_percent"].as_f64().unwrap();
     assert!(
         (percent - used as f64 / 4_294_967_296f64 * 100.0).abs() < 0.1,
         "{memory}"
@@ -6183,9 +6188,9 @@ fn statistics_report_used_limit_and_percent() {
     let (error, text) = mcp.call("statistics", serde_json::json!({}));
     assert!(!error, "{text}");
     for key in [
-        "\"usedBytes\"",
-        "\"limitBytes\":4294967296",
-        "\"usedPercent\"",
+        "\"used_bytes\"",
+        "\"limit_bytes\":4294967296",
+        "\"used_percent\"",
         "\"segments\"",
     ] {
         assert!(text.contains(key), "{key}: {text}");
@@ -6326,7 +6331,7 @@ fn a_compression_estimate_over_http_and_mcp_changes_nothing() {
     )
     .json();
     assert_eq!(answer["ok"], true, "{answer}");
-    assert_eq!(answer["estimate"]["valuesFound"], 4);
+    assert_eq!(answer["estimate"]["values_found"], 4);
     assert_eq!(
         answer["estimate"]["candidates"].as_array().unwrap().len(),
         10
@@ -6363,7 +6368,7 @@ fn a_compression_estimate_over_http_and_mcp_changes_nothing() {
     );
     assert!(!error, "{text}");
     assert!(text.contains("not changed"), "{text}");
-    assert!(text.contains("\"valuesFound\":4"), "{text}");
+    assert!(text.contains("\"values_found\":4"), "{text}");
     let (error, text) = mcp.call("estimate_compression", serde_json::json!({"path": "name"}));
     assert!(error, "{text}");
     assert!(text.contains("label"), "{text}");
@@ -7308,7 +7313,7 @@ fn storage_advice_over_http_and_mcp() {
     )
     .json();
     assert_eq!(applied["ok"], true, "{applied}");
-    assert_eq!(get(port, "/api/v1/graph").json()["propertyIndexes"], 1);
+    assert_eq!(get(port, "/api/v1/graph").json()["property_indexes"], 1);
     let again = post(port, "/api/v1/advise", spec).json();
     assert!(
         !again["advice"]["recommendations"].to_string().contains(id),
@@ -7388,7 +7393,7 @@ fn several_recommendations_are_applied_at_once_over_http_and_mcp() {
     .json();
     assert_eq!(applied["ok"], true, "{applied}");
     assert_eq!(applied["applied"].as_array().unwrap().len(), 2);
-    assert_eq!(get(port, "/api/v1/graph").json()["compressionRules"], 2);
+    assert_eq!(get(port, "/api/v1/graph").json()["compression_rules"], 2);
     assert_eq!(
         post(port, "/api/v1/advise/apply", r#"{"ids": "x"}"#).status,
         400
@@ -7401,7 +7406,7 @@ fn several_recommendations_are_applied_at_once_over_http_and_mcp() {
     );
     assert!(error, "{text}");
     assert!(text.contains("not advised any more"), "{text}");
-    assert_eq!(get(port, "/api/v1/graph").json()["compressionRules"], 2);
+    assert_eq!(get(port, "/api/v1/graph").json()["compression_rules"], 2);
     let (error, text) = mcp.call(
         "apply_recommendations",
         serde_json::json!({"ids": &ids[2..], "everything": true}),
@@ -7409,7 +7414,7 @@ fn several_recommendations_are_applied_at_once_over_http_and_mcp() {
     assert!(!error, "{text}");
     assert!(text.contains("Applied in one commit"), "{text}");
     assert_eq!(
-        get(port, "/api/v1/graph").json()["compressionRules"],
+        get(port, "/api/v1/graph").json()["compression_rules"],
         ids.len()
     );
     let (error, text) = mcp.call("apply_recommendations", serde_json::json!({}));
@@ -7828,7 +7833,7 @@ fn a_read_only_server_refuses_every_write_and_writes_nothing() {
     );
     assert!(saved.body.contains("read-only"), "{}", saved.body);
     assert_eq!(post(port, "/api/v1/save", "{}").status, 409);
-    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 1);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 1);
     drop(server);
     assert!(std::fs::read(&data).unwrap() == bytes, "the store changed");
     let _ = std::fs::remove_file(&data);
@@ -8567,13 +8572,13 @@ mod read_only_serving {
             "{info}"
         );
         assert_eq!(
-            info["presets"]["scriptLimits"]["max_operations"], 10000000,
+            info["presets"]["script_limits"]["max_operations"], 10000000,
             "{info}"
         );
         let write = execute(port, r#"g.add_v("person").iterate()"#);
         assert_eq!(write["ok"], false, "{write}");
         assert!(write.to_string().contains("read-only"), "{write}");
-        assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
+        assert_eq!(get(port, "/api/v1/graph").json()["vertex_count"], 6);
         let mut agent = McpClient::connect(port, &[]);
         let (error, text) = agent.call("gql", json!({"query": "INSERT (:tag {name: 'a'})"}));
         assert!(error, "{text}");
@@ -9383,7 +9388,7 @@ fn mcp_on_a_layer_shows_the_layer() {
     assert!(!error, "{text}");
     let info: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(info["layer"]["base"], "modern", "{info}");
-    assert!(info["layer"]["baseRef"]["graphId"].is_string(), "{info}");
+    assert!(info["layer"]["base_ref"]["graph_id"].is_string(), "{info}");
     drop(server);
 
     let server = start(&["--graph", "modern", "--mcp"]);

@@ -1383,12 +1383,12 @@ pub fn compute(
 }
 
 impl Advice {
-    /// The advice as a value: `{workload_level, observed_since, commit_seq, property_bytes,
+    /// The advice as a value: `{workload_level, observed_since (RFC 3339 UTC), commit_seq, property_bytes,
     /// memory_bytes, graph_bytes, estimates, recommendations: [{id, kind, element, label, key,
     /// title, evidence, cost, memory_bytes, measured, impact, confidence, reversible, command,
     /// action: {..}}], groups: [{key, kind, codec, title, ids, memory_bytes}], dismissed: [{id,
-    /// title, until (null: for good)}], applied: [{id, kind,
-    /// title, at, promised_bytes, measured_bytes, index_lookups}]}` (the one form every front
+    /// title, until (RFC 3339 UTC, null: for good)}], applied: [{id, kind,
+    /// title, at (RFC 3339 UTC), promised_bytes, measured_bytes, index_lookups}]}` (the one form every front
     /// end shows; snake_case keys like the workload report).
     pub fn to_property(&self) -> ElementProperty {
         let text = |value: &str| ElementProperty::from(value);
@@ -1474,7 +1474,7 @@ impl Advice {
                     if d.until == i64::MAX {
                         ElementProperty::Null
                     } else {
-                        int(d.until)
+                        crate::graph::workload::property::instant(d.until)
                     },
                 );
                 object(map)
@@ -1488,7 +1488,7 @@ impl Advice {
                 map.insert("id", text(&a.id));
                 map.insert("kind", text(&a.kind));
                 map.insert("title", text(&a.title));
-                map.insert("at", int(a.at));
+                map.insert("at", crate::graph::workload::property::instant(a.at));
                 map.insert("promised_bytes", int(a.promised_bytes));
                 map.insert("measured_bytes", int(a.measured_bytes));
                 map.insert(
@@ -1504,7 +1504,10 @@ impl Advice {
         map.insert("workload_level", text(self.workload_level.name()));
         map.insert(
             "observed_since",
-            self.observed_since.map_or(ElementProperty::Null, int),
+            self.observed_since.map_or(
+                ElementProperty::Null,
+                crate::graph::workload::property::instant,
+            ),
         );
         map.insert(
             "commit_seq",

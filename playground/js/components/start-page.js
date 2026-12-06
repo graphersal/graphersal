@@ -214,7 +214,7 @@ export const StartPage = {
           file in <b>Load from file</b>.</p>
           <div class="card-foot">
             <span v-if="busyKind === 'schema'" class="badge accent">loading…</span>
-            <span v-else-if="state.graph && state.graph.schemaMode" class="badge">schema: {{ state.graph.schemaMode }}</span>
+            <span v-else-if="state.graph && state.graph.schema_mode" class="badge">schema: {{ state.graph.schema_mode }}</span>
           </div>
         </button>
         <input ref="schemaInput" type="file" accept=".json,application/json" hidden @change="onSchemaChange">
