@@ -94,12 +94,12 @@ test('truncated, empty, refused', () => {
 
 const layer = {
   base: 'modern',
-  baseRef: { graphId: 'x', commitSeq: 4, committedAt: 0 },
+  base_ref: { graph_id: 'x', commit_seq: 4, committed_at: '1970-01-01T00:00:00Z' },
   added: { vertices: 1, edges: 1 },
   modified: { vertices: 1, edges: 0 },
   removed: { vertices: 1, edges: 1 },
-  ownBytes: 2048,
-  sharedBytes: 4096,
+  own_bytes: 2048,
+  shared_bytes: 4096,
 };
 
 test('the badge: the base, the counts and the memory split; none on a plain graph', () => {
@@ -112,7 +112,7 @@ test('the badge: the base, the counts and the memory split; none on a plain grap
   assert.match(b.title, /at commit 4/);
   assert.match(b.title, /own 2 KiB, the shared base 4 KiB/);
   assert.match(b.label, /2 added, 1 modified, 2 removed/);
-  const noRef = layerBadge({ ...layer, baseRef: null });
+  const noRef = layerBadge({ ...layer, base_ref: null });
   assert.ok(!/at commit/.test(noRef.title));
   assert.equal(changeCounts({ base: 'b' }).total, 0, 'missing counts are 0');
 });

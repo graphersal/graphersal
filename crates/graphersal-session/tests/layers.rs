@@ -147,16 +147,16 @@ fn a_layer_shows_its_base_counts_and_memory_in_the_info() {
     let mut session = layered();
     let layer = session.info().unwrap()["layer"].clone();
     assert_eq!(layer["base"], "modern", "{layer}");
-    let base_ref = &layer["baseRef"];
-    assert_eq!(base_ref["graphId"].as_str().unwrap().len(), 36, "{layer}");
-    assert!(base_ref["commitSeq"].is_u64(), "{layer}");
-    assert!(base_ref["committedAt"].is_i64(), "{layer}");
+    let base_ref = &layer["base_ref"];
+    assert_eq!(base_ref["graph_id"].as_str().unwrap().len(), 36, "{layer}");
+    assert!(base_ref["commit_seq"].is_u64(), "{layer}");
+    assert!(base_ref["committed_at"].is_string(), "{layer}");
     for key in ["added", "modified", "removed"] {
         assert_eq!(layer[key], json!({"vertices": 0, "edges": 0}), "{layer}");
     }
-    let shared = layer["sharedBytes"].as_u64().unwrap();
+    let shared = layer["shared_bytes"].as_u64().unwrap();
     assert!(shared > 0, "{layer}");
-    assert!(layer["ownBytes"].as_u64().unwrap() > 0, "{layer}");
+    assert!(layer["own_bytes"].as_u64().unwrap() > 0, "{layer}");
 
     change(&mut session);
     let layer = session.info().unwrap()["layer"].clone();
@@ -175,7 +175,7 @@ fn a_layer_shows_its_base_counts_and_memory_in_the_info() {
         json!({"vertices": 1, "edges": 1}),
         "{layer}"
     );
-    assert_eq!(layer["sharedBytes"].as_u64().unwrap(), shared, "{layer}");
+    assert_eq!(layer["shared_bytes"].as_u64().unwrap(), shared, "{layer}");
     // The memory figures are the graph's own `memory` and its `shared_bytes`.
     let statistics = session.statistics().unwrap();
     assert_eq!(
@@ -305,10 +305,10 @@ fn start_layer_freezes_the_graph_and_drop_layer_goes_back() {
             started["info"]["layer"]["base"], "Modern (TinkerPop)",
             "{started}"
         );
-        assert_eq!(started["info"]["vertexCount"], 6, "{started}");
+        assert_eq!(started["info"]["vertex_count"], 6, "{started}");
         assert!(!session.has_store(), "a layer is not kept as a store");
         change(&mut session);
-        assert_eq!(session.info().unwrap()["vertexCount"], 6);
+        assert_eq!(session.info().unwrap()["vertex_count"], 6);
         assert_eq!(
             session.layer_diff(&Value::Null)["diff"]["added"]
                 .as_array()
@@ -330,10 +330,10 @@ fn start_layer_freezes_the_graph_and_drop_layer_goes_back() {
         // The base is back as it was: the layer's changes are gone.
         let ages = run(&mut session, r#"g.v(1).values("age")"#);
         assert_eq!(ages["execution"]["results"], json!([29]), "{ages}");
-        assert_eq!(session.info().unwrap()["vertexCount"], 6);
+        assert_eq!(session.info().unwrap()["vertex_count"], 6);
         // And it is writable again.
         run(&mut session, r#"g.add_v("person").iterate()"#);
-        assert_eq!(session.info().unwrap()["vertexCount"], 7);
+        assert_eq!(session.info().unwrap()["vertex_count"], 7);
         let none = session.drop_layer();
         assert_eq!(none["ok"], false);
         assert!(
@@ -452,7 +452,7 @@ fn reset_layer_discards_the_changes_and_keeps_the_layer() {
         }
         let ages = run(&mut session, r#"g.v(1).values("age")"#);
         assert_eq!(ages["execution"]["results"], json!([29]), "{what}: {ages}");
-        assert_eq!(session.info().unwrap()["vertexCount"], 6);
+        assert_eq!(session.info().unwrap()["vertex_count"], 6);
         // Writable afterwards; nothing left to discard after a second reset of nothing new.
         run(&mut session, r#"g.add_v("person").iterate()"#);
         assert_eq!(session.reset_layer()["reset"]["added"]["vertices"], 1);

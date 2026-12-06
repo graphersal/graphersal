@@ -38,7 +38,7 @@ fn sessions_of_a_template_serve_the_same_graph_on_other_threads() {
     for (same, answer, presets) in answers {
         assert!(same, "a template's session serves the same graph");
         assert_eq!(answer["ok"], true, "{answer}");
-        assert_eq!(presets["scriptTimeoutMs"], 5000, "{presets}");
+        assert_eq!(presets["script_timeout_ms"], 5000, "{presets}");
     }
     assert_eq!(
         first.info().unwrap()["name"],

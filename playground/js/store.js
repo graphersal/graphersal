@@ -827,7 +827,7 @@ export async function makeShareLink({ run = true } = {}) {
   const script = tab.kind === 'ai' ? '' : tab.script.trim();
   const base = window.location.href;
   const title = tab.name;
-  const counts = { vertexCount: graph.vertexCount, edgeCount: graph.edgeCount };
+  const counts = { vertexCount: graph.vertex_count, edgeCount: graph.edge_count };
   let store = null;
   if (typeof state.engine.storeInfo === 'function') {
     try {
@@ -841,7 +841,7 @@ export async function makeShareLink({ run = true } = {}) {
     const link = shareLink(base, { graph: graph.kind, script, title, run: run && script !== '', ...gql });
     return { ...link, ...counts, sample: graph.kind, schema: false, tooMany: false };
   }
-  if (graph.vertexCount + graph.edgeCount > MAX_SHARE_ELEMENTS) {
+  if (graph.vertex_count + graph.edge_count > MAX_SHARE_ELEMENTS) {
     return { url: '', chars: 0, fits: false, ...counts, sample: null, schema: false, tooMany: true };
   }
   const saved = await state.engine.saveGraph('graphson');
@@ -1281,7 +1281,7 @@ export async function loadSchema(file) {
     const t = catalogSync.ticket();
     catalogSync.offer(await state.engine.loadSchema(file), t);
     state.graphVersion++;
-    toast(`Schema applied to the current graph (mode ${state.graph.schemaMode}).`, 'info', 6000);
+    toast(`Schema applied to the current graph (mode ${state.graph.schema_mode}).`, 'info', 6000);
     return true;
   } catch (err) {
     toast(`Could not load the schema: ${err && err.message ? err.message : err}`, 'error', 12000);

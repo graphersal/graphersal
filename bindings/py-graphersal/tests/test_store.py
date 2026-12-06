@@ -307,7 +307,7 @@ def test_the_workload_report_with_history_has_the_buckets(tmp_path):
         report = store.workload_report(history="minutes")
         assert report["history_tier"] == "minutes"
         bucket = report["queries"][0]["history"][0]
-        assert bucket["count"] == 1 and bucket["start"] > 0
+        assert bucket["count"] == 1 and bucket["start"].endswith("Z")
         assert "history" not in store.workload_report()["queries"][0]
         with pytest.raises(ValueError):
             store.workload_report(history="weeks")

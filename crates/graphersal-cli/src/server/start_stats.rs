@@ -118,10 +118,10 @@ pub(super) fn rows(statistics: &Value, live_heap: u64) -> Vec<(String, String)> 
 /// of `process.memory` (`graphersal_session::process::add_to_statistics`); the known part only
 /// when the process total is not tracked. `None` without a ceiling or without the keys.
 fn ceiling_text(memory: &Value) -> Option<String> {
-    let percent = memory["usedPercent"].as_f64()?;
-    let limit = memory["limitBytes"].as_u64()?;
-    let source = memory["limitSource"].as_str().unwrap_or("unknown");
-    let known = if memory["usedTracked"] == Value::Bool(false) {
+    let percent = memory["used_percent"].as_f64()?;
+    let limit = memory["limit_bytes"].as_u64()?;
+    let source = memory["limit_source"].as_str().unwrap_or("unknown");
+    let known = if memory["used_tracked"] == Value::Bool(false) {
         " (known part, process total not tracked)"
     } else {
         ""
@@ -336,21 +336,21 @@ mod tests {
     #[test]
     fn the_memory_row_shows_the_percentage_of_the_ceiling() {
         let statistics = json!({"statistics": {}, "memory": {"total_bytes": 0},
-            "process": {"memory": {"usedPercent": 47.06, "limitBytes": 3_650_722_201u64,
-                                   "limitSource": "cgroup", "usedTracked": true}}});
+            "process": {"memory": {"used_percent": 47.06, "limit_bytes": 3_650_722_201u64,
+                                   "limit_source": "cgroup", "used_tracked": true}}});
         let rows = rows(&statistics, 0);
         let memory = &rows.iter().find(|(name, _)| name == "memory").unwrap().1;
         assert!(
             memory.ends_with("\nprocess 47 % of 3.4 GiB (cgroup)"),
             "{memory}"
         );
-        let untracked = json!({"usedPercent": 10.0, "limitBytes": 1u64 << 30,
-                               "limitSource": "physical", "usedTracked": false});
+        let untracked = json!({"used_percent": 10.0, "limit_bytes": 1u64 << 30,
+                               "limit_source": "physical", "used_tracked": false});
         assert_eq!(
             ceiling_text(&untracked).unwrap(),
             "process 10 % of 1.0 GiB (physical) (known part, process total not tracked)"
         );
-        assert_eq!(ceiling_text(&json!({"limitSource": "none"})), None);
+        assert_eq!(ceiling_text(&json!({"limit_source": "none"})), None);
     }
 
     #[test]

@@ -21,7 +21,7 @@ const INDEX = {
   label: 'person',
   key: 'age',
   served: true,
-  stats: { entries: 4, distinctValues: 2, bytes: 2048 },
+  stats: { entries: 4, distinct_values: 2, bytes: 2048 },
 };
 
 test('the Catalog dropdown lists property indexes with their count', () => {
@@ -30,7 +30,7 @@ test('the Catalog dropdown lists property indexes with their count', () => {
   assert.deepEqual(items.map((i) => [i.id, i.count]), [['queries', 2], ['compression', 1], ['indexes', 3]]);
   assert.equal(items[2].title, 'Property indexes');
   // The session info's own count, and no info at all.
-  assert.equal(catalogMenuItems({ propertyIndexes: 2 })[2].count, 2);
+  assert.equal(catalogMenuItems({ property_indexes: 2 })[2].count, 2);
   assert.equal(catalogMenuItems(null)[2].count, 0);
 });
 
@@ -61,15 +61,15 @@ test('index rows: target, stats as text, not served', () => {
     perValue: '2',
     bytes: '2 KiB',
   });
-  assert.equal(indexRow({ ...INDEX, stats: { entries: 5, distinctValues: 2, bytes: 0 } }).perValue, '2.5');
-  assert.equal(indexRow({ ...INDEX, stats: { entries: 0, distinctValues: 0, bytes: 0 } }).perValue, '—');
+  assert.equal(indexRow({ ...INDEX, stats: { entries: 5, distinct_values: 2, bytes: 0 } }).perValue, '2.5');
+  assert.equal(indexRow({ ...INDEX, stats: { entries: 0, distinct_values: 0, bytes: 0 } }).perValue, '—');
   const plain = indexRow({ ...INDEX, element: 'edge', label: 'knows', served: false, stats: null });
   assert.equal(plain.target, 'edge knows');
   assert.equal(plain.served, false);
   assert.equal(plain.entries, '—');
   assert.equal(plain.bytes, '—');
   assert.deepEqual(
-    indexTotals([INDEX, { ...INDEX, name: 'b', stats: { entries: 6, distinctValues: 6, bytes: 1024 } }, { ...INDEX, served: false, stats: null }]),
+    indexTotals([INDEX, { ...INDEX, name: 'b', stats: { entries: 6, distinct_values: 6, bytes: 1024 } }, { ...INDEX, served: false, stats: null }]),
     { entries: 10, bytes: 3072, notServed: 1 },
   );
   assert.deepEqual(indexTotals(null), { entries: 0, bytes: 0, notServed: 0 });

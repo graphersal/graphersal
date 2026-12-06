@@ -201,7 +201,7 @@ impl Session {
                     "label": label,
                     "path": key,
                     "codec": candidate.codec.name(),
-                    "minBytes": candidate.min_bytes,
+                    "min_bytes": candidate.min_bytes,
                     "dictionary": candidate.dictionary,
                 }));
                 if answer["ok"] != true {
@@ -423,7 +423,12 @@ mod tests {
         assert_eq!(s.dismiss_recommendation(id, Some(7))["ok"], true);
         let advice = s.advise(&spec)["advice"].clone();
         assert_eq!(advice["dismissed"][0]["id"], id, "{advice}");
-        assert!(advice["dismissed"][0]["until"].as_i64().is_some());
+        assert!(
+            advice["dismissed"][0]["until"]
+                .as_str()
+                .unwrap()
+                .ends_with('Z')
+        );
         assert_eq!(s.restore_recommendation(id)["ok"], true);
         assert_eq!(s.apply_recommendation(id, &spec)["ok"], true);
         let advice = s.advise(&spec)["advice"].clone();

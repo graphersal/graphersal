@@ -170,9 +170,9 @@ fn a_layer_shows_its_block_and_the_layer_steps() {
     let info = graph_info(&mcp, &host, &session);
     let layer = &info["layer"];
     assert_eq!(layer["base"], "modern", "{info}");
-    assert!(layer["baseRef"]["graphId"].is_string(), "{info}");
+    assert!(layer["base_ref"]["graph_id"].is_string(), "{info}");
     assert_eq!(layer["added"], json!({"vertices": 0, "edges": 0}));
-    assert!(layer["sharedBytes"].as_u64().unwrap_or(0) > 0, "{info}");
+    assert!(layer["shared_bytes"].as_u64().unwrap_or(0) > 0, "{info}");
 
     // A write goes to the layer: the counts follow, the layer steps answer.
     call(
@@ -189,7 +189,7 @@ fn a_layer_shows_its_block_and_the_layer_steps() {
         json!({"vertices": 1, "edges": 0})
     );
     assert!(
-        info["layer"]["ownBytes"].as_u64().unwrap_or(0) > 0,
+        info["layer"]["own_bytes"].as_u64().unwrap_or(0) > 0,
         "{info}"
     );
     let text = call(
@@ -213,7 +213,7 @@ fn a_plain_graph_keeps_its_instructions_and_info() {
     }
     let info = graph_info(&mcp, &host, &session);
     assert!(info.get("layer").is_none(), "{info}");
-    assert_eq!(info["vertexCount"], 6);
+    assert_eq!(info["vertex_count"], 6);
 }
 
 /// The layer note comes before the read-only note and the operator's notes; an operator's

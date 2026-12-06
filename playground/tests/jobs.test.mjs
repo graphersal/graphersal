@@ -13,12 +13,12 @@ const MIN = 60e6;
 
 /** The shape `Session::jobs_view()` answers for a store with one job of a user. */
 const VIEW = {
-  timeZone: 'Europe/Berlin',
+  time_zone: 'Europe/Berlin',
   store: true,
   jobs: [
-    { name: 'stats_flush', kind: 'system', schedule: '* * * * *', enabled: true, nextAt: NOW + MIN, last: { startedAt: NOW - MIN, micros: 1500, error: null }, scheduled: true, reason: null, runs: { last_two_days: { count: 90, failed: 0 } }, setting: null },
-    { name: 'compact', kind: 'system', schedule: '30 4 * * *', enabled: false, nextAt: null, last: null, scheduled: true, reason: null, runs: null, setting: { schedule: '30 4 * * *', enabled: null } },
-    { name: 'purge', kind: 'user', schedule: '0 3 * * *', enabled: true, nextAt: NOW + 3 * 3600e6, last: { startedAt: NOW - 2 * 86400e6 - 1, micros: 20000, error: 'the job \'purge\': define the job again' }, scheduled: true, reason: null, runs: { last_two_days: { count: 1, failed: 1 } }, action: 'query', query: 'purge', args: { label: 'event' }, path: null, timeoutMs: 30000, description: 'old events', effects: [{ text: 'Execute definition query purge' }, { text: 'Delete data vertex' }], served: true },
+    { name: 'stats_flush', kind: 'system', schedule: '* * * * *', enabled: true, next_at: NOW + MIN, last: { started_at: NOW - MIN, duration_us: 1500, error: null }, scheduled: true, reason: null, runs: { last_two_days: { count: 90, failed: 0 } }, setting: null },
+    { name: 'compact', kind: 'system', schedule: '30 4 * * *', enabled: false, next_at: null, last: null, scheduled: true, reason: null, runs: null, setting: { schedule: '30 4 * * *', enabled: null } },
+    { name: 'purge', kind: 'user', schedule: '0 3 * * *', enabled: true, next_at: NOW + 3 * 3600e6, last: { started_at: NOW - 2 * 86400e6 - 1, duration_us: 20000, error: 'the job \'purge\': define the job again' }, scheduled: true, reason: null, runs: { last_two_days: { count: 1, failed: 1 } }, action: 'query', query: 'purge', args: { label: 'event' }, path: null, timeout_ms: 30000, description: 'old events', effects: [{ text: 'Execute definition query purge' }, { text: 'Delete data vertex' }], served: true },
   ],
 };
 
@@ -87,4 +87,11 @@ test('query choices and an arguments skeleton', () => {
   const choices = queryChoices([{ name: 'top', params: [{ name: 'n' }] }, { name: 'all', params: [] }]);
   assert.deepEqual(choices, [{ name: 'all', params: [] }, { name: 'top', params: ['n'] }]);
   assert.equal(argsSkeleton(['n']), '{\n  "n": null\n}');
+});
+
+test('engine instants are RFC 3339 UTC text: relativeTime reads them', () => {
+  const iso = (micros) => new Date(micros / 1000).toISOString();
+  assert.equal(relativeTime(iso(NOW + 4 * MIN), NOW), relativeTime(NOW + 4 * MIN, NOW));
+  assert.equal(relativeTime(iso(NOW - 2 * 3600e6), NOW), '2 h ago');
+  assert.equal(relativeTime('not a time', NOW), '—');
 });

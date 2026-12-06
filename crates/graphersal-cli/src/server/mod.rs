@@ -1110,7 +1110,7 @@ pub fn session_presets(cli: &Cli) -> SessionPresets {
 /// The `limits` row of the start banner: which limits the server applies.
 fn presets_summary(presets: &Value) -> String {
     let mut parts = Vec::new();
-    for section in ["options", "scriptLimits"] {
+    for section in ["options", "script_limits"] {
         if let Some(map) = presets[section].as_object() {
             parts.extend(map.iter().map(|(key, value)| format!("{key}={value}")));
         }

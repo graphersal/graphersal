@@ -3,8 +3,8 @@
 // playground offers Start / Drop layer.
 //
 // The engine answers (crates/graphersal-session `layer.rs`, report S35.1):
-// - `info.layer` (only on a layer): {base, baseRef: {graphId, commitSeq, committedAt}|null,
-//   added: {vertices, edges}, modified: {...}, removed: {...}, ownBytes, sharedBytes};
+// - `info.layer` (only on a layer): {base, base_ref: {graph_id, commit_seq, committed_at}|null,
+//   added: {vertices, edges}, modified: {...}, removed: {...}, own_bytes, shared_bytes};
 // - `layerDiff(spec)` / `POST /api/layer/diff` with spec `{kinds?, labels?, limit?}`:
 //   {ok: true, diff: {added: [entry], removed: [entry], modified: [change], truncated}} or
 //   {ok: false, error}; entry = {kind, id, labels, properties, out?, in?}, change = {kind, id,
@@ -201,10 +201,10 @@ export function layerBadge(layer, format = (n) => `${n} B`) {
   if (!layer) return null;
   const counts = changeCounts(layer);
   const base = layer.base || 'base';
-  const ref = layer.baseRef;
-  const at = ref && Number.isFinite(ref.commitSeq) ? ` at commit ${ref.commitSeq}` : '';
-  const bytes = Number.isFinite(layer.ownBytes) || Number.isFinite(layer.sharedBytes)
-    ? ` Memory: the layer's own ${format(layer.ownBytes || 0)}, the shared base ${format(layer.sharedBytes || 0)}.`
+  const ref = layer.base_ref;
+  const at = ref && Number.isFinite(ref.commit_seq) ? ` at commit ${ref.commit_seq}` : '';
+  const bytes = Number.isFinite(layer.own_bytes) || Number.isFinite(layer.shared_bytes)
+    ? ` Memory: the layer's own ${format(layer.own_bytes || 0)}, the shared base ${format(layer.shared_bytes || 0)}.`
     : '';
   return {
     text: `Layer over ${base}`,

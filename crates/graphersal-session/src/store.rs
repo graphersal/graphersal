@@ -1943,7 +1943,7 @@ mod tests {
             .store_open_view(&json!({"target": {"mark": "after-ann"}}))
             .unwrap();
         assert_eq!(view["view"]["commit_seq"], 1);
-        assert_eq!(s.info().unwrap()["vertexCount"], 7);
+        assert_eq!(s.info().unwrap()["vertex_count"], 7);
         let refused: Value =
             serde_json::from_str(&s.execute("g.add_v(\"x\").next()", &RunOptions::default()))
                 .unwrap();
@@ -1966,11 +1966,11 @@ mod tests {
         assert!(!text.contains("run the query again"), "{text}");
         assert_eq!(s.store_mark("m").unwrap_err().status, 409);
         s.store_close_view().unwrap();
-        assert_eq!(s.info().unwrap()["vertexCount"], 8);
+        assert_eq!(s.info().unwrap()["vertex_count"], 8);
 
         // Rollback, attic, restore; verify.
         let rolled = s.store_rollback(&json!({"target": {"commit": 1}})).unwrap();
-        assert_eq!(rolled["graph"]["vertexCount"], 7);
+        assert_eq!(rolled["graph"]["vertex_count"], 7);
         let id = rolled["rollback"]["attic"].as_str().unwrap().to_string();
         let page = s.store_attic_changes(&id, 0, None).unwrap();
         assert_eq!(page["commit_count"], 1);
@@ -1994,14 +1994,14 @@ mod tests {
         );
         assert_eq!(fork["store"]["databases"].as_array().unwrap().len(), 2);
         // Still on main; the fork is a separate graph.
-        assert_eq!(s.info().unwrap()["vertexCount"], 7);
+        assert_eq!(s.info().unwrap()["vertex_count"], 7);
         let switched = s.store_switch(&id).unwrap();
-        assert_eq!(switched["graph"]["vertexCount"], 6);
+        assert_eq!(switched["graph"]["vertex_count"], 6);
         add(&mut s, "bob");
         assert_eq!(s.store_info().unwrap()["commit_seq"], 1);
         assert_eq!(s.store_close(&id).unwrap_err().status, 409);
         s.store_switch("main").unwrap();
-        assert_eq!(s.info().unwrap()["vertexCount"], 7);
+        assert_eq!(s.info().unwrap()["vertex_count"], 7);
         let closed = s.store_close(&id).unwrap();
         assert_eq!(closed["store"]["databases"].as_array().unwrap().len(), 1);
         assert_eq!(s.store_switch(&id).unwrap_err().status, 404);
@@ -2238,7 +2238,7 @@ mod tests {
                 "{}",
                 err.message
             );
-            assert_eq!(s.info().unwrap()["vertexCount"], 0);
+            assert_eq!(s.info().unwrap()["vertex_count"], 0);
             let info = s.store_info().unwrap();
             let stopped = info["stopped"].as_str().unwrap_or_default();
             assert!(stopped.contains("was emptied"), "{info}");
@@ -2252,7 +2252,7 @@ mod tests {
                 "{}",
                 mark.message
             );
-            assert_eq!(s.info().unwrap()["vertexCount"], 0);
+            assert_eq!(s.info().unwrap()["vertex_count"], 0);
             return;
         }
     }

@@ -136,7 +136,7 @@ A backup opened read-only, a read-only or maintenance-mode store keeps statistic
 The JSON form (`WorkloadReport::to_json`) has the keys `level`, `queries` (`query`),
 `properties` (`element`, `label`, `key`, `access`), `locks` (`lock`) and `jobs` (`name`,
 `last_run`); every row has its `channel` and the windows `last_hour`, `last_two_days` and
-`last_ninety_days`, each with `count`, `failed`, `items`, `total_micros` and `max_micros`. Rows
+`last_ninety_days`, each with `count`, `failed`, `items`, `total_us` and `max_us`. Rows
 are sorted by total time over 90 days. A graph outside a store answers level `off` with empty
 lists.
 
@@ -145,7 +145,7 @@ lists.
 `report_with_history(now, HistoryTier::Hours)`), the report adds `history_tier` and gives every
 row its `history`: the buckets of that tier within its window (the last 60 minutes, 48 hours or
 90 days), oldest first, only those in which something was counted, each `{start, count, failed,
-items, total_micros, max_micros}` with `start` in microseconds since the Unix epoch. That is the
+items, total_us, max_us}` with `start` an RFC 3339 UTC instant (`2026-12-06T10:15:00Z`). A job's `last_run` is `{started_at, duration_us, error}`. Durations are integers in microseconds (`_us`). That is the
 data of a chart: how often a query ran and how long it took, minute by minute or day by day.
 
 

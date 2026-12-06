@@ -9,16 +9,16 @@
 //!
 //! JSON forms:
 //!
-//! - **List** ([`Session::jobs_view`]): `{timeZone, store, jobs: [entry]}`, the system jobs
+//! - **List** ([`Session::jobs_view`]): `{time_zone, store, jobs: [entry]}`, the system jobs
 //!   first, then the jobs of users (the catalog's, by name). An **entry**: `{name, kind:
-//!   "system"|"user", schedule, enabled, nextAt, running, last: {startedAt, micros, error} |
-//!   null, timeoutMs, memoryLimit, scheduled, reason, runs}` (times in microseconds since the Unix
-//!   epoch; `scheduled` false with a `reason` when the job does not run: the graph is not in a
+//!   "system"|"user", schedule, enabled, next_at, running, last: {started_at, duration_us, error} |
+//!   null, timeout_ms, memory_limit, scheduled, reason, runs}` (`next_at`/`started_at` RFC 3339
+//!   UTC instants; `scheduled` false with a `reason` when the job does not run: the graph is not in a
 //!   store, this version does not run it, a system job has its name; `runs` the workload
 //!   statistics' `{last_hour, last_two_days, last_ninety_days}` counts of its runs, `null`
 //!   when there are none). A system job adds `setting: {schedule, enabled} | null` (the
 //!   instance's changes, [`JobOverride`]); a job of a user adds `action, query, args, path,
-//!   runOn, description, effects: [{action, element, label, text}], served`.
+//!   run_on, description, effects: [{action, element, label, text}], served`.
 //! - **Define** ([`Session::define_job`]): a spec `{name, schedule, action: "query" |
 //!   "checkpoint" | "backup", query?, args?, path?, enabled?, timeout_ms?, memory_limit?,
 //!   run_on?, description?}` (the keys of `g.define_job`, which runs it with the definer's
@@ -287,7 +287,7 @@ impl Session {
             };
             entry["scheduled"] = json!(running.is_some());
             entry["reason"] = json!(reason);
-            entry["nextAt"] = json!(running.and_then(|info| info.next_at));
+            entry["next_at"] = crate::time::instant(running.and_then(|info| info.next_at));
             entry["running"] = json!(running.is_some_and(|info| info.running));
             entry["last"] = running
                 .and_then(|info| info.last.as_ref())
@@ -298,7 +298,7 @@ impl Session {
             let name = entry["name"].as_str().unwrap_or_default().to_string();
             entry["runs"] = runs.get(&name).cloned().unwrap_or(Value::Null);
         }
-        Ok(json!({ "timeZone": zone, "store": store.is_some(), "jobs": jobs }))
+        Ok(json!({ "time_zone": zone, "store": store.is_some(), "jobs": jobs }))
     }
 
     /// The job `name` as its list entry (module docs), `null` when there is none. Fails like
@@ -312,7 +312,7 @@ impl Session {
     }
 
     /// The run counts of every job from the workload statistics: name -> `{last_hour,
-    /// last_two_days, last_ninety_days}` (each `{count, failed, total_micros, max_micros, ..}`).
+    /// last_two_days, last_ninety_days}` (each `{count, failed, total_us, max_us, ..}`).
     fn job_runs(&self) -> Result<std::collections::HashMap<String, Value>, SessionError> {
         let report = self.workload_report()?;
         Ok(report["jobs"]
@@ -477,7 +477,7 @@ impl Session {
     }
 
     /// The run history of job `name` in tier `tier` (`minutes`, `hours`, `days`): `{tier,
-    /// buckets: [{start, count, failed, total_micros, max_micros, items}]}`, oldest first (the
+    /// buckets: [{start, count, failed, total_us, max_us, items}]}`, oldest first (the
     /// data of a chart; empty when it never ran in that window).
     pub fn job_history(&self, name: &str, tier: &str) -> Result<Value, SessionError> {
         let report = self.workload_report_with_history(tier)?;
@@ -559,9 +559,13 @@ const KEYS: [&str; 11] = [
     "description",
 ];
 
-/// A run as JSON: `{startedAt, micros, error}`.
+/// A run as JSON: `{started_at, duration_us, error}`.
 fn run_json(run: &JobRunRecord) -> Value {
-    json!({"startedAt": run.started_at, "micros": run.micros, "error": run.error})
+    json!({
+        "started_at": crate::time::instant(Some(run.started_at)),
+        "duration_us": run.micros,
+        "error": run.error,
+    })
 }
 
 /// The common part of a scheduled job's entry.
@@ -571,11 +575,11 @@ fn scheduler_entry(job: &JobInfo) -> Value {
         "kind": job.kind.name(),
         "schedule": job.schedule,
         "enabled": job.enabled,
-        "nextAt": job.next_at,
+        "next_at": crate::time::instant(job.next_at),
         "running": job.running,
         "last": job.last.as_ref().map_or(Value::Null, run_json),
-        "timeoutMs": job.limits.timeout.map(|t| t.as_millis() as u64),
-        "memoryLimit": job.limits.memory_limit,
+        "timeout_ms": job.limits.timeout.map(|t| t.as_millis() as u64),
+        "memory_limit": job.limits.memory_limit,
     })
 }
 
@@ -591,9 +595,9 @@ fn definition_entry(name: &str, job: &JobDefinition) -> Value {
         "query": Value::Null,
         "args": Value::Null,
         "path": Value::Null,
-        "timeoutMs": limits.timeout.map(|t| t.as_millis() as u64),
-        "memoryLimit": limits.memory_limit,
-        "runOn": job.run_on().as_str(),
+        "timeout_ms": limits.timeout.map(|t| t.as_millis() as u64),
+        "memory_limit": limits.memory_limit,
+        "run_on": job.run_on().as_str(),
         "description": job.description(),
         "effects": job.effects().iter().map(crate::queries::effect_json).collect::<Vec<_>>(),
         "served": job.unserved_reason().is_none(),
@@ -819,7 +823,7 @@ mod tests {
         s.set_time_zone("Europe/Berlin").unwrap();
         assert!(s.set_time_zone("Nowhere/Land").is_err());
         let view = s.jobs_view().unwrap();
-        assert_eq!(view["timeZone"], "Europe/Berlin");
+        assert_eq!(view["time_zone"], "Europe/Berlin");
         assert_eq!(view["jobs"][0]["name"], "stats_flush");
         assert_eq!(view["jobs"][0]["kind"], "system");
         assert_eq!(view["jobs"][1]["enabled"], false);
@@ -878,7 +882,7 @@ mod tests {
         let history = report["queries"][0]["history"].as_array().unwrap();
         assert_eq!(history.len(), 1, "{report}");
         assert_eq!(history[0]["count"], 1);
-        assert!(history[0]["start"].as_i64().unwrap() > 0);
+        assert!(history[0]["start"].as_str().unwrap().ends_with('Z'));
         assert!(
             s.workload_report().unwrap()["queries"][0]
                 .get("history")
@@ -980,7 +984,7 @@ mod tests {
         assert_eq!(job["kind"], "user");
         assert_eq!(job["query"], "purge");
         assert_eq!(job["args"]["label"], "software");
-        assert_eq!(job["timeoutMs"], 30000);
+        assert_eq!(job["timeout_ms"], 30000);
         assert_eq!(job["scheduled"], true);
         assert!(job["reason"].is_null());
         let effects: Vec<&str> = job["effects"]
@@ -1004,7 +1008,7 @@ mod tests {
         let off = s.set_job_enabled("nightly_purge", false).unwrap();
         assert_eq!(off["enabled"], false);
         assert_eq!(off["effects"].as_array().unwrap().len(), 2);
-        assert!(off["nextAt"].is_null());
+        assert!(off["next_at"].is_null());
         // Run now (also when switched off): the software is gone, the run recorded.
         let ran = s.run_job_now("nightly_purge").unwrap();
         assert!(ran["last"]["error"].is_null(), "{ran}");

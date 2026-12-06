@@ -12,12 +12,12 @@ import { catalogMenuItems } from '../js/indexes.js';
 import { jobsMenuItem } from '../js/jobs.js';
 
 /** The info `Session::info()` answers for a catalog `{kind: n}`. */
-function infoOf(catalog, vertexCount = 6) {
+function infoOf(catalog, vertex_count = 6) {
   return {
-    name: 'Modern', kind: 'modern', vertexCount, edgeCount: 6, schemaMode: null,
-    savedQueries: catalog.query || 0,
-    compressionRules: catalog.compression || 0,
-    propertyIndexes: (catalog.property_index || 0) + (catalog.property_index_ext || 0),
+    name: 'Modern', kind: 'modern', vertex_count, edge_count: 6, schema_mode: null,
+    saved_queries: catalog.query || 0,
+    compression_rules: catalog.compression || 0,
+    property_indexes: (catalog.property_index || 0) + (catalog.property_index_ext || 0),
     catalog: { ...catalog }, warnings: [],
   };
 }
@@ -38,7 +38,7 @@ const tick = () => new Promise((r) => setImmediate(r));
  * the test releases it (`pending`).
  */
 function page({ manual = false, loaded = { query: true, compression: false, property_index: false, job: true } } = {}) {
-  const engine = { catalog: {}, vertexCount: 6, reads: 0, pending: [], failNext: false };
+  const engine = { catalog: {}, vertex_count: 6, reads: 0, pending: [], failNext: false };
   const state = { graph: null, lists: { query: 0, compression: 0, property_index: 0, job: 0 } };
   const sync = createCatalogSync({
     fetchInfo: () => {
@@ -48,7 +48,7 @@ function page({ manual = false, loaded = { query: true, compression: false, prop
         return Promise.reject(new Error('The dev server is not reachable'));
       }
       // The info is computed when the engine takes the request (FIFO), not when it arrives.
-      const info = infoOf(engine.catalog, engine.vertexCount);
+      const info = infoOf(engine.catalog, engine.vertex_count);
       if (!manual) return Promise.resolve(info);
       const d = deferred();
       engine.pending.push(() => d.resolve(info));
@@ -139,7 +139,7 @@ test('a data-only run reloads no list (no catalog reload per run)', async () => 
   const t = p.sync.ticket();
   await p.sync.answered({ ok: true, mutated: true, changes: { data: true, schema: false, definitions: false }, graph: infoOf({}, 7) }, t);
   await p.sync.answered({ ok: true, mutated: false, changes: { data: false, schema: false, definitions: false }, graph: infoOf({}, 7) }, p.sync.ticket());
-  assert.equal(p.state.graph.vertexCount, 7);
+  assert.equal(p.state.graph.vertex_count, 7);
   assert.deepEqual(p.state.lists, { query: 0, compression: 0, property_index: 0, job: 0 });
   assert.equal(p.engine.reads, 0);
 });

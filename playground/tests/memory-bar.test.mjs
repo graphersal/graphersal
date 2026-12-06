@@ -14,14 +14,14 @@ function tracked(extra = {}) {
     process: {
       models: [],
       memory: {
-        source: 'ps', liveHeapBytes: 1600 * MIB,
-        usedBytes: 1600 * MIB, usedTracked: true, limitBytes: 4 * GIB, limitSource: 'cgroup', usedPercent: 39.1,
+        source: 'ps', live_heap_bytes: 1600 * MIB,
+        used_bytes: 1600 * MIB, used_tracked: true, limit_bytes: 4 * GIB, limit_source: 'cgroup', used_percent: 39.1,
         segments: [
           { name: 'structure', bytes: 180 * MIB }, { name: 'properties', bytes: 420 * MIB },
           { name: 'compressed', bytes: 95 * MIB }, { name: 'indexes', bytes: 60 * MIB },
           { name: 'models', bytes: 506 * MIB }, { name: 'other', bytes: 339 * MIB },
         ],
-        compression: { plainBytes: 380 * MIB, storedBytes: 95 * MIB },
+        compression: { plain_bytes: 380 * MIB, stored_bytes: 95 * MIB },
         ...extra,
       },
     },
@@ -49,7 +49,7 @@ test('a tracked answer renders every segment against the ceiling', () => {
 
 test('untracked: only the known segments, marked as the known part', () => {
   const m = memoryBarModel(tracked({
-    usedTracked: false, usedBytes: 1261 * MIB, usedPercent: 30.8, limitSource: 'physical',
+    used_tracked: false, used_bytes: 1261 * MIB, used_percent: 30.8, limit_source: 'physical',
     segments: tracked().process.memory.segments.slice(0, 5),
   }));
   assert.equal(m.notTracked, true);
@@ -60,9 +60,9 @@ test('untracked: only the known segments, marked as the known part', () => {
 
 test('no ceiling: no percentage, no level, the bar is the used part', () => {
   const memory = tracked().process.memory;
-  delete memory.limitBytes;
-  delete memory.usedPercent;
-  memory.limitSource = 'none';
+  delete memory.limit_bytes;
+  delete memory.used_percent;
+  memory.limit_source = 'none';
   const m = memoryBarModel({ process: { memory } });
   assert.equal(m.noCeiling, true);
   assert.equal(m.percent, null);
@@ -80,8 +80,8 @@ test('70 and 90 % are the colour thresholds', () => {
   assert.equal(memoryLevel(90), 'amber');
   assert.equal(memoryLevel(90.1), 'red');
   assert.equal(memoryLevel(null), null);
-  assert.equal(memoryBarModel(tracked({ usedPercent: 75 })).level, 'amber');
-  assert.equal(memoryBarModel(tracked({ usedPercent: 95 })).level, 'red');
+  assert.equal(memoryBarModel(tracked({ used_percent: 75 })).level, 'amber');
+  assert.equal(memoryBarModel(tracked({ used_percent: 95 })).level, 'red');
   assert.equal(percentText(0.42), '0.4 %');
   assert.equal(percentText(47.06), '47 %');
   assert.equal(percentText(0), '< 0.1 %');
@@ -100,10 +100,10 @@ test('a tiny segment keeps its legend entry and size', () => {
 test('no bar without segments; nothing saved is said so', () => {
   assert.equal(memoryBarModel(null), null);
   assert.equal(memoryBarModel({ process: { memory: { source: 'wasm' } } }), null);
-  const m = memoryBarModel(tracked({ compression: { plainBytes: 10, storedBytes: 40 } }));
+  const m = memoryBarModel(tracked({ compression: { plain_bytes: 10, stored_bytes: 40 } }));
   assert.equal(m.savingText, 'compression saves nothing (plain 10 B → 40 B)');
   assert.equal(memoryBarModel(tracked({ compression: undefined })).savingText, null);
-  assert.equal(memoryBarModel(tracked({ estimateAboveHeap: true })).estimateAboveHeap, true);
+  assert.equal(memoryBarModel(tracked({ estimate_above_heap: true })).estimate_above_heap, true);
 });
 
 test('the query peak is against the per-query limit', () => {

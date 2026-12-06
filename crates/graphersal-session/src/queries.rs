@@ -1950,7 +1950,7 @@ mod tests {
         assert_eq!(entry["params"][1]["description"], "years");
         assert_eq!(entry["status"], "ok");
         assert!(entry["body"].as_str().unwrap().starts_with("fn older_than"));
-        assert_eq!(s.info().unwrap()["savedQueries"], 1);
+        assert_eq!(s.info().unwrap()["saved_queries"], 1);
 
         let list = s.list_queries(None).unwrap();
         assert_eq!(list.as_array().unwrap().len(), 1);

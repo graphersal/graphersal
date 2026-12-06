@@ -40,8 +40,8 @@ export const MemoryBar = {
     </ul>
     <p v-if="model.savingText" class="muted mem-bar-note">{{ model.savingText }}</p>
     <p v-if="model.notTracked" class="muted mem-bar-note">Process total not tracked: only the known segments are shown<template v-if="!model.noCeiling">, the percentage is of the known part</template>.</p>
-    <p v-if="model.estimateAboveHeap" class="muted mem-bar-note">The graph's estimate is above the live heap; "other" is shown as 0.</p>
+    <p v-if="model.estimate_above_heap" class="muted mem-bar-note">The graph's estimate is above the live heap; "other" is shown as 0.</p>
   </div>
-  <p v-else-if="stats && stats.process && stats.process.memory && stats.process.memory.limitError" class="muted">Process memory ceiling unavailable: {{ stats.process.memory.limitError }}</p>
+  <p v-else-if="stats && stats.process && stats.process.memory && stats.process.memory.limit_error" class="muted">Process memory ceiling unavailable: {{ stats.process.memory.limit_error }}</p>
   `,
 };

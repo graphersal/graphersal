@@ -17,12 +17,12 @@ const RULE = {
   label: 'customer',
   path: '$.details.career.cv',
   codec: 'lz4',
-  minBytes: 512,
+  min_bytes: 512,
   dictionary: true,
-  stats: { compressedValues: 3, plainBytes: 3000, storedBytes: 1200, dictionaryBytes: 2048 },
+  stats: { compressed_values: 3, plain_bytes: 3000, stored_bytes: 1200, dictionary_bytes: 2048 },
 };
 
-const stats = (compressedValues, plainBytes, storedBytes) => ({ compressedValues, plainBytes, storedBytes });
+const stats = (compressed_values, plain_bytes, stored_bytes) => ({ compressed_values, plain_bytes, stored_bytes });
 const RULES = [
   { name: 'b_kind', codec: 'dedup', element: 'vertex', label: 'b', stats: stats(10, 1000, 100) },
   { name: 'a_kind', codec: 'dedup', element: 'edge', label: 'a', stats: stats(50, 3000, 300) },
@@ -101,7 +101,7 @@ test('catalog items: one per kind with its count, from the graph info', () => {
   assert.deepEqual(items.map((i) => [i.id, i.count]), [['queries', 2], ['compression', 1]]);
   assert.equal(catalogTotal({ catalog: { query: 2, compression: 1, 'kind 77': 4 } }), 7);
   // An older info without `catalog`.
-  assert.deepEqual(catalogItems({ savedQueries: 5, compressionRules: 2 }).map((i) => i.count), [5, 2]);
+  assert.deepEqual(catalogItems({ saved_queries: 5, compression_rules: 2 }).map((i) => i.count), [5, 2]);
   assert.deepEqual(catalogItems(null).map((i) => i.count), [0, 0]);
 });
 
@@ -122,14 +122,14 @@ test('rules table: sizes, ratio, saving and totals', () => {
   assert.equal(row.sizes, '2.9 KiB → 1.2 KiB');
   assert.equal(row.ratio, '40 %');
   assert.equal(row.saved, '1.8 KiB');
-  const empty = ruleRow({ ...RULE, element: 'edge', dictionary: true, stats: { compressedValues: 0, plainBytes: 0, storedBytes: 0, dictionaryBytes: 0 } });
+  const empty = ruleRow({ ...RULE, element: 'edge', dictionary: true, stats: { compressed_values: 0, plain_bytes: 0, stored_bytes: 0, dictionary_bytes: 0 } });
   assert.equal(empty.target, 'edge customer');
   assert.equal(empty.dictionary, 'yes (none yet)');
   assert.equal(empty.sizes, '—');
   assert.equal(empty.ratio, '—');
   assert.equal(ruleRow({ ...RULE, dictionary: false }).dictionary, 'no');
   assert.equal(ratioText(null), '—');
-  assert.deepEqual(totals([RULE, RULE]), { compressedValues: 6, plainBytes: 6000, storedBytes: 2400, dictionaryBytes: 4096 });
+  assert.deepEqual(totals([RULE, RULE]), { compressed_values: 6, plain_bytes: 6000, stored_bytes: 2400, dictionary_bytes: 4096 });
 });
 
 test('form: a new draft, an edit draft and the spec', () => {
@@ -142,18 +142,18 @@ test('form: a new draft, an edit draft and the spec', () => {
   assert.equal(draftFromRule({ ...RULE, path: "$['a b'].c" }).path, "$['a b'].c");
   const { spec } = draftToSpec({ ...edit, name: ' renamed ', minBytesText: '1024', dictionary: false });
   assert.deepEqual(spec, {
-    name: 'renamed', element: 'vertex', label: 'customer', path: 'details.career.cv', minBytes: 1024,
+    name: 'renamed', element: 'vertex', label: 'customer', path: 'details.career.cv', min_bytes: 1024,
     dictionary: false, replaces: 'customer_cv',
   });
-  assert.equal(draftToSpec({ ...draft, name: 'a', label: 'l', path: 'p', minBytesText: '' }).spec.minBytes, DEFAULT_MIN_BYTES);
+  assert.equal(draftToSpec({ ...draft, name: 'a', label: 'l', path: 'p', minBytesText: '' }).spec.min_bytes, DEFAULT_MIN_BYTES);
 });
 
 test('form: local field errors before the engine is asked', () => {
   const { errors } = draftToSpec({ ...newDraft(), minBytesText: '0' });
-  assert.deepEqual(errors.map((e) => e.field), ['name', 'label', 'path', 'minBytes']);
+  assert.deepEqual(errors.map((e) => e.field), ['name', 'label', 'path', 'min_bytes']);
   for (const bad of ['-5', '1.5', 'many', String(16 * 1024 * 1024 + 1)]) {
     const res = draftToSpec({ ...newDraft(), name: 'a', label: 'l', path: 'p', minBytesText: bad });
-    assert.deepEqual(res.errors.map((e) => e.field), ['minBytes'], bad);
+    assert.deepEqual(res.errors.map((e) => e.field), ['min_bytes'], bad);
   }
 });
 
@@ -181,23 +181,23 @@ const ESTIMATE = {
   label: 'customer',
   path: '$.cv',
   elements: 3,
-  valuesFound: 3,
-  stringValues: 2,
-  stringBytes: 6000,
+  values_found: 3,
+  string_values: 2,
+  string_bytes: 6000,
   sampled: false,
-  measuredValues: 2,
+  measured_values: 2,
   histogram: [
-    { minBytes: 0, maxBytes: 64, values: 0, bytes: 0 },
-    { minBytes: 1024, maxBytes: 4096, values: 2, bytes: 6000 },
-    { minBytes: 16384, maxBytes: null, values: 0, bytes: 0 },
+    { min_bytes: 0, max_bytes: 64, values: 0, bytes: 0 },
+    { min_bytes: 1024, max_bytes: 4096, values: 2, bytes: 6000 },
+    { min_bytes: 16384, max_bytes: null, values: 0, bytes: 0 },
   ],
   candidates: [
-    { codec: 'lz4', minBytes: 64, dictionary: false, compressedValues: 2, plainBytes: 6000, storedBytes: 3000, dictionaryBytes: 0, savedBytes: 3000, ratio: 0.5, current: false, encodeBytesPerSec: 3e8, decodeBytesPerSec: 2 * 1024 * 1024 },
-    { codec: 'lz4', minBytes: 64, dictionary: true, compressedValues: 2, plainBytes: 6000, storedBytes: 1000, dictionaryBytes: 2000, savedBytes: 3000, ratio: 0.17, current: true, encodeBytesPerSec: null, decodeBytesPerSec: null },
-    { codec: 'lz4', minBytes: 4096, dictionary: true, compressedValues: 0, plainBytes: 0, storedBytes: 0, dictionaryBytes: 4000, savedBytes: -4000, ratio: null, current: false },
+    { codec: 'lz4', min_bytes: 64, dictionary: false, compressed_values: 2, plain_bytes: 6000, stored_bytes: 3000, dictionary_bytes: 0, saved_bytes: 3000, ratio: 0.5, current: false, encode_bytes_per_sec: 3e8, decode_bytes_per_sec: 2 * 1024 * 1024 },
+    { codec: 'lz4', min_bytes: 64, dictionary: true, compressed_values: 2, plain_bytes: 6000, stored_bytes: 1000, dictionary_bytes: 2000, saved_bytes: 3000, ratio: 0.17, current: true, encode_bytes_per_sec: null, decode_bytes_per_sec: null },
+    { codec: 'lz4', min_bytes: 4096, dictionary: true, compressed_values: 0, plain_bytes: 0, stored_bytes: 0, dictionary_bytes: 4000, saved_bytes: -4000, ratio: null, current: false },
   ],
   best: 0,
-  current: { name: 'cv', codec: 'lz4', minBytes: 64, dictionary: true, stats: { compressedValues: 2, plainBytes: 6000, storedBytes: 1000, dictionaryBytes: 2000 } },
+  current: { name: 'cv', codec: 'lz4', min_bytes: 64, dictionary: true, stats: { compressed_values: 2, plain_bytes: 6000, stored_bytes: 1000, dictionary_bytes: 2000 } },
   warnings: [{ code: 'not_strings', message: '1 value(s) at $.cv are not strings; a rule compresses strings only' }],
   elapsedMs: 1.5,
   graphChanged: false,
@@ -250,12 +250,12 @@ test('estimate: the summary says what was found, that nothing changed, and the w
   assert.equal(s.notes[0], 'Estimated on the current data; the graph was not changed.');
   assert.match(s.notes[1], /Today the rule "cv" \(≥ 64 B, dictionary on\) holds 2 values/);
   assert.deepEqual(s.warnings, ['1 value(s) at $.cv are not strings; a rule compresses strings only']);
-  const sampled = estimateSummary({ ...ESTIMATE, sampled: true, measuredValues: 1000, current: null, warnings: [] });
+  const sampled = estimateSummary({ ...ESTIMATE, sampled: true, measured_values: 1000, current: null, warnings: [] });
   assert.match(sampled.notes[1], /sample of 1000 strings/);
   assert.equal(sampled.notes.length, 2);
   assert.deepEqual(estimateSummary(null), { found: '', notes: [], warnings: [] });
   assert.deepEqual(histogramRows(ESTIMATE), [{ range: '1 KiB – 4 KiB', values: 2, bytes: '5.9 KiB' }]);
-  assert.deepEqual(histogramRows({ histogram: [{ minBytes: 16384, maxBytes: null, values: 1, bytes: 20000 }] }), [
+  assert.deepEqual(histogramRows({ histogram: [{ min_bytes: 16384, max_bytes: null, values: 1, bytes: 20000 }] }), [
     { range: '≥ 16 KiB', values: 1, bytes: '19.5 KiB' },
   ]);
 });
@@ -268,9 +268,9 @@ test('estimate: Use copies codec, threshold and dictionary into the form and the
   assert.equal(used.codec, 'lz4');
   assert.equal(used.label, 'customer');
   assert.deepEqual(draftToSpec(used).spec, {
-    name: 'cv', element: 'vertex', label: 'customer', path: 'cv', minBytes: 64, dictionary: true, codec: 'lz4',
+    name: 'cv', element: 'vertex', label: 'customer', path: 'cv', min_bytes: 64, dictionary: true, codec: 'lz4',
   });
-  assert.equal(applyCandidate(draft, { minBytes: 512, dictionary: false }).dictionary, false);
+  assert.equal(applyCandidate(draft, { min_bytes: 512, dictionary: false }).dictionary, false);
 });
 
 test('dedup: the form switches codec defaults, the spec has no dictionary, rows show distinct values', async () => {
@@ -281,9 +281,9 @@ test('dedup: the form switches codec defaults, the spec has no dictionary, rows 
   assert.equal(dedup.minBytesText, String(m.DEFAULT_DEDUP_MIN_BYTES));
   assert.equal(dedup.dictionary, false);
   assert.deepEqual(m.draftToSpec({ ...dedup, dictionary: true }).spec, {
-    name: 'p', element: 'vertex', label: 'symbol', path: 'path', minBytes: 0, dictionary: false, codec: 'dedup',
+    name: 'p', element: 'vertex', label: 'symbol', path: 'path', min_bytes: 0, dictionary: false, codec: 'dedup',
   });
-  assert.equal(m.draftToSpec({ ...dedup, minBytesText: '' }).spec.minBytes, 0);
+  assert.equal(m.draftToSpec({ ...dedup, minBytesText: '' }).spec.min_bytes, 0);
   // Back to lz4: its defaults return; a threshold the user typed stays.
   const back = m.withCodec(dedup, 'lz4');
   assert.equal(back.minBytesText, String(m.DEFAULT_MIN_BYTES));
@@ -291,8 +291,8 @@ test('dedup: the form switches codec defaults, the spec has no dictionary, rows 
   assert.equal(m.withCodec({ ...draft, minBytesText: '40' }, 'dedup').minBytesText, '40');
   // A stored dedup rule: its draft keeps the codec, its row shows distinct values.
   const rule = {
-    name: 'p', element: 'vertex', label: 'symbol', path: '$.path', codec: 'dedup', minBytes: 25, dictionary: false,
-    stats: { compressedValues: 12, plainBytes: 600, storedBytes: 240, dictionaryBytes: 0, distinctValues: 3 },
+    name: 'p', element: 'vertex', label: 'symbol', path: '$.path', codec: 'dedup', min_bytes: 25, dictionary: false,
+    stats: { compressed_values: 12, plain_bytes: 600, stored_bytes: 240, dictionary_bytes: 0, distinct_values: 3 },
   };
   assert.equal(m.draftFromRule(rule).codec, 'dedup');
   assert.equal(m.draftFromRule(rule).dictionary, false);
@@ -304,19 +304,19 @@ test('dedup: the form switches codec defaults, the spec has no dictionary, rows 
   // Estimate rows: a dedup candidate reads as plain and has a distinct count.
   const rows = m.estimateRows({
     best: 0,
-    candidates: [{ codec: 'dedup', minBytes: 25, dictionary: false, compressedValues: 12, plainBytes: 600, storedBytes: 240, dictionaryBytes: 0, distinctValues: 3, savedBytes: 360 }],
+    candidates: [{ codec: 'dedup', min_bytes: 25, dictionary: false, compressed_values: 12, plain_bytes: 600, stored_bytes: 240, dictionary_bytes: 0, distinct_values: 3, saved_bytes: 360 }],
   });
   assert.equal(rows[0].name, 'dedup');
   assert.equal(rows[0].distinct, '3');
   assert.equal(rows[0].reads, 'as plain');
   assert.deepEqual([...m.ESTIMATE_CODECS], ['lz4', 'dedup']);
-  const summary = m.estimateSummary({ element: 'vertex', label: 'symbol', path: '$.path', current: { name: 'p', codec: 'dedup', minBytes: 25, stats: rule.stats } });
+  const summary = m.estimateSummary({ element: 'vertex', label: 'symbol', path: '$.path', current: { name: 'p', codec: 'dedup', min_bytes: 25, stats: rule.stats } });
   assert.match(summary.notes[1], /Today the dedup rule "p" \(≥ 25 B\) shares 12 values \(3 distinct\)/);
 });
 
 test('a rule of a newer version: listed, not applied, with its reason', () => {
   const rule = {
-    name: 'body', element: 'vertex', label: 'doc', path: '$.body', codec: 'zstd', minBytes: 256,
+    name: 'body', element: 'vertex', label: 'doc', path: '$.body', codec: 'zstd', min_bytes: 256,
     dictionary: true, served: false,
     reason: "codec 'zstd' is not known to this version (a newer Graphersal wrote it)", stats: null,
   };
@@ -331,9 +331,9 @@ test('a rule of a newer version: listed, not applied, with its reason', () => {
 
 test('estimate view: candidates that would hold nothing are left out and named in a note', async () => {
   const m = await import('../js/compression.js');
-  const c = (codec, minBytes, dictionary, compressedValues, savedBytes) => ({
-    codec, minBytes, dictionary, compressedValues, plainBytes: compressedValues * 40,
-    storedBytes: compressedValues * 4, dictionaryBytes: dictionary ? 65536 : 0, distinctValues: 3, savedBytes,
+  const c = (codec, min_bytes, dictionary, compressed_values, saved_bytes) => ({
+    codec, min_bytes, dictionary, compressed_values, plain_bytes: compressed_values * 40,
+    stored_bytes: compressed_values * 4, dictionary_bytes: dictionary ? 65536 : 0, distinct_values: 3, saved_bytes,
   });
   const estimate = {
     best: 4,

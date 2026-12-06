@@ -16,7 +16,7 @@ function stats(shared, extra = {}) {
     process: {
       models: [],
       memory: {
-        usedBytes: 100 * MIB, usedTracked: true, limitBytes: 400 * MIB, limitSource: 'wasm', usedPercent: 25,
+        used_bytes: 100 * MIB, used_tracked: true, limit_bytes: 400 * MIB, limit_source: 'wasm', used_percent: 25,
         segments: [{ name: 'structure', bytes: 2 * MIB }, { name: 'properties', bytes: 1 * MIB }, { name: 'other', bytes: 97 * MIB }],
         ...extra,
       },
@@ -45,7 +45,7 @@ test('a plain graph: no shared track, the label as before', () => {
 });
 
 test('without a ceiling the shared share is capped at the bar\'s width', () => {
-  const m = memoryBarModel(stats(500 * MIB, { limitBytes: undefined, usedPercent: undefined, limitSource: 'none' }));
+  const m = memoryBarModel(stats(500 * MIB, { limit_bytes: undefined, used_percent: undefined, limit_source: 'none' }));
   assert.equal(m.noCeiling, true);
   assert.equal(m.shared.share, 100);
 });

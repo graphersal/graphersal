@@ -380,27 +380,6 @@ fn json_in(text: &str) -> Option<Value> {
         .find_map(|(at, _)| serde_json::from_str(&text[at..]).ok())
 }
 
-/// Keys the SESSION produces that are renamed by their own stages (F1-F3); the lint ignores
-/// them until those stages are merged (PROVISIONAL: empty this list at the merge).
-const PENDING_SESSION_KEYS: &[&str] = &[
-    "scriptLimits",
-    "scriptTimeoutMs",
-    "limitBytes",
-    "limitSource",
-    "peakRssBytes",
-    "rssBytes",
-    "usedBytes",
-    "usedPercent",
-    "usedTracked",
-    "timeZone",
-    "compressionRules",
-    "edgeCount",
-    "propertyIndexes",
-    "savedQueries",
-    "schemaMode",
-    "vertexCount",
-];
-
 #[test]
 fn tool_answers_and_statistics_use_snake_case_keys_only() {
     let mcp = Mcp::new(false, None, true);
@@ -443,11 +422,7 @@ fn tool_answers_and_statistics_use_snake_case_keys_only() {
             parsed += 1;
             let mut keys = Vec::new();
             camel_keys(&value, name, &mut keys);
-            bad.extend(keys.into_iter().filter(|key| {
-                !PENDING_SESSION_KEYS
-                    .iter()
-                    .any(|pending| key.ends_with(&format!(".{pending}")))
-            }));
+            bad.extend(keys);
         }
     }
     // The opt-in tool, after a call it counts.
