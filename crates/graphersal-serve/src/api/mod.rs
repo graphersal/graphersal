@@ -28,7 +28,7 @@ use std::sync::mpsc::channel;
 
 use graphersal::{GraphSource, exec::CancelToken};
 use graphersal_session::store::{backup_value, damage_value, found_damage_value};
-use graphersal_session::{RunOptions, authorizer_for, views};
+use graphersal_session::{Precondition, RunOptions, authorizer_for, views};
 
 use access::{RouteAccess, route_access};
 use serde_json::{Value, json};
@@ -62,6 +62,8 @@ mod client_path_tests;
 mod gql_tests;
 #[cfg(test)]
 mod gremlin_tests;
+#[cfg(test)]
+mod revision_tests;
 #[cfg(test)]
 mod run_identity_tests;
 #[cfg(test)]
@@ -314,25 +316,36 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             let body = request.text_body()?;
             value(context.call_fallible(move |s| s.schema_view_of(&body))?)
         }
-        (Method::Get, "schema/stored") => Ok(Response::text(
-            200,
-            context.call_fallible(|s| s.get_schema_text())?,
-        )),
+        (Method::Get, "schema/stored") => {
+            let (text, revision) = context.call_fallible(|s| {
+                Ok::<_, graphersal_session::SessionError>((
+                    s.get_schema_text()?,
+                    s.schema_revision()?,
+                ))
+            })?;
+            Ok(with_etag(Response::text(200, text), &revision))
+        }
         (Method::Get, "schema/infer") => Ok(Response::text(
             200,
             context.call_fallible(|s| s.infer_schema_text())?,
         )),
         (Method::Post, "schema/set") => {
+            let precondition = precondition_of(request)?;
             let body = request.text_body()?;
             let mode = query_value(query, "mode");
-            value(context.call_fallible(move |s| s.set_schema(&body, mode.as_deref()))?)
+            let (mut info, revision) = context
+                .call_fallible(move |s| s.set_schema_if(&body, mode.as_deref(), &precondition))?;
+            if let Some(object) = info.as_object_mut() {
+                object.insert("revision".to_string(), json!(revision));
+            }
+            value(info).map(|response| with_etag(response, &revision))
         }
         (Method::Post, "schema/patch") => {
+            let precondition = precondition_of(request)?;
             let body = request.text_body()?;
-            Ok(Response::text(
-                200,
-                context.call_fallible(move |s| s.patch_schema_text(&body))?,
-            ))
+            let (text, revision) =
+                context.call_fallible(move |s| s.patch_schema_if(&body, &precondition))?;
+            Ok(with_etag(Response::text(200, text), &revision))
         }
         (Method::Post, "schema/validate") => {
             let body = request.text_body()?;
@@ -604,15 +617,34 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         }
         (Method::Get, "queries/get") => {
             let name = query_text(query, "name").unwrap_or_default();
-            value(context.call_fallible(move |s| s.get_query(&name))?)
+            let entry = context.call_fallible(move |s| s.get_query(&name))?;
+            let revision = entry
+                .get("revision")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            value(entry).map(|response| match revision {
+                Some(revision) => with_etag(response, &revision),
+                None => response,
+            })
         }
         (Method::Post, "queries/define") => {
+            let precondition = precondition_of(request)?;
             let body = request.json_body()?;
-            answer(context.call(move |s| s.define_query(&body))?)
+            let answer_body =
+                context.call_fallible(move |s| s.define_query_if(&body, &precondition))?;
+            let revision = answer_body
+                .get("revision")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            answer(answer_body).map(|response| match revision {
+                Some(revision) => with_etag(response, &revision),
+                None => response,
+            })
         }
         (Method::Post, "queries/drop") => {
+            let precondition = precondition_of(request)?;
             let name = body_name(&request.json_body()?)?;
-            let dropped = context.call_fallible(move |s| s.drop_query(&name))?;
+            let dropped = context.call_fallible(move |s| s.drop_query_if(&name, &precondition))?;
             value(json!({ "dropped": dropped }))
         }
         (Method::Post, "queries/move") => {
@@ -1494,6 +1526,43 @@ fn answer(body: Value) -> Result<Response, HttpError> {
     match graphersal_session::problem::of_failure_answer(&body) {
         Some(problem) => Err(HttpError::from(problem)),
         None => value(body),
+    }
+}
+
+/// `response` with `ETag: "<revision>"`.
+fn with_etag(response: Response, revision: &str) -> Response {
+    response.with_header("ETag", &format!("\"{revision}\""))
+}
+
+/// The precondition of a write from its `If-Match` (one entity tag, weak or strong, or `*`) or
+/// `If-None-Match: *` header; without one the last write wins ([`Precondition::None`]).
+fn precondition_of(request: &Request) -> Result<Precondition, HttpError> {
+    let tag = |header: &str| -> Result<Option<String>, HttpError> {
+        let Some(raw) = request.header(header) else {
+            return Ok(None);
+        };
+        let raw = raw.trim();
+        if raw.contains(',') {
+            return Err(HttpError::bad_request(format!(
+                "{header} names one revision: send the ETag of the document as read"
+            )));
+        }
+        let raw = raw.strip_prefix("W/").unwrap_or(raw);
+        Ok(Some(raw.trim_matches('"').to_string()))
+    };
+    if let Some(tag) = tag("If-Match")? {
+        return Ok(if tag == "*" {
+            Precondition::Exists
+        } else {
+            Precondition::Match(tag)
+        });
+    }
+    match tag("If-None-Match")? {
+        None => Ok(Precondition::None),
+        Some(tag) if tag == "*" => Ok(Precondition::NoneMatchAny),
+        Some(_) => Err(HttpError::bad_request(
+            "If-None-Match accepts only * (create only when absent)",
+        )),
     }
 }
 

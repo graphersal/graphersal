@@ -373,6 +373,14 @@ impl GraphSchema {
         to_json_text(&self.to_value()).unwrap_or_else(|_| "{}".to_string())
     }
 
+    /// The schema's revision: the first 32 hex characters of the SHA-256 of its canonical
+    /// [`Self::to_json`] text. The same document always has the same revision (no storage; it
+    /// survives a restart), a changed document has another one. The HTTP API sends it as the
+    /// `ETag` of the stored schema.
+    pub fn revision(&self) -> String {
+        crate::value::vector::embed::sha256::revision_of(self.to_json().as_bytes())
+    }
+
     /// The schema as indented JSON text (two spaces per level).
     pub fn to_json_pretty(&self) -> String {
         pretty_json(&self.to_value())

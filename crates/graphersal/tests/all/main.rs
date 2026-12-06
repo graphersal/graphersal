@@ -242,6 +242,7 @@ mod repeat_tests;
 mod reserved_name_property_tests;
 mod resource_limit_tests;
 mod result_api_tests;
+mod revision_tests;
 mod robustness_bug_tests;
 mod robustness_fuzz_tests;
 mod robustness_input_tests;

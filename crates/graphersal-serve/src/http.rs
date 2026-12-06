@@ -195,21 +195,18 @@ impl<'a> Request<'a> {
         &mut *self.body
     }
 
-    /// Reads the body (at most [`MAX_BODY_BYTES`]) of a `Content-Type: application/json`
-    /// request.
+    /// Reads the body (at most [`MAX_BODY_BYTES`]) of a JSON request: `Content-Type:
+    /// application/json` or a structured-syntax `application/*+json` type such as
+    /// `application/merge-patch+json`.
     pub fn text_body(&mut self) -> Result<String, HttpError> {
         let json_type = self
             .header("Content-Type")
-            .map(|t| {
-                t.trim_start()
-                    .to_ascii_lowercase()
-                    .starts_with("application/json")
-            })
+            .map(is_json_media_type)
             .unwrap_or(false);
         if !json_type {
             return Err(HttpError::coded(
                 codes::UNSUPPORTED_MEDIA_TYPE,
-                "send the body as Content-Type: application/json",
+                "send the body as Content-Type: application/json (or application/*+json)",
             ));
         }
         if self.body_length.is_some_and(|len| len > MAX_BODY_BYTES) {
@@ -303,6 +300,17 @@ impl<'a> Request<'a> {
         }
         Ok(body)
     }
+}
+
+/// Whether a `Content-Type` value names JSON: `application/json` (parameters such as the
+/// charset allowed) or `application/<name>+json`.
+pub(crate) fn is_json_media_type(content_type: &str) -> bool {
+    let lower = content_type.trim_start().to_ascii_lowercase();
+    let essence = lower.split(';').next().unwrap_or("").trim_end();
+    essence == "application/json"
+        || essence
+            .strip_prefix("application/")
+            .is_some_and(|rest| rest.len() > 5 && rest.ends_with("+json"))
 }
 
 /// The answer to a [`Request`]: status, headers in order, body.
