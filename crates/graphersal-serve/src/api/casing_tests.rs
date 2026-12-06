@@ -214,9 +214,13 @@ fn every_public_answer_of_a_modern_context_is_snake_case() {
     let mut found = Vec::new();
     let mut walked = 0;
     let mut urls = Vec::new();
+    let mut with_ok = Vec::new();
     for (method, url, body) in endpoints() {
         if let Some(answer) = call(&context, method.clone(), &url, &body) {
             walked += 1;
+            if has_ok_key(&answer) {
+                with_ok.push(format!("{method} {url}: {answer}"));
+            }
             urls.push(url.clone());
             lint(&format!("{method} {url}"), &answer, &mut found, false);
         }
@@ -242,6 +246,24 @@ fn every_public_answer_of_a_modern_context_is_snake_case() {
         );
     }
     assert!(found.is_empty(), "casing lint:\n{}", found.join("\n"));
+    assert!(
+        with_ok.is_empty(),
+        "answers with an `ok` member (an error is a problem, success needs no flag):\n{}",
+        with_ok.join("\n")
+    );
+}
+
+/// Whether an answer has an `ok` member at its top or in an object of one of its lists.
+fn has_ok_key(answer: &Value) -> bool {
+    let Some(map) = answer.as_object() else {
+        return false;
+    };
+    map.contains_key("ok")
+        || map.values().any(|member| {
+            member
+                .as_array()
+                .is_some_and(|items| items.iter().any(|item| item.get("ok").is_some()))
+        })
 }
 
 /// The names a schema of a spec file gives (its `properties` keys and `required` entries) and

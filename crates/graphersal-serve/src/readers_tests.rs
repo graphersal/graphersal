@@ -177,7 +177,7 @@ fn define_queries(context: &Arc<Context>) {
         let body = spec.to_string();
         let answer = handle(context, post("/api/v1/queries/define", body.as_bytes()));
         assert_eq!(answer.status(), 200, "{}", text(&answer));
-        assert_eq!(body_json(&answer)["ok"], true, "{}", text(&answer));
+        assert!(body_json(&answer).get("ok").is_none(), "{}", text(&answer));
     }
 }
 

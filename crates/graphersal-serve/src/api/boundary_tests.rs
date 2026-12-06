@@ -350,7 +350,7 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
     let plain = context();
     let answer = handle(&plain, json_request("/api/v1/layer/diff", b"{}"));
     assert_eq!(answer.status(), 200);
-    assert_eq!(body_json(&answer), json!({"ok": true, "diff": empty}));
+    assert_eq!(body_json(&answer), json!({"diff": empty}));
     let info = handle(&plain, request(Method::Get, "/api/v1/graph", b""));
     assert!(
         body_json(&info).get("layer").is_none(),
@@ -375,7 +375,7 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
         String::from_utf8_lossy(written.body())
     );
     let answer = body_json(&handle(&layer, json_request("/api/v1/layer/diff", b"{}")));
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer.get("ok").is_none(), "{answer}");
     assert_eq!(
         answer["diff"]["added"].as_array().unwrap().len(),
         1,
@@ -455,7 +455,7 @@ fn the_layer_reset_endpoint_discards_the_layers_changes() {
     );
     assert_eq!(written.status(), 200);
     let answer = body_json(&handle(&layer, json_request("/api/v1/layer/reset", b"{}")));
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer.get("ok").is_none(), "{answer}");
     assert_eq!(answer["reset"]["added"]["vertices"], 1, "{answer}");
     assert_eq!(answer["reset"]["modified"]["vertices"], 1, "{answer}");
     assert_eq!(answer["info"]["layer"]["added"]["vertices"], 0, "{answer}");
