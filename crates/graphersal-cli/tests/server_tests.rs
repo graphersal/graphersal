@@ -7218,7 +7218,7 @@ fn a_running_job_holds_up_no_other_request() {
     let error = ran["last"]["error"].as_str().unwrap();
     assert!(error.contains("evaluationTimeout"), "{error}");
     assert!(
-        ran["last"]["micros"].as_u64().unwrap() >= 3_000_000,
+        ran["last"]["duration_us"].as_u64().unwrap() >= 3_000_000,
         "{ran}"
     );
     let history = get(port, "/api/v1/jobs/history?name=slow_job&tier=hours").json();
