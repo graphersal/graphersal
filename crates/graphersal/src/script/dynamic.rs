@@ -560,6 +560,33 @@ pub fn write_script_results_json(
     max_depth: usize,
     out: &mut String,
 ) -> Result<(), crate::TraverserError> {
+    write_script_results_json_with(value, max_depth, super::ValueEncoding::Plain, out)
+}
+
+/// [`write_script_results_json`] in the value encoding `encoding`: `Plain` is exactly
+/// [`write_script_results_json`], `Typed` the typed API encoding
+/// ([`ValueEncoding`](super::ValueEncoding)) of each result: a script integer beyond
+/// `±(2^53 - 1)` is a `g:Int64`, a script map with an `"@type"` key of its own a
+/// `graphersal:Object`, every converted value written as
+/// [`write_value_json`](super::write_value_json) writes it typed. A path a script computed
+/// (`g.V().path().to_list()` in a script) is already a list of its objects there.
+pub fn write_script_results_json_with(
+    value: &Dynamic,
+    max_depth: usize,
+    encoding: super::ValueEncoding,
+    out: &mut String,
+) -> Result<(), crate::TraverserError> {
+    match encoding {
+        super::ValueEncoding::Plain => write_results_as::<false>(value, max_depth, out),
+        super::ValueEncoding::Typed => write_results_as::<true>(value, max_depth, out),
+    }
+}
+
+fn write_results_as<const TYPED: bool>(
+    value: &Dynamic,
+    max_depth: usize,
+    out: &mut String,
+) -> Result<(), crate::TraverserError> {
     let max_depth = if max_depth == 0 {
         crate::value::depth::DEFAULT_MAX_VALUE_DEPTH
     } else {
@@ -567,10 +594,7 @@ pub fn write_script_results_json(
     };
     let failed = |refused: JsonRefused| match refused {
         JsonRefused::TooDeep => value_too_deep(max_depth),
-        JsonRefused::Write(err) => crate::TraverserError::QueryExecution {
-            query: String::new(),
-            reason: format!("the results cannot be written as JSON: {err}"),
-        },
+        JsonRefused::Write(err) => super::api_json::write_failed(err),
     };
     out.push('[');
     if value.is_unit() {
@@ -585,10 +609,10 @@ pub fn write_script_results_json(
             if index > 0 {
                 out.push(',');
             }
-            write_dynamic_json(item, inner, out).map_err(failed)?;
+            write_dynamic_json::<TYPED>(item, inner, out).map_err(failed)?;
         }
     } else {
-        write_dynamic_json(value, max_depth, out).map_err(failed)?;
+        write_dynamic_json::<TYPED>(value, max_depth, out).map_err(failed)?;
     }
     out.push(']');
     Ok(())
@@ -602,13 +626,26 @@ enum JsonRefused {
     Write(crate::value::physical::PhysicalError),
 }
 
-/// One script value as value JSON (`write_script_results_json`): `levels` is how many more
-/// levels of arrays/maps may nest here, as for `convert_bounded`, which converts every value
-/// this does not write itself (in the same order of checks).
-fn write_dynamic_json(value: &Dynamic, levels: usize, out: &mut String) -> Result<(), JsonRefused> {
-    use crate::value::physical::{PhysicalValue, lower, write_json_string, write_json_typed};
-    let write = |physical: &PhysicalValue<'_>, out: &mut String| {
-        write_json_typed(physical, out).map_err(JsonRefused::Write)
+/// One script value as value JSON (`write_script_results_json`), or in the typed API encoding
+/// (`TYPED`): `levels` is how many more levels of arrays/maps may nest here, as for
+/// `convert_bounded`, which converts every value this does not write itself (in the same order
+/// of checks).
+fn write_dynamic_json<const TYPED: bool>(
+    value: &Dynamic,
+    levels: usize,
+    out: &mut String,
+) -> Result<(), JsonRefused> {
+    use crate::value::physical::{
+        PhysicalValue, lower, wrap_object_tag, write_api_float, write_api_int, write_api_json,
+        write_json_string, write_json_typed,
+    };
+    let write = |property: &ElementProperty, out: &mut String| {
+        if TYPED {
+            write_api_json(property, out)
+        } else {
+            write_json_typed(&lower(property), out)
+        }
+        .map_err(JsonRefused::Write)
     };
     if value.is_string() {
         if let Some(text) = value.read_lock::<rhai::ImmutableString>() {
@@ -616,14 +653,17 @@ fn write_dynamic_json(value: &Dynamic, levels: usize, out: &mut String) -> Resul
         }
     } else if value.is_float() {
         if let Ok(float) = value.as_float() {
-            return write(
-                &lower(&ElementProperty::Number(Number::from_f64(float))),
-                out,
-            );
+            if TYPED {
+                return write_api_float(float, out).map_err(JsonRefused::Write);
+            }
+            return write(&ElementProperty::Number(Number::from_f64(float)), out);
         }
     } else if value.is_int() {
         if let Ok(int) = value.as_int() {
-            return write(&PhysicalValue::Int(int), out);
+            if TYPED {
+                return write_api_int(int, out).map_err(JsonRefused::Write);
+            }
+            return write_json_typed(&PhysicalValue::Int(int), out).map_err(JsonRefused::Write);
         }
     } else if value.is_bool() {
         let flag = value.as_bool().unwrap_or(false);
@@ -637,7 +677,7 @@ fn write_dynamic_json(value: &Dynamic, levels: usize, out: &mut String) -> Resul
                 if index > 0 {
                     out.push(',');
                 }
-                write_dynamic_json(item, inner, out)?;
+                write_dynamic_json::<TYPED>(item, inner, out)?;
             }
             out.push(']');
             return Ok(());
@@ -645,16 +685,22 @@ fn write_dynamic_json(value: &Dynamic, levels: usize, out: &mut String) -> Resul
     } else if value.is_map() {
         let inner = levels.checked_sub(1).ok_or(JsonRefused::TooDeep)?;
         if let Some(map) = value.read_lock::<rhai::Map>() {
+            let start = out.len();
+            let mut escape = false;
             out.push('{');
             for (index, (key, item)) in map.iter().enumerate() {
                 if index > 0 {
                     out.push(',');
                 }
+                escape |= TYPED && key.as_str() == crate::value::physical::TYPE_KEY;
                 write_json_string(key.as_str(), out).map_err(JsonRefused::Write)?;
                 out.push(':');
-                write_dynamic_json(item, inner, out)?;
+                write_dynamic_json::<TYPED>(item, inner, out)?;
             }
             out.push('}');
+            if escape {
+                wrap_object_tag(start, out);
+            }
             return Ok(());
         }
     } else if value.is_unit() {
@@ -664,7 +710,7 @@ fn write_dynamic_json(value: &Dynamic, levels: usize, out: &mut String) -> Resul
     // Every other script type: converted as `script_value_to_property` converts it.
     let property =
         convert_bounded::<false>(value.clone(), levels).map_err(|_| JsonRefused::TooDeep)?;
-    write(&lower(&property), out)
+    write(&property, out)
 }
 
 /// The error of a script value nested deeper than `max` levels.

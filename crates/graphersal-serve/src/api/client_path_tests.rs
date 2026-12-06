@@ -116,10 +116,16 @@ fn every_json_parameter_type_comes_back_as_it_was_sent() {
     assert_eq!(got["ok"], true, "{got}");
     let row = &got["results"][0];
     for key in [
-        "yes", "no", "int", "big", "float", "whole", "text", "list", "empty", "map", "nested",
+        "yes", "no", "int", "float", "whole", "text", "list", "empty", "map", "nested",
     ] {
         assert_eq!(row[key], params[key], "{key}: {got}");
     }
+    // An integer beyond 2^53 - 1 comes back exact, in the typed encoding's `g:Int64`.
+    assert_eq!(
+        row["big"],
+        json!({"@type": "g:Int64", "@value": i64::MAX.to_string()}),
+        "{got}"
+    );
     assert_eq!(row["null_"], Value::Null, "{got}");
     assert_eq!(got["mutated"], false);
     assert_eq!(got["changes"], unchanged());
@@ -138,10 +144,24 @@ fn rows_carry_elements_paths_and_maps() {
     assert_eq!(got["ok"], true, "{got}");
     let rows = got["results"].as_array().expect("rows");
     assert_eq!(rows.len(), 2, "{got}");
-    assert_eq!(rows[0]["a"]["label"], "person", "{got}");
-    assert_eq!(rows[0]["a"]["properties"]["name"], "marko", "{got}");
-    assert_eq!(rows[0]["e"]["label"], "knows", "{got}");
-    assert!(rows[0]["p"].is_array(), "{got}");
+    // Elements and paths in the typed encoding.
+    assert_eq!(rows[0]["a"]["@type"], "g:Vertex", "{got}");
+    assert_eq!(rows[0]["a"]["@value"]["label"], "person", "{got}");
+    assert_eq!(rows[0]["a"]["@value"]["labels"], json!(["person"]), "{got}");
+    assert_eq!(
+        rows[0]["a"]["@value"]["properties"]["name"], "marko",
+        "{got}"
+    );
+    assert_eq!(rows[0]["e"]["@type"], "g:Edge", "{got}");
+    assert_eq!(rows[0]["e"]["@value"]["label"], "knows", "{got}");
+    assert_eq!(rows[0]["e"]["@value"]["out_v_label"], "person", "{got}");
+    assert_eq!(rows[0]["e"]["@value"]["in_v_label"], "person", "{got}");
+    assert_eq!(rows[0]["p"]["@type"], "g:Path", "{got}");
+    assert_eq!(
+        rows[0]["p"]["@value"]["objects"].as_array().map(Vec::len),
+        Some(3),
+        "{got}"
+    );
     assert_eq!(rows[0]["m"], json!({"who": "josh"}), "{got}");
     // A non-finite float is a typed double, never invalid JSON.
     let got = answer(&post(
@@ -192,7 +212,7 @@ fn a_saved_gql_query_takes_its_arguments_by_name_and_writes() {
         .as_array()
         .expect("rows")
         .iter()
-        .map(|row| &row["p"]["properties"]["name"])
+        .map(|row| &row["p"]["@value"]["properties"]["name"])
         .collect();
     assert_eq!(names, [&json!("josh"), &json!("peter")], "{read}");
     // The default fills an omitted parameter; a wrong type is the call's error.

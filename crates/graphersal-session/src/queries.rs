@@ -44,6 +44,7 @@ use graphersal::script::{saved_query_effects, with_inferred_dialect};
 use serde_json::{Map, Value, json};
 
 use crate::Session;
+pub use crate::client::check_integer_literals;
 
 /// The catalog of the session's graph as the saved-query analysis looks queries up
 /// ([`CatalogLookup::query`]): a failing read is kept for [`CatalogLookup::finish`], never taken
@@ -1303,6 +1304,11 @@ pub(crate) fn carry_catalog<S: GraphStorage>(
     .map_err(SessionError::from)
 }
 
+/// The client path's answers carry the typed value encoding; the differential tests compare
+/// them, untyped, with the call text's plain answers.
+#[cfg(test)]
+use crate::client::untyped_answer;
+
 #[cfg(test)]
 #[path = "client_tests.rs"]
 mod client_tests;
@@ -1318,6 +1324,10 @@ mod client_gremlin_tests;
 #[cfg(test)]
 #[path = "client_reader_tests.rs"]
 mod client_reader_tests;
+
+#[cfg(test)]
+#[path = "client_typed_tests.rs"]
+mod client_typed_tests;
 
 #[cfg(test)]
 mod tests {

@@ -557,6 +557,248 @@ pub(crate) fn write_json_string<W: fmt::Write>(
     Ok(())
 }
 
+/// The key of a per-value type tag (TinkerPop GraphSON style).
+pub(crate) const TYPE_KEY: &str = "@type";
+/// The key of a tagged value's payload.
+pub(crate) const VALUE_KEY: &str = "@value";
+/// The tag of a `uuid`: `{"@type": "g:UUID", "@value": "<canonical>"}` (GraphSON's name).
+pub(crate) const UUID_TAG: &str = "g:UUID";
+/// The tag that escapes a user object whose own keys include `"@type"`:
+/// `{"@type": "graphersal:Object", "@value": {..the object..}}`. Its payload's keys are
+/// taken literally (the payload itself is never read as a tag; its values are).
+pub(crate) const OBJECT_TAG: &str = "graphersal:Object";
+/// The API encoding's tag of an integer beyond the JSON-safe range: `{"@type": "g:Int64",
+/// "@value": "9007199254740993"}` (the decimal text, so no reader rounds it).
+pub(crate) const INT64_TAG: &str = "g:Int64";
+/// The API encoding's tag of a vertex: `{"@type": "g:Vertex", "@value": {"id", "label",
+/// "labels", "properties"}}`.
+pub(crate) const VERTEX_TAG: &str = "g:Vertex";
+/// The API encoding's tag of an edge: `{"@type": "g:Edge", "@value": {"id", "label", "out_v",
+/// "out_v_label", "in_v", "in_v_label", "properties"}}`.
+pub(crate) const EDGE_TAG: &str = "g:Edge";
+/// The API encoding's tag of a path: `{"@type": "g:Path", "@value": {"labels": [[..], ..],
+/// "objects": [..]}}`.
+pub(crate) const PATH_TAG: &str = "g:Path";
+/// The tag of a map with keys that are not all strings: `{"@type": "g:Map", "@value": [k1, v1,
+/// k2, v2, ..]}` (GraphSON 3).
+pub(crate) const MAP_TAG: &str = "g:Map";
+/// The API encoding's reserved tag of a set (no result is a set today: `Set.of(..)` gives a list).
+pub(crate) const SET_TAG: &str = "g:Set";
+/// The API encoding's tag of a graph value (a subgraph): `{"@type": "graphersal:Graph",
+/// "@value": {"vertices": [..], "edges": [..]}}`.
+pub(crate) const GRAPH_TAG: &str = "graphersal:Graph";
+/// The largest integer every JSON reader holds exactly (2^53 - 1, JavaScript's
+/// `Number.MAX_SAFE_INTEGER`): an integer beyond `±MAX_SAFE_INTEGER` is a [`INT64_TAG`] in the API
+/// encoding.
+pub(crate) const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
+
+/// Writes `value` in the typed API encoding (the answers of the public query endpoints): JSON
+/// text in which every JSON-native value stays native (null, booleans, strings, finite floats,
+/// integers within `±(2^53 - 1)`, string-keyed maps, lists) and a `{"@type", "@value"}` tag
+/// stands where JSON would lose information: an integer beyond that range ([`INT64_TAG`], its
+/// decimal text), a non-finite float ([`DOUBLE_TAG`]), a uuid ([`UUID_TAG`]), a temporal value
+/// (`temporal::tags`), a vector (`graphersal:Vector`, exact), a vertex ([`VERTEX_TAG`]), an edge
+/// ([`EDGE_TAG`]), a path with its step labels ([`PATH_TAG`]), a map with keys that are not all
+/// strings ([`MAP_TAG`]), a user map with a `"@type"` key of its own ([`OBJECT_TAG`]), a blob
+/// reference (`graphersal:BlobRef`). Written straight from the value, without a [`lower`]ed
+/// tree. The reader of the same tags is `TypedValue` (`script` facade, feature `serde`).
+pub(crate) fn write_api_json(
+    value: &ElementProperty,
+    out: &mut String,
+) -> Result<(), PhysicalError> {
+    match value {
+        ElementProperty::Null => out.push_str("null"),
+        ElementProperty::Boolean(true) => out.push_str("true"),
+        ElementProperty::Boolean(false) => out.push_str("false"),
+        ElementProperty::Number(number) => match number.n {
+            N::NegInt(i) => write_api_int(i, out)?,
+            N::Float(f) => write_api_float(f.into_inner(), out)?,
+        },
+        ElementProperty::String(s) => write_json_string(s, out)?,
+        ElementProperty::Compressed(text) => write_json_string(&text.text(), out)?,
+        ElementProperty::Deduped(text) => write_json_string(text.as_str(), out)?,
+        ElementProperty::Uuid(u) => {
+            write_tag_start(UUID_TAG, out);
+            write_json_string(format_canonical(*u).as_str(), out)?;
+            out.push('}');
+        }
+        ElementProperty::Temporal(t) => {
+            write_tag_start(crate::value::temporal::tags::tag_of(t), out);
+            // The canonical text has no character that needs an escape (digits, signs, `:`,
+            // `.`, `T`, `Z`, `P` and an IANA zone name in brackets).
+            out.push('"');
+            {
+                use fmt::Write as _;
+                write!(out, "{t}")?;
+            }
+            out.push_str("\"}");
+        }
+        ElementProperty::Vector(v) => {
+            write_tag_start(crate::value::vector::tagged::VECTOR_TAG, out);
+            write_json(&crate::value::vector::tagged::payload(v), out)?;
+            out.push('}');
+        }
+        // Already the tagged object `{"@type": "graphersal:BlobRef", "@value": {..}}`.
+        ElementProperty::Blob(blob) => write_json(&crate::value::blob::lower(blob), out)?,
+        ElementProperty::Array(items) => write_api_list(items, out)?,
+        ElementProperty::Path(path) => {
+            write_tag_start(PATH_TAG, out);
+            out.push_str("{\"labels\":[");
+            for (index, labels) in path.labels().iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                out.push('[');
+                for (i, label) in labels.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write_json_string(label, out)?;
+                }
+                out.push(']');
+            }
+            out.push_str("],\"objects\":");
+            write_api_list(path.objects(), out)?;
+            out.push_str("}}");
+        }
+        ElementProperty::Object(map) => write_api_map(map, out)?,
+        ElementProperty::Vertex(vertex) => {
+            write_tag_start(VERTEX_TAG, out);
+            out.push_str("{\"id\":");
+            write_json_string(vertex.id(), out)?;
+            out.push_str(",\"label\":");
+            write_api_text(vertex.label(), out)?;
+            out.push_str(",\"labels\":[");
+            for (i, label) in vertex.labels().iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_json_string(label, out)?;
+            }
+            out.push_str("],\"properties\":");
+            write_api_map(vertex.properties(), out)?;
+            out.push_str("}}");
+        }
+        ElementProperty::Edge(edge) => {
+            write_tag_start(EDGE_TAG, out);
+            out.push_str("{\"id\":");
+            write_json_string(edge.id(), out)?;
+            out.push_str(",\"label\":");
+            write_api_text(edge.label(), out)?;
+            out.push_str(",\"out_v\":");
+            write_json_string(edge.out_v().id(), out)?;
+            out.push_str(",\"out_v_label\":");
+            write_api_text(edge.out_v().label(), out)?;
+            out.push_str(",\"in_v\":");
+            write_json_string(edge.in_v().id(), out)?;
+            out.push_str(",\"in_v_label\":");
+            write_api_text(edge.in_v().label(), out)?;
+            out.push_str(",\"properties\":");
+            write_api_map(edge.properties(), out)?;
+            out.push_str("}}");
+        }
+        ElementProperty::Map(map) => {
+            write_tag_start(MAP_TAG, out);
+            out.push('[');
+            for (index, (key, item)) in map.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_api_json(key, out)?;
+                out.push(',');
+                write_api_json(item, out)?;
+            }
+            out.push_str("]}");
+        }
+    }
+    Ok(())
+}
+
+/// `{"@type":"<tag>","@value":` (the caller writes the payload and the closing brace).
+pub(crate) fn write_tag_start(tag: &str, out: &mut String) {
+    out.push_str("{\"@type\":\"");
+    out.push_str(tag);
+    out.push_str("\",\"@value\":");
+}
+
+/// An integer in the API encoding: native within `±MAX_SAFE_INTEGER`, else an [`INT64_TAG`]
+/// with its decimal text.
+pub(crate) fn write_api_int(value: i64, out: &mut String) -> Result<(), PhysicalError> {
+    use fmt::Write as _;
+    if (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&value) {
+        write!(out, "{value}")?;
+    } else {
+        write!(out, r#"{{"@type":"{INT64_TAG}","@value":"{value}"}}"#)?;
+    }
+    Ok(())
+}
+
+/// A float in the API encoding: a JSON number with a fraction or an exponent, a non-finite one a
+/// [`DOUBLE_TAG`] (`"NaN"`, `"Infinity"`, `"-Infinity"`).
+pub(crate) fn write_api_float(value: f64, out: &mut String) -> Result<(), PhysicalError> {
+    match non_finite_text(value) {
+        Some(text) => {
+            write_tag_start(DOUBLE_TAG, out);
+            out.push('"');
+            out.push_str(text);
+            out.push_str("\"}");
+            Ok(())
+        }
+        None => write_float(value, out),
+    }
+}
+
+fn write_api_text(text: Option<&str>, out: &mut String) -> Result<(), PhysicalError> {
+    match text {
+        Some(text) => write_json_string(text, out),
+        None => {
+            out.push_str("null");
+            Ok(())
+        }
+    }
+}
+
+fn write_api_list(items: &[ElementProperty], out: &mut String) -> Result<(), PhysicalError> {
+    out.push('[');
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        write_api_json(item, out)?;
+    }
+    out.push(']');
+    Ok(())
+}
+
+/// A string-keyed map in the API encoding: a JSON object of its entries, wrapped in an
+/// [`OBJECT_TAG`] when one of its keys is `"@type"` (found while the entries are written, so the
+/// common map is written in one pass and only an escaped one is moved once).
+fn write_api_map(map: &PropertyMap, out: &mut String) -> Result<(), PhysicalError> {
+    let start = out.len();
+    let mut escape = false;
+    out.push('{');
+    for (index, (key, item)) in map.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        escape |= key.as_str() == TYPE_KEY;
+        write_json_string(key, out)?;
+        out.push(':');
+        write_api_json(item, out)?;
+    }
+    out.push('}');
+    if escape {
+        wrap_object_tag(start, out);
+    }
+    Ok(())
+}
+
+/// Wraps the object written from `start` to the end of `out` in an [`OBJECT_TAG`].
+pub(crate) fn wrap_object_tag(start: usize, out: &mut String) {
+    out.insert_str(start, "{\"@type\":\"graphersal:Object\",\"@value\":");
+    out.push('}');
+}
+
 /// Why [`read_json`] rejected a text.
 #[cfg_attr(not(feature = "io"), allow(dead_code))] // Consumed by GraphML import (`io`).
 #[derive(Debug, Clone, PartialEq)]
@@ -853,7 +1095,7 @@ type ReadResult = Result<PhysicalValue<'static>, JsonReadError>;
 #[cfg(feature = "serde")]
 pub(crate) use self::serde_glue::from_serde_json;
 #[cfg(feature = "serde")]
-pub(crate) use self::serde_glue::{Tagged, TaggedOwned, TypedFloats};
+pub(crate) use self::serde_glue::{Tagged, TaggedOwned, TypedFloats, deserialize_api_value};
 
 /// Plain-JSON serde for [`ElementProperty`] and [`Number`], built on the codec.
 #[cfg(feature = "serde")]
@@ -1062,17 +1304,6 @@ mod serde_glue {
         }
     }
 
-    /// The key of a per-value type tag (TinkerPop GraphSON style).
-    pub(crate) const TYPE_KEY: &str = "@type";
-    /// The key of a tagged value's payload.
-    pub(crate) const VALUE_KEY: &str = "@value";
-    /// The tag of a `uuid`: `{"@type": "g:UUID", "@value": "<canonical>"}` (GraphSON's name).
-    pub(crate) const UUID_TAG: &str = "g:UUID";
-    /// The tag that escapes a user object whose own keys include `"@type"`:
-    /// `{"@type": "graphersal:Object", "@value": {..the object..}}`. Its payload's keys are
-    /// taken literally (the payload itself is never read as a tag; its values are).
-    pub(crate) const OBJECT_TAG: &str = "graphersal:Object";
-
     /// The *tagged* JSON form of a value (rule 7: an explicit per-value type tag): JSON-native
     /// types are plain JSON, a `uuid` is `{"@type": "g:UUID", "@value": "<canonical>"}` at any
     /// depth, a temporal value is `{"@type": "gx:OffsetDateTime", "@value": "<canonical>"}` (the
@@ -1172,41 +1403,132 @@ mod serde_glue {
     impl<'de> Deserialize<'de> for TaggedOwned {
         fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
             let OwnedPhysical(physical) = OwnedPhysical::deserialize(deserializer)?;
-            lift_tagged(physical)
+            lift_tagged::<false>(physical)
                 .map(TaggedOwned)
                 .map_err(de::Error::custom)
         }
     }
 
-    /// See [`TaggedOwned`].
-    fn lift_tagged(value: PhysicalValue<'_>) -> Result<ElementProperty, String> {
+    /// Reads one value of the typed API encoding (the reader of [`write_api_json`]'s tags, for
+    /// the parameters of the public query endpoints): every JSON type is the logical type of the
+    /// same name (an integer stays an integer, never a float; one beyond `i64` is an error), and
+    /// a tagged object is exactly one of the data tags: `g:Int64` (decimal text or integer),
+    /// `g:Double` (a number or `"NaN"`, `"Infinity"`, `"-Infinity"`), `g:UUID`, the temporal
+    /// tags, `graphersal:Vector`, `g:Map` (a flat list of keys and values), `graphersal:Object`.
+    /// A vertex, an edge, a path, a graph or a blob reference is not a data value and is refused,
+    /// and so is the reserved `g:Set`, an unknown tag or a malformed one.
+    pub(crate) fn deserialize_api_value<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<ElementProperty, D::Error> {
+        let OwnedPhysical(physical) = OwnedPhysical::deserialize(deserializer)?;
+        lift_tagged::<true>(physical).map_err(de::Error::custom)
+    }
+
+    /// See [`TaggedOwned`]; `API`: the typed API encoding's reader ([`deserialize_api_value`]).
+    fn lift_tagged<const API: bool>(value: PhysicalValue<'_>) -> Result<ElementProperty, String> {
         match value {
             PhysicalValue::Array(items) => Ok(ElementProperty::Array(
                 items
                     .into_iter()
-                    .map(lift_tagged)
+                    .map(lift_tagged::<API>)
                     .collect::<Result<_, _>>()?,
             )),
             PhysicalValue::Object(fields) if fields.iter().any(|(k, _)| k == TYPE_KEY) => {
-                lift_tag(fields)
+                lift_tag::<API>(fields)
             }
-            PhysicalValue::Object(fields) => lift_tagged_entries(fields),
+            PhysicalValue::Object(fields) => lift_tagged_entries::<API>(fields),
             other => Ok(lift_untyped(other)),
         }
     }
 
-    fn lift_tagged_entries(
+    fn lift_tagged_entries<const API: bool>(
         fields: Vec<(Cow<'_, str>, PhysicalValue<'_>)>,
     ) -> Result<ElementProperty, String> {
         let mut map = PropertyMap::with_capacity(fields.len());
         for (key, field) in fields {
-            map.insert(key.as_ref(), lift_tagged(field)?);
+            map.insert(key.as_ref(), lift_tagged::<API>(field)?);
         }
         Ok(ElementProperty::Object(Box::new(map)))
     }
 
+    /// The tags only the API encoding reads ([`deserialize_api_value`]): `Ok(Err(payload))` for
+    /// a tag both readers share.
+    fn lift_api_tag<'a>(
+        tag: &str,
+        payload: PhysicalValue<'a>,
+    ) -> Result<Result<ElementProperty, PhysicalValue<'a>>, String> {
+        let value = match tag {
+            INT64_TAG => match payload {
+                PhysicalValue::Int(int) => ElementProperty::from(int),
+                PhysicalValue::String(text) => match text.parse::<i64>() {
+                    Ok(int) => ElementProperty::from(int),
+                    Err(_) => {
+                        return Err(format!(
+                            "{INT64_TAG}: \"{text}\" is not an integer within the int64 range"
+                        ));
+                    }
+                },
+                _ => {
+                    return Err(format!(
+                        "{INT64_TAG} needs its decimal text (a string) or an integer"
+                    ));
+                }
+            },
+            DOUBLE_TAG => match payload {
+                PhysicalValue::Int(int) => ElementProperty::from(int as f64),
+                PhysicalValue::Float(float) => ElementProperty::from(float),
+                PhysicalValue::String(text) => match text.as_ref() {
+                    "NaN" => ElementProperty::from(f64::NAN),
+                    "Infinity" => ElementProperty::from(f64::INFINITY),
+                    "-Infinity" => ElementProperty::from(f64::NEG_INFINITY),
+                    _ => {
+                        return Err(format!(
+                            "{DOUBLE_TAG}: \"{text}\" is not a number (\"NaN\", \"Infinity\", \"-Infinity\" or a JSON number)"
+                        ));
+                    }
+                },
+                _ => {
+                    return Err(format!(
+                        "{DOUBLE_TAG} needs a number or \"NaN\", \"Infinity\", \"-Infinity\""
+                    ));
+                }
+            },
+            MAP_TAG => {
+                let PhysicalValue::Array(items) = payload else {
+                    return Err(format!("{MAP_TAG} needs a list of keys and values"));
+                };
+                if items.len() % 2 != 0 {
+                    return Err(format!(
+                        "{MAP_TAG} needs a list of keys and values (an even number of items, found {})",
+                        items.len()
+                    ));
+                }
+                let mut map = crate::value::ValueMap::with_capacity(items.len() / 2);
+                let mut items = items.into_iter();
+                while let (Some(key), Some(item)) = (items.next(), items.next()) {
+                    map.insert(lift_tagged::<true>(key)?, lift_tagged::<true>(item)?);
+                }
+                ElementProperty::Map(Box::new(map))
+            }
+            SET_TAG => {
+                return Err(format!(
+                    "{SET_TAG} is reserved and not read yet: send the set as a list"
+                ));
+            }
+            VERTEX_TAG | EDGE_TAG | PATH_TAG | GRAPH_TAG | crate::value::blob::BLOB_TAG => {
+                return Err(format!(
+                    "a {tag} is not a data value and cannot be a parameter (pass an id or a property value instead)"
+                ));
+            }
+            _ => return Ok(Err(payload)),
+        };
+        Ok(Ok(value))
+    }
+
     /// An object carrying `"@type"`: exactly `{"@type": <tag>, "@value": <payload>}`.
-    fn lift_tag(fields: Vec<(Cow<'_, str>, PhysicalValue<'_>)>) -> Result<ElementProperty, String> {
+    fn lift_tag<const API: bool>(
+        fields: Vec<(Cow<'_, str>, PhysicalValue<'_>)>,
+    ) -> Result<ElementProperty, String> {
         let mut tag = None;
         let mut payload = None;
         for (key, field) in fields {
@@ -1220,6 +1542,15 @@ mod serde_glue {
                 }
             }
         }
+        let payload = match (API, &tag, payload) {
+            (true, Some(PhysicalValue::String(name)), Some(payload)) => {
+                match lift_api_tag(name, payload)? {
+                    Ok(value) => return Ok(value),
+                    Err(payload) => Some(payload),
+                }
+            }
+            (_, _, payload) => payload,
+        };
         match (tag, payload) {
             (Some(PhysicalValue::String(tag)), Some(PhysicalValue::String(text)))
                 if tag == UUID_TAG =>
@@ -1231,7 +1562,7 @@ mod serde_glue {
             (Some(PhysicalValue::String(tag)), Some(PhysicalValue::Object(fields)))
                 if tag == OBJECT_TAG =>
             {
-                lift_tagged_entries(fields)
+                lift_tagged_entries::<API>(fields)
             }
             (Some(PhysicalValue::String(tag)), Some(payload))
                 if tag == vector_tagged::VECTOR_TAG =>
@@ -1239,7 +1570,7 @@ mod serde_glue {
                 vector_tagged::from_payload(&payload).map(ElementProperty::Vector)
             }
             (Some(PhysicalValue::String(tag)), Some(payload))
-                if tag == crate::value::blob::BLOB_TAG =>
+                if !API && tag == crate::value::blob::BLOB_TAG =>
             {
                 crate::value::blob::from_payload(&payload)
                     .map(|blob| ElementProperty::Blob(Box::new(blob)))
@@ -1253,6 +1584,9 @@ mod serde_glue {
                     None => Err(format!("unknown type tag \"{tag}\"")),
                 }
             }
+            (Some(PhysicalValue::String(tag)), Some(_)) if API => Err(format!(
+                "unknown or malformed type tag \"{tag}\" (data values: \"{INT64_TAG}\" with its decimal text, \"{DOUBLE_TAG}\" with a number or \"NaN\"/\"Infinity\"/\"-Infinity\", \"{UUID_TAG}\" with a uuid string, the temporal tags \"gx:OffsetDateTime\", \"gx:ZonedDateTime\", \"gx:OffsetTime\", \"gx:LocalDate\", \"gx:LocalDateTime\", \"gx:LocalTime\", \"gx:Duration\", \"gx:Period\", \"graphersal:Interval\" with their text, \"graphersal:Vector\" with its object, \"{MAP_TAG}\" with a list of keys and values, \"{OBJECT_TAG}\" with an object)"
+            )),
             (Some(PhysicalValue::String(tag)), Some(_)) => Err(format!(
                 "unknown or malformed type tag \"{tag}\" (known: \"{UUID_TAG}\" with a uuid string, \"{OBJECT_TAG}\" with an object, the temporal tags \"gx:OffsetDateTime\", \"gx:ZonedDateTime\", \"gx:OffsetTime\", \"gx:LocalDate\", \"gx:LocalDateTime\", \"gx:LocalTime\", \"gx:Duration\", \"gx:Period\", \"graphersal:Interval\" with their text, \"graphersal:Vector\" and \"graphersal:BlobRef\" with their objects)"
             )),
@@ -1688,5 +2022,58 @@ mod tests {
             encoding_of(&ValueType::Array(Box::new(ValueType::Int64))),
             None
         );
+    }
+
+    /// The typed API writer and the `ChangeSet`'s tagged serde agree on every kind both encode
+    /// (JSON-native values within the safe integer range, uuids, temporal values, vectors, blob
+    /// references, lists, maps with and without an `@type` key): the API encoding extends the
+    /// tagged one, it does not fork it.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn the_typed_api_writer_agrees_with_the_tagged_serde_on_shared_kinds() {
+        use crate::value::temporal::{Temporal, TemporalKind};
+        let blob = crate::value::blob::BlobRef::new(
+            crate::value::blob::BlobHashAlgo::Sha256,
+            &[7; 32],
+            12,
+            34,
+        )
+        .expect("a blob reference");
+        let shared = [
+            ElementProperty::Null,
+            ElementProperty::from(true),
+            ElementProperty::from(-42_i64),
+            ElementProperty::from(MAX_SAFE_INTEGER),
+            ElementProperty::from(-MAX_SAFE_INTEGER),
+            ElementProperty::from(2.5),
+            ElementProperty::from(2.0),
+            ElementProperty::from("quote \" \\ \n \u{1} ü"),
+            uuid_value(),
+            ElementProperty::Temporal(
+                Temporal::parse_as(
+                    TemporalKind::DateTime,
+                    "2024-03-02T10:15:30+01:00[Europe/Berlin]",
+                )
+                .expect("zoned"),
+            ),
+            ElementProperty::Temporal(
+                Temporal::parse_as(TemporalKind::Duration, "P1Y2M").expect("period"),
+            ),
+            ElementProperty::from(crate::value::Vector::from_f32(vec![0.1, -2.5]).expect("vector")),
+            ElementProperty::Blob(Box::new(blob)),
+            ElementProperty::Array(vec![uuid_value(), ElementProperty::from(1_i64)]),
+            object(vec![("a", uuid_value()), ("b", object(vec![]))]),
+            object(vec![
+                ("@type", ElementProperty::from("x")),
+                ("v", uuid_value()),
+            ]),
+        ];
+        for value in shared {
+            let mut typed = String::new();
+            write_api_json(&value, &mut typed).expect("typed");
+            let typed: serde_json::Value = serde_json::from_str(&typed).expect("valid JSON");
+            let tagged = serde_json::to_value(Tagged(&value)).expect("tagged");
+            assert_eq!(typed, tagged, "{value:?}");
+        }
     }
 }

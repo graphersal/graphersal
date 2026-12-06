@@ -1942,6 +1942,11 @@ impl Outcome {
         &self.execution
     }
 
+    /// The results as data (a graph value's: its listing `{vertices, edges}`).
+    pub(crate) fn results(&self) -> &[ElementProperty] {
+        &self.results
+    }
+
     fn failed(terminal: &'static str, error: &Value) -> Self {
         Self {
             ok: false,

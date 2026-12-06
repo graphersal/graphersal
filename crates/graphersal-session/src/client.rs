@@ -29,10 +29,11 @@ use graphersal::prelude::*;
 use graphersal::profile::TraversalMetrics;
 use graphersal::script::rhai::{Dynamic, EvalAltResult};
 use graphersal::script::{
-    RenderedText, ScriptExecution, ScriptGraphTraversalSource, render_scope_options,
-    schema_of_value, write_script_results_json,
+    RenderedText, ScriptExecution, ScriptGraphTraversalSource, TypedValue, ValueEncoding,
+    render_scope_options, schema_of_value, write_script_results_json_with,
 };
 use graphersal::storage::AnyGraph;
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::error::SessionError;
@@ -77,11 +78,16 @@ pub(crate) enum ClientCall<'a> {
 }
 
 /// The parameters of a call as engine values: `params` a JSON object (parameter name ->
-/// value; `null` for none). Typed exactly as the call text types them through Rhai literals
-/// ([`crate::queries::gql_call_text`]): `null` -> null, a boolean, an integer that fits in an
-/// `i64` -> an integer, any other number -> a float, a string -> a string (never sniffed for a
-/// date, uuid, ...), an array -> a list, an object -> a map with its keys in name order. `what`
-/// names the parameters in the error of a non-object, which reads like the call text's.
+/// value; `null` for none), read in the typed API encoding
+/// ([`graphersal::script::ValueEncoding::Typed`]). Plain JSON is typed exactly as the call
+/// text types it through Rhai literals ([`crate::queries::gql_call_text`]): `null` -> null, a
+/// boolean, an integer -> an integer (one beyond the `i64` range is refused, never turned into a
+/// float), any other number -> a float, a string -> a string (never sniffed for a date, uuid,
+/// ...), an array -> a list, an object -> a map with its keys in name order. An object with a
+/// `"@type"` key is a tagged value, read by [`TypedValue`] (`g:Int64`, `g:Double`, `g:UUID`,
+/// the temporal tags, `graphersal:Vector`, `g:Map`, `graphersal:Object`; a vertex, an edge, a
+/// path or an unknown tag is refused). `what` names the parameters in the error of a
+/// non-object, which reads like the call text's.
 pub(crate) fn json_params(
     params: &Value,
     what: &str,
@@ -113,9 +119,10 @@ fn json_value(value: &Value, depth: usize) -> Result<ElementProperty, SessionErr
     Ok(match value {
         Value::Null => ElementProperty::Null,
         Value::Bool(b) => ElementProperty::Boolean(*b),
-        Value::Number(n) => match (n.as_i64(), n.as_f64()) {
-            (Some(int), _) => ElementProperty::from(int),
-            (None, Some(float)) if float.is_finite() => ElementProperty::from(float),
+        Value::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
+            (Some(int), _, _) => ElementProperty::from(int),
+            (None, Some(_), _) => return Err(wide_integer(&n.to_string()).into()),
+            (None, None, Some(float)) if float.is_finite() => ElementProperty::from(float),
             _ => return Err(format!("the number {n} has no Rhai literal").into()),
         },
         Value::String(text) => ElementProperty::String(CompactString::new(text)),
@@ -125,6 +132,10 @@ fn json_value(value: &Value, depth: usize) -> Result<ElementProperty, SessionErr
                 .map(|item| json_value(item, depth + 1))
                 .collect::<Result<_, _>>()?,
         ),
+        // A tagged value of the typed encoding (or a malformed one: refused, never a map).
+        Value::Object(map) if map.contains_key("@type") => TypedValue::deserialize(value)
+            .map_err(|err| format!("a parameter value is not a typed value: {err}"))?
+            .into_value(),
         Value::Object(map) => {
             // A script's map holds its keys in name order.
             let mut entries: Vec<(&String, &Value)> = map.iter().collect();
@@ -139,6 +150,56 @@ fn json_value(value: &Value, depth: usize) -> Result<ElementProperty, SessionErr
             ))
         }
     })
+}
+
+/// The refusal of an integer literal beyond the `i64` range.
+fn wide_integer(literal: &str) -> String {
+    format!(
+        "the integer {literal} is outside the int64 range (-9223372036854775808 to \
+         9223372036854775807): an integer is never turned into a float; send a float with a \
+         fraction or an exponent, or a string"
+    )
+}
+
+/// Refuses a JSON text holding an integer literal (no fraction, no exponent) beyond the `i64`
+/// range anywhere outside a string: a JSON parser without arbitrary precision reads such a
+/// literal as a float, so the typed encoding's rule "an integer is never turned into a float"
+/// ([`graphersal::script::TypedValue`]) is checked on the text, before it is parsed. A host
+/// calls it on the request body of a public query endpoint (`POST /api/v1/gql`, `/gremlin`,
+/// `/query`) and the WebAssembly engine on its arguments. Linear, no allocation; a malformed
+/// text is left to the parser.
+pub fn check_integer_literals(text: &str) -> Result<(), SessionError> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                // Skip the string, escapes included.
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    i += if bytes[i] == b'\\' { 2 } else { 1 };
+                }
+                i += 1;
+            }
+            b'-' | b'0'..=b'9' => {
+                let start = i;
+                i += 1;
+                let mut integer = true;
+                while i < bytes.len()
+                    && matches!(bytes[i], b'0'..=b'9' | b'.' | b'e' | b'E' | b'+' | b'-')
+                {
+                    integer &= bytes[i].is_ascii_digit();
+                    i += 1;
+                }
+                let literal = &text[start..i];
+                if integer && literal.parse::<i64>().is_err() && literal != "-" {
+                    return Err(wide_integer(literal).into());
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    Ok(())
 }
 
 /// `{"data": .., "schema": .., "definitions": ..}` of an answer.
@@ -459,7 +520,7 @@ impl Session {
             || value.is::<RenderedText>()
             || (value.is_map() && schema_of_value(&value).is_some())
         {
-            return Some(self.classified(value, options, render, failed));
+            return Some(self.classified(value, graph_value, options, render, failed));
         }
         let value = match value.try_cast_result::<ScriptGraphTraversalSource>() {
             Ok(mut traversal) => {
@@ -487,9 +548,10 @@ impl Session {
         };
         let mut body = String::from("{\"ok\":true,\"results\":");
         Some(
-            match write_script_results_json(
+            match write_script_results_json_with(
                 &value,
                 self.presets().limits.max_value_depth,
+                ValueEncoding::Typed,
                 &mut body,
             ) {
                 Ok(()) => Outcome::Ok {
@@ -502,15 +564,41 @@ impl Session {
     }
 
     /// The outcome of a value only the playground's classification knows (`outcome_of`): its
-    /// `execution` part's results or error.
+    /// `execution` part's results or error. A graph value (`graph_value`) is the one result
+    /// `graphersal:Graph` of the typed encoding (its listing `{vertices, edges}` typed); the
+    /// other results (a profile, a schema document, a visualizer's text) are JSON documents and
+    /// taken as they are.
     fn classified(
         &self,
         value: Dynamic,
+        graph_value: bool,
         options: &RunOptions,
         render: &graphersal::exec::RenderOptions,
         failed: impl FnOnce() -> String,
     ) -> Outcome {
         let classified = self.classify(value, None, options, render);
+        if graph_value && classified.is_ok() {
+            let mut body = String::from("{\"ok\":true,\"results\":[");
+            for (index, listing) in classified.results().iter().enumerate() {
+                if index > 0 {
+                    body.push(',');
+                }
+                // The tag of a graph value in the typed encoding (the engine writes the same
+                // for a graph value among an execution's results).
+                body.push_str("{\"@type\":\"graphersal:Graph\",\"@value\":");
+                if let Err(err) =
+                    graphersal::script::write_value_json(listing, ValueEncoding::Typed, &mut body)
+                {
+                    return Outcome::failed_with(&format_diagnostic(&err));
+                }
+                body.push('}');
+            }
+            body.push(']');
+            return Outcome::Ok {
+                body,
+                profile: None,
+            };
+        }
         let mut execution: Value = match serde_json::from_str(classified.execution()) {
             Ok(execution) => execution,
             Err(err) => return Outcome::failed_with(&format!("malformed engine answer: {err}")),
@@ -548,10 +636,81 @@ fn execution_outcome(mut exec: ScriptExecution, failed: impl FnOnce() -> String)
         return Outcome::Failed { error, profile };
     }
     let mut body = String::from("{\"ok\":true,\"results\":");
-    match exec.write_results_json(&mut body) {
+    match exec.write_results_json_with(&mut body, ValueEncoding::Typed) {
         Ok(()) => Outcome::Ok { body, profile },
         // The values the execution reported cannot be written: the run's answer is that error,
         // never an empty result list.
         Err(err) => Outcome::failed_with(&err.to_string()),
+    }
+}
+
+/// The answer `answer` of the client path with its `results` turned back into plain value JSON
+/// ([`untyped`]): what the differential tests compare with the call text's answer, which the
+/// playground's `/execute` path writes untyped.
+#[cfg(test)]
+pub(crate) fn untyped_answer(mut answer: Value) -> Value {
+    if let Some(results) = answer.get_mut("results") {
+        *results = untyped(results.take());
+    }
+    answer
+}
+
+/// A value of the typed API encoding as plain value JSON (`graphersal::script::ValueEncoding`):
+/// a vertex or an edge as untyped GraphSON (`inV`/`outV`, `labels` only beside a second label),
+/// a path as its objects, a uuid or temporal value as its text, an `g:Int64` as the number, a
+/// vector as its values, `graphersal:Object`/`graphersal:Graph` as their payload; `g:Double`,
+/// `g:Map` (its entries plain) and `graphersal:BlobRef` stay tagged, as in value JSON.
+#[cfg(test)]
+pub(crate) fn untyped(value: Value) -> Value {
+    use serde_json::{Map, json};
+    match value {
+        Value::Array(items) => Value::Array(items.into_iter().map(untyped).collect()),
+        Value::Object(map) if map.contains_key("@type") => {
+            let tag = map["@type"].as_str().unwrap_or_default().to_string();
+            let payload = map.get("@value").cloned().unwrap_or(Value::Null);
+            match tag.as_str() {
+                "g:Int64" => {
+                    let text = payload.as_str().expect("g:Int64 holds its text");
+                    json!(text.parse::<i64>().expect("an int64"))
+                }
+                "g:Double" | "graphersal:BlobRef" => Value::Object(map),
+                "g:Map" => {
+                    json!({"@type": "g:Map", "@value": untyped(payload)})
+                }
+                "graphersal:Object" | "graphersal:Graph" => untyped(payload),
+                "g:Path" => untyped(payload["objects"].clone()),
+                "g:Vertex" => {
+                    let mut out = Map::new();
+                    out.insert("id".into(), payload["id"].clone());
+                    out.insert("label".into(), payload["label"].clone());
+                    let labels = payload["labels"].as_array().cloned().unwrap_or_default();
+                    if labels.len() > 1 {
+                        out.insert("labels".into(), Value::Array(labels));
+                    }
+                    out.insert("properties".into(), untyped(payload["properties"].clone()));
+                    Value::Object(out)
+                }
+                "g:Edge" => json!({
+                    "id": payload["id"],
+                    "label": payload["label"],
+                    "inVLabel": payload["in_v_label"],
+                    "outVLabel": payload["out_v_label"],
+                    "inV": payload["in_v"],
+                    "outV": payload["out_v"],
+                    "properties": untyped(payload["properties"].clone()),
+                }),
+                // A uuid, a temporal value, a vector: read back exactly, written plain.
+                _ => {
+                    let value = TypedValue::deserialize(&Value::Object(map))
+                        .expect("a data tag of the typed encoding")
+                        .into_value();
+                    serde_json::to_value(&value).expect("plain value JSON")
+                }
+            }
+        }
+        Value::Object(map) => {
+            Value::Object(map.into_iter().map(|(k, v)| (k, untyped(v))).collect())
+        }
+        other => other,
     }
 }
