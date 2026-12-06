@@ -7,7 +7,7 @@
 // day up in a Map, it never scans the entries.
 //
 // Times are the engine's microseconds since the epoch (`GET /api/store`: a mark's `time`, a
-// snapshot's `lastCommitAt`, the time of the commit it holds, or `createdAt` for a snapshot of a
+// snapshot's `last_commit_at`, the time of the commit it holds, or `created_at` for a snapshot of a
 // state without a commit). The local day comes from an offset function (minutes east of UTC at a
 // given instant; default: this browser's time zone), so tests pin a zone.
 
@@ -45,6 +45,18 @@ export function parseDayKey(key) {
 }
 
 /**
+ * A Store instant as microseconds since the epoch: the engine sends an RFC 3339 UTC string
+ * (`2026-10-08T02:43:00.5Z`) or `null` for none; a number is taken as microseconds already.
+ * `0` for anything else.
+ */
+export function instantMicros(value) {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value !== 'string') return 0;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms * 1000 : 0;
+}
+
+/**
  * The local calendar fields of a time in microseconds: `{key, year, month, day, hh, mm, ss}`,
  * `null` for a missing time (0 or below: the engine's "no commit yet").
  */
@@ -69,13 +81,14 @@ export function clockText(parts) {
 
 /** A snapshot's time: the commit it holds, else when it was written. */
 function snapshotTime(s) {
-  return Number(s.lastCommitAt) > 0 ? Number(s.lastCommitAt) : Number(s.createdAt) || 0;
+  const last = instantMicros(s.last_commit_at);
+  return last > 0 ? last : instantMicros(s.created_at);
 }
 
 /**
  * The snapshots and marks of a store answer as one list of entries, newest first (commit, then
  * time; a snapshot before a mark at the same commit and time): `{kind: 'snapshot'|'mark', id,
- * commitSeq, time, name, parts, clock, raw}`. `id` is unique (`s:<commit>`, `m:<name>`).
+ * commit_seq, time, name, parts, clock, raw}`. `id` is unique (`s:<commit>`, `m:<name>`).
  */
 export function historyEntries(store, offset = localOffset) {
   const out = [];
@@ -83,15 +96,15 @@ export function historyEntries(store, offset = localOffset) {
     const time = snapshotTime(s);
     const parts = localParts(time, offset);
     out.push({
-      kind: 'snapshot', id: `s:${s.commitSeq}`, commitSeq: Number(s.commitSeq), time,
+      kind: 'snapshot', id: `s:${s.commit_seq}`, commit_seq: Number(s.commit_seq), time,
       name: s.name || '', parts, clock: clockText(parts), raw: s,
     });
   }
   for (const m of (store && store.marks) || []) {
-    const time = Number(m.time) || 0;
+    const time = instantMicros(m.time);
     const parts = localParts(time, offset);
     out.push({
-      kind: 'mark', id: `m:${m.name}`, commitSeq: Number(m.commitSeq), time,
+      kind: 'mark', id: `m:${m.name}`, commit_seq: Number(m.commit_seq), time,
       name: String(m.name), parts, clock: clockText(parts), raw: m,
     });
   }
@@ -100,7 +113,7 @@ export function historyEntries(store, offset = localOffset) {
 }
 
 function newestFirst(a, b) {
-  return (b.commitSeq - a.commitSeq) || (b.time - a.time)
+  return (b.commit_seq - a.commit_seq) || (b.time - a.time)
     || (a.kind === b.kind ? 0 : (a.kind === 'snapshot' ? -1 : 1))
     || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 }
@@ -110,8 +123,8 @@ function newestFirst(a, b) {
  * are in all.
  */
 export function recentHistory(store, n = RECENT_COUNT) {
-  const byCommit = (a, b) => (Number(b.commitSeq) - Number(a.commitSeq))
-    || ((Number(b.time ?? b.lastCommitAt) || 0) - (Number(a.time ?? a.lastCommitAt) || 0));
+  const byCommit = (a, b) => (Number(b.commit_seq) - Number(a.commit_seq))
+    || (instantMicros(b.time ?? b.last_commit_at) - instantMicros(a.time ?? a.last_commit_at));
   const snapshots = ((store && store.snapshots) || []).slice().sort(byCommit);
   const marks = ((store && store.marks) || []).slice().sort(byCommit);
   return {
@@ -133,7 +146,7 @@ export function filterEntries(entries, { text = '', kinds = { snapshot: true, ma
   return entries.filter((e) => {
     if (!kinds[e.kind]) return false;
     if (!q) return true;
-    if (commit !== null && e.commitSeq === commit) return true;
+    if (commit !== null && e.commit_seq === commit) return true;
     return e.name.toLowerCase().includes(q);
   });
 }
@@ -169,8 +182,8 @@ export function historyIndex(entries) {
   }
   for (const day of days.values()) {
     // Within a day the newest time first (the commit order may differ after a rollback).
-    day.marks.sort((a, b) => b.time - a.time || b.commitSeq - a.commitSeq);
-    day.snapshots.sort((a, b) => b.time - a.time || b.commitSeq - a.commitSeq);
+    day.marks.sort((a, b) => b.time - a.time || b.commit_seq - a.commit_seq);
+    day.snapshots.sort((a, b) => b.time - a.time || b.commit_seq - a.commit_seq);
     if (day.marks.length > max.mark) max.mark = day.marks.length;
     if (day.snapshots.length > max.snapshot) max.snapshot = day.snapshots.length;
     if (day.total > max.total) max.total = day.total;

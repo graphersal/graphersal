@@ -2301,7 +2301,7 @@
           "Store"
         ],
         "summary": "Store info without the sizes",
-        "description": "The Store menu's first call: `{store: null}` without a store, else the answer of `GET /api/v1/store` with `compaction`, `compactionError`, `storeBytes`, `storeBytesText`, `graphBytes` and `graphBytesText` null and `detailsPending: true`. Reads no WAL, no attic WAL, no blob, walks no graph: its cost does not grow with the history.",
+        "description": "The Store menu's first call: `{store: null}` without a store, else the answer of `GET /api/v1/store` with `compaction`, `compaction_error`, `store_bytes`, `store_bytes_text`, `graph_bytes` and `graph_bytes_text` null and `details_pending: true`. Reads no WAL, no attic WAL, no blob, walks no graph: its cost does not grow with the history.",
         "operationId": "getApiV1StoreSummary",
         "responses": {
           "200": {
@@ -2321,7 +2321,7 @@
           "Store"
         ],
         "summary": "Store sizes and compaction advice",
-        "description": "The Store menu's second call: `{details: {commitSeq, compaction, compactionError, storeBytes, storeBytesText, graphBytes, graphBytesText}}`, the keys `GET /api/v1/store/summary` leaves null.",
+        "description": "The Store menu's second call: `{details: {commit_seq, compaction, compaction_error, store_bytes, store_bytes_text, graph_bytes, graph_bytes_text}}`, the keys `GET /api/v1/store/summary` leaves null.",
         "operationId": "getApiV1StoreDetails",
         "responses": {
           "200": {
@@ -2972,7 +2972,7 @@
           "Store"
         ],
         "summary": "Compact",
-        "description": "Prunes and compacts the store; 409 with `marksUnreachable` when a prune would lose marks and `dropMarks` is not true.",
+        "description": "Prunes and compacts the store; 409 with `marks_unreachable` when a prune would lose marks and `drop_marks` is not true.",
         "operationId": "postApiV1StoreCompact",
         "requestBody": {
           "required": true,
@@ -2981,7 +2981,7 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "dropMarks": {
+                  "drop_marks": {
                     "type": "boolean"
                   }
                 }

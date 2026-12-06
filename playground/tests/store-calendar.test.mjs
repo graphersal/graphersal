@@ -20,16 +20,16 @@ const NEW_YORK = () => -240; // -04:00
 const us = (iso) => Date.parse(iso) * 1000;
 
 const STORE = {
-  commitSeq: 9,
+  commit_seq: 9,
   snapshots: [
-    { commitSeq: 0, lastCommitAt: 0, createdAt: us('2026-10-01T10:00:00Z'), vertexCount: 6, edgeCount: 6 },
-    { commitSeq: 4, name: 'nightly', lastCommitAt: us('2026-10-07T23:30:00Z'), createdAt: us('2026-10-07T23:31:00Z') },
-    { commitSeq: 8, lastCommitAt: us('2026-10-08T09:00:00Z'), createdAt: us('2026-10-08T09:00:01Z') },
+    { commit_seq: 0, last_commit_at: null, created_at: '2026-10-01T10:00:00Z', vertex_count: 6, edge_count: 6 },
+    { commit_seq: 4, name: 'nightly', last_commit_at: '2026-10-07T23:30:00Z', created_at: '2026-10-07T23:31:00Z' },
+    { commit_seq: 8, last_commit_at: '2026-10-08T09:00:00Z', created_at: '2026-10-08T09:00:01Z' },
   ],
   marks: [
-    { name: 'before-import', commitSeq: 2, time: us('2026-10-07T22:10:00Z') },
-    { name: 'after-import', commitSeq: 8, time: us('2026-10-08T09:00:00Z') },
-    { name: 'old', commitSeq: 0, time: 0 },
+    { name: 'before-import', commit_seq: 2, time: '2026-10-07T22:10:00Z' },
+    { name: 'after-import', commit_seq: 8, time: '2026-10-08T09:00:00Z' },
+    { name: 'old', commit_seq: 0, time: null },
   ],
 };
 
@@ -66,7 +66,7 @@ test('historyIndex groups by local day once; undated apart; newest/oldest and ma
   assert.deepEqual([...utc.days.keys()].sort(), ['2026-10-01', '2026-10-07', '2026-10-08']);
   const d7 = utc.days.get('2026-10-07');
   assert.deepEqual(d7.marks.map((m) => m.name), ['before-import']);
-  assert.deepEqual(d7.snapshots.map((s) => s.commitSeq), [4]);
+  assert.deepEqual(d7.snapshots.map((s) => s.commit_seq), [4]);
   assert.equal(d7.total, 2);
   assert.equal(utc.undated.length, 1);
   assert.equal(utc.newest, '2026-10-08');
@@ -88,7 +88,7 @@ test('historyIndex groups by local day once; undated apart; newest/oldest and ma
 
 test('recentHistory: the newest few of each kind and whether there are more', () => {
   const r = recentHistory(STORE, 2);
-  assert.deepEqual(r.snapshots.map((s) => s.commitSeq), [8, 4]);
+  assert.deepEqual(r.snapshots.map((s) => s.commit_seq), [8, 4]);
   assert.deepEqual(r.marks.map((m) => m.name), ['after-import', 'before-import']);
   assert.equal(r.snapshotCount, 3);
   assert.equal(r.markCount, 3);
@@ -98,8 +98,8 @@ test('recentHistory: the newest few of each kind and whether there are more', ()
   assert.equal(all.more, false);
   assert.equal(all.snapshots.length, 3);
   // Unsorted input is sorted (newest commit first).
-  const shuffled = recentHistory({ snapshots: [{ commitSeq: 3 }, { commitSeq: 9 }, { commitSeq: 1 }], marks: [] }, 2);
-  assert.deepEqual(shuffled.snapshots.map((s) => s.commitSeq), [9, 3]);
+  const shuffled = recentHistory({ snapshots: [{ commit_seq: 3 }, { commit_seq: 9 }, { commit_seq: 1 }], marks: [] }, 2);
+  assert.deepEqual(shuffled.snapshots.map((s) => s.commit_seq), [9, 3]);
   assert.deepEqual(recentHistory(null).marks, []);
 });
 
@@ -158,8 +158,8 @@ test('keyboard moves: days across months and years, months keeping the day', () 
 test('today, years and month totals for the selectors', () => {
   assert.equal(todayKey(Date.parse('2026-10-10T23:30:00Z'), BERLIN_SUMMER), '2026-10-11');
   const idx = historyIndex(historyEntries({
-    snapshots: [{ commitSeq: 1, lastCommitAt: us('2023-03-02T12:00:00Z') }],
-    marks: [{ name: 'a', commitSeq: 2, time: us('2026-10-08T12:00:00Z') }, { name: 'b', commitSeq: 3, time: us('2026-10-09T12:00:00Z') }],
+    snapshots: [{ commit_seq: 1, last_commit_at: '2023-03-02T12:00:00Z' }],
+    marks: [{ name: 'a', commit_seq: 2, time: '2026-10-08T12:00:00Z' }, { name: 'b', commit_seq: 3, time: '2026-10-09T12:00:00Z' }],
   }, UTC));
   assert.deepEqual(yearRange(idx, '2026-10-10'), [2026, 2025, 2024, 2023]);
   assert.deepEqual(yearRange(historyIndex([]), '2026-10-10'), [2026]);
@@ -182,9 +182,9 @@ test('a large history: 20 000 snapshots and 5 000 marks are grouped once, quickl
   const start = us('2020-01-01T00:00:00Z');
   const hour = 3600 * 1e6;
   const store = {
-    commitSeq: 30000,
-    snapshots: Array.from({ length: 20000 }, (_, i) => ({ commitSeq: i, lastCommitAt: start + i * hour })),
-    marks: Array.from({ length: 5000 }, (_, i) => ({ name: `m${i}`, commitSeq: i * 4, time: start + i * 4 * hour })),
+    commit_seq: 30000,
+    snapshots: Array.from({ length: 20000 }, (_, i) => ({ commit_seq: i, last_commit_at: new Date((start + i * hour) / 1000).toISOString() })),
+    marks: Array.from({ length: 5000 }, (_, i) => ({ name: `m${i}`, commit_seq: i * 4, time: new Date((start + i * 4 * hour) / 1000).toISOString() })),
   };
   const t0 = performance.now();
   const idx = historyIndex(historyEntries(store, UTC));
@@ -197,26 +197,26 @@ test('a large history: 20 000 snapshots and 5 000 marks are grouped once, quickl
   assert.equal(idx.max.total, 30);
   // A time bound depends on the runner's CPU: not checked on CI (`CI` set), as in the Rust tests.
   if (!onCi) assert.ok(ms < 1000, `grouping took ${ms} ms`);
-  assert.equal(recentHistory(store).snapshots[0].commitSeq, 19999);
+  assert.equal(recentHistory(store).snapshots[0].commit_seq, 19999);
 });
 
 test('actionDisabled: locked disables all; rollback not at or after the store commit, not in maintenance', () => {
-  const store = { commitSeq: 5 };
+  const store = { commit_seq: 5 };
   assert.equal(actionDisabled(store, 'view', 9, false), false);
   assert.equal(actionDisabled(store, 'view', 1, true), true);
   assert.equal(actionDisabled(store, 'rollback', 4, false), false);
   assert.equal(actionDisabled(store, 'rollback', 5, false), true);
-  assert.equal(actionDisabled({ commitSeq: 5, maintenance: {} }, 'rollback', 1, false), true);
+  assert.equal(actionDisabled({ commit_seq: 5, maintenance: {} }, 'rollback', 1, false), true);
   assert.equal(actionDisabled(store, 'fork', 5, false), false);
 });
 
 test('actionDisabled: Compact is enabled whatever the advice, not while locked, viewing, damaged or on a backup', () => {
-  const store = { commitSeq: 5, compaction: { recommended: false, reason: 'small' } };
+  const store = { commit_seq: 5, compaction: { recommended: false, reason: 'small' } };
   assert.equal(actionDisabled(store, 'compact', null, false), false);
   assert.equal(actionDisabled(store, 'compact', null, true), true);
   assert.equal(actionDisabled(store, 'compact', null, false, true), true);
   assert.equal(actionDisabled({ ...store, maintenance: {} }, 'compact', null, false), true);
-  assert.equal(actionDisabled({ ...store, backup: { commitSeq: 5 } }, 'compact', null, false), true);
-  assert.equal(actionDisabled({ ...store, frozenByDamage: true }, 'compact', null, false), true);
+  assert.equal(actionDisabled({ ...store, backup: { commit_seq: 5 } }, 'compact', null, false), true);
+  assert.equal(actionDisabled({ ...store, frozen_by_damage: true }, 'compact', null, false), true);
   assert.equal(actionDisabled(null, 'compact', null, false), true);
 });

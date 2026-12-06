@@ -374,9 +374,9 @@ Compact never loses a mark without a question. The Disk space block's model
 marks that would become unreachable (`pruneMarksUnreachable`), recommended or not: the question
 lists them by name and says they cannot be opened, forked or rolled back to afterwards (only from
 a backup that holds older snapshots). Without affected marks it asks only when compaction is not
-recommended. After the confirmation the request carries `{"dropMarks": true}`
-(`engine.compactStore({dropMarks})`); without it the session refuses such a Compact (409 with
-`marksUnreachable` on the dev server, an error in the WebAssembly playground), so when the
+recommended. After the confirmation the request carries `{"drop_marks": true}`
+(`engine.compactStore({drop_marks})`); without it the session refuses such a Compact (409 with
+`marks_unreachable` on the dev server, an error in the WebAssembly playground), so when the
 advice named no mark, a mark that became affected meanwhile is not dropped either: the toast
 names it and the next Compact asks.
 

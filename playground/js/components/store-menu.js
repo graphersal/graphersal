@@ -31,7 +31,7 @@ import { layerActions } from '../layer-diff.js';
 import {
   EXPLAIN, actionsFor, commitTarget, markTarget, parseCommit, parseTime, atticRows, viewBanner,
   storeWhere, databaseRows, backupBanner, compactionModel, actionDisabled, storeTask, taskButton,
-  waitTitle, storeButtonText, modelRows, modelsNote, offersWithoutModels, snapshotFileName,
+  waitTitle, storeButtonText, modelRows, models_note, offersWithoutModels, snapshotFileName,
   withStoreDetails, pendingText,
 } from '../store-model.js';
 import { recentHistory } from '../store-calendar.js';
@@ -72,7 +72,7 @@ export const StoreMenu = {
       } finally {
         refreshing.value = false;
       }
-      if (split && info.value && info.value.detailsPending) {
+      if (split && info.value && info.value.details_pending) {
         try {
           const details = await engine.storeDetails();
           if (own === refreshes) info.value = withStoreDetails(info.value, details);
@@ -86,7 +86,7 @@ export const StoreMenu = {
 
     const menu = ref(null);
     const openMenu = () => menu.value && !menu.value.open && menu.value.show();
-    const damaged = () => !!(info.value && (info.value.maintenance || (info.value.damageFound && info.value.damageFound.length)));
+    const damaged = () => !!(info.value && (info.value.maintenance || (info.value.damage_found && info.value.damage_found.length)));
 
     /**
      * Runs the store action `id` (a key of `STORE_TASKS`) through `runStoreTask`: its item and
@@ -115,7 +115,7 @@ export const StoreMenu = {
     const checkpoint = () => act('checkpoint', async () => {
       const s = await state.engine.checkpoint(checkpointName.value.trim());
       checkpointName.value = '';
-      return `Snapshot at commit ${s.commitSeq}${s.name ? ` ("${s.name}")` : ''}: ${formatCount(s.vertexCount)} V · ${formatCount(s.edgeCount)} E.`;
+      return `Snapshot at commit ${s.commit_seq}${s.name ? ` ("${s.name}")` : ''}: ${formatCount(s.vertex_count)} V · ${formatCount(s.edge_count)} E.`;
     });
 
     const mark = () => act('mark', async () => {
@@ -123,19 +123,19 @@ export const StoreMenu = {
       if (!name) throw new Error('give the mark a name');
       const m = await state.engine.mark(name);
       markName.value = '';
-      return `Mark "${m.name}" at commit ${m.commitSeq}.`;
+      return `Mark "${m.name}" at commit ${m.commit_seq}.`;
     });
 
     const backupDir = ref('');
     const backupFull = ref(false);
     const canBackup = computed(() => !!(state.engine && state.engine.backupStore));
-    const backup = (fromMemory) => act(fromMemory ? 'backupFromMemory' : 'backup', async () => {
-      const body = { full: backupFull.value, from_memory: !!fromMemory };
+    const backup = (from_memory) => act(from_memory ? 'backup_from_memory' : 'backup', async () => {
+      const body = { full: backupFull.value, from_memory: !!from_memory };
       if (backupDir.value.trim()) body.dir = backupDir.value.trim();
       const { backup: b } = await state.engine.backupStore(body);
-      const kind = b.fromMemory ? 'from memory' : (b.incremental ? 'incremental' : 'full');
+      const kind = b.from_memory ? 'from memory' : (b.incremental ? 'incremental' : 'full');
       const warn = b.warnings && b.warnings.length ? ` Warning: ${b.warnings.join('; ')}` : '';
-      return `Backup (${kind}) up to commit ${b.commitSeq} in ${b.dir}: ${b.bytesText}, every checksum read back.${warn} Restore it with: ${b.restore}`;
+      return `Backup (${kind}) up to commit ${b.commit_seq} in ${b.dir}: ${b.bytes_text}, every checksum read back.${warn} Restore it with: ${b.restore}`;
     });
 
     const verify = () => act('verify', async () => {
@@ -147,7 +147,7 @@ export const StoreMenu = {
         err.storeProblems = true;
         throw err;
       }
-      return `Verified: no damage (${v.snapshotsChecked} snapshot(s), ${v.recordsChecked} WAL record(s) checked).`;
+      return `Verified: no damage (${v.snapshots_checked} snapshot(s), ${v.records_checked} WAL record(s) checked).`;
     });
 
     const compaction = computed(() => compactionModel(info.value));
@@ -162,13 +162,13 @@ export const StoreMenu = {
       act('compact', () => compactNow(model));
     };
     const compactNow = async (model) => {
-      const { compact: c } = await state.engine.compactStore({ dropMarks: !!(model && model.dropMarks) });
-      const lost = c.marksUnreachable && c.marksUnreachable.length
-        ? `; the mark(s) ${c.marksUnreachable.join(', ')} are no longer reachable`
+      const { compact: c } = await state.engine.compactStore({ drop_marks: !!(model && model.drop_marks) });
+      const lost = c.marks_unreachable && c.marks_unreachable.length
+        ? `; the mark(s) ${c.marks_unreachable.join(', ')} are no longer reachable`
         : '';
-      const pruned = `pruned ${c.snapshotsRemoved.length} snapshot(s) and ${c.segmentsRemoved.length} WAL segment(s)${lost}`;
+      const pruned = `pruned ${c.snapshots_removed.length} snapshot(s) and ${c.segments_removed.length} WAL segment(s)${lost}`;
       return c.compacted
-        ? `Compacted: ${pruned}; the file gave back ${c.bytesFreedText}.`
+        ? `Compacted: ${pruned}; the file gave back ${c.bytes_freed_text}.`
         : `Compacted: ${pruned}.`;
     };
 
@@ -185,7 +185,7 @@ export const StoreMenu = {
     }
 
     function goToCommit() {
-      const parsed = parseCommit(goCommit.value, info.value ? info.value.commitSeq : undefined);
+      const parsed = parseCommit(goCommit.value, info.value ? info.value.commit_seq : undefined);
       goError.value = parsed.error || '';
       if (parsed.target && dialog.value) dialog.value.open('target', { target: parsed.target });
     }
@@ -206,13 +206,13 @@ export const StoreMenu = {
     const attic = computed(() => atticRows(info.value));
     const restore = (row) => act('restore', async () => {
       const res = await restoreAtticEntry(row.id);
-      return res ? `Restored: the store is at commit ${res.restored.commitSeq} again.` : '';
+      return res ? `Restored: the store is at commit ${res.restored.commit_seq} again.` : '';
     }, row.id);
     const atticDialog = (mode, row) => dialog.value && dialog.value.open(mode, { entry: row });
 
     const databases = computed(() => databaseRows(info.value));
     const models = computed(() => modelRows(info.value));
-    const noDefaultNote = computed(() => modelsNote(info.value));
+    const noDefaultNote = computed(() => models_note(info.value));
     const withoutModels = computed(() => offersWithoutModels(info.value));
     const switchTo = (row) => act('switch', async () => {
       const res = await switchDatabase(row.id);
@@ -260,7 +260,7 @@ export const StoreMenu = {
       memory, calendar, recent, openCalendar, actionDisabled,
       actions: computed(() => actionsFor(memory.value, !!(info.value && info.value.backup))),
       backupBanner,
-      bytesText: formatBytes, pendingText,
+      bytes_text: formatBytes, pendingText,
       snapshotUrl: (commit, withModels = true) => (state.engine.snapshotUrl ? state.engine.snapshotUrl(commit, withModels) : null),
       downloadSnapshot: (commit, withModels = true) => downloadStoredSnapshot(commit, withModels),
       models, noDefaultNote, withoutModels, snapshotFileName,
@@ -280,13 +280,13 @@ export const StoreMenu = {
     <div v-if="error" class="menu-item" style="cursor:default;color:var(--danger)">{{ error }}</div>
     <template v-if="info">
       <div class="menu-item store-block">
-        <div>{{ info.backup ? 'Backup at commit' : 'Live graph at commit' }} <b>{{ info.commitSeq }}</b> · last commit {{ info.lastCommitText }}</div>
-        <div v-if="memory"><small>store {{ pendingText(info, info.storeBytesText) }} in memory · graph {{ pendingText(info, info.graphBytesText) }} · {{ info.snapshots.length }} snapshot(s), WAL {{ bytesText(info.walBytes) }}</small></div>
-        <div v-else><small>WAL: {{ info.walSegments }} segment(s), {{ bytesText(info.walBytes) }} · store {{ pendingText(info, info.storeBytesText) }} on disk · graph {{ info.graphId }}</small></div>
-        <div v-if="info.definitions !== undefined"><small>catalog: {{ catalogCountsText(info.definitionsByKind, info.definitions) }}</small></div>
+        <div>{{ info.backup ? 'Backup at commit' : 'Live graph at commit' }} <b>{{ info.commit_seq }}</b> · last commit {{ info.last_commit_text }}</div>
+        <div v-if="memory"><small>store {{ pendingText(info, info.store_bytes_text) }} in memory · graph {{ pendingText(info, info.graph_bytes_text) }} · {{ info.snapshots.length }} snapshot(s), WAL {{ bytes_text(info.wal_bytes) }}</small></div>
+        <div v-else><small>WAL: {{ info.wal_segments }} segment(s), {{ bytes_text(info.wal_bytes) }} · store {{ pendingText(info, info.store_bytes_text) }} on disk · graph {{ info.graph_id }}</small></div>
+        <div v-if="info.definitions !== undefined"><small>catalog: {{ catalogCountsText(info.definitions_by_kind, info.definitions) }}</small></div>
         <div :class="{ 'store-volatile': memory }"><small>{{ storeWhere(info) }}</small></div>
-        <div v-if="info.damagePolicy"><small title="Fixed when the store was created; forks, backups and repairs carry it">created {{ info.createdText }} · on damage: <b>{{ info.damagePolicy }}</b> ({{ info.damagePolicy === 'continue' ? 'keeps committing and reports it' : 'turns read-only' }}; fixed at creation)</small></div>
-        <div v-if="info.lastAutoCheckpointError" style="color:var(--danger)"><small>The automatic checkpoint failed: {{ info.lastAutoCheckpointError }}</small></div>
+        <div v-if="info.damage_policy"><small title="Fixed when the store was created; forks, backups and repairs carry it">created {{ info.created_text }} · on damage: <b>{{ info.damage_policy }}</b> ({{ info.damage_policy === 'continue' ? 'keeps committing and reports it' : 'turns read-only' }}; fixed at creation)</small></div>
+        <div v-if="info.last_auto_checkpoint_error" style="color:var(--danger)"><small>The automatic checkpoint failed: {{ info.last_auto_checkpoint_error }}</small></div>
       </div>
       <div v-if="state.storeView" class="menu-item store-block store-viewing">
         <div><b>{{ viewBanner(state.storeView) }}</b></div>
@@ -303,20 +303,20 @@ export const StoreMenu = {
             : 'The files on disk are intact. Close and reopen the store (restart the server): the open completes or undoes the change.' }}</small></div>
         </div>
       </template>
-      <template v-if="info.damageFound && info.damageFound.length && !info.maintenance">
+      <template v-if="info.damage_found && info.damage_found.length && !info.maintenance">
         <div class="menu-sep"></div>
-        <div class="menu-title" style="color:var(--danger)">{{ info.frozenByDamage ? 'Damage found: read-only' : 'Damage found on disk' }}</div>
+        <div class="menu-title" style="color:var(--danger)">{{ info.frozen_by_damage ? 'Damage found: read-only' : 'Damage found on disk' }}</div>
         <div class="menu-item store-block">
-          <div><small>{{ info.damageText }}</small></div>
-          <template v-for="(f, i) in info.damageFound" :key="i">
+          <div><small>{{ info.damage_text }}</small></div>
+          <template v-for="(f, i) in info.damage_found" :key="i">
             <div v-for="(p, j) in f.problems.slice(0, 5)" :key="i + '-' + j" style="margin-top:4px">
-              <small style="color:var(--danger)"><b>{{ f.foundBy }}</b> {{ p.path }}{{ p.offset !== null && p.offset !== undefined ? ' at byte ' + p.offset : '' }}: {{ p.reason }}</small>
+              <small style="color:var(--danger)"><b>{{ f.found_by }}</b> {{ p.path }}{{ p.offset !== null && p.offset !== undefined ? ' at byte ' + p.offset : '' }}: {{ p.reason }}</small>
             </div>
           </template>
-          <div v-if="info.backupFromMemory && canBackup && !memory" class="store-actions" style="margin-top:6px">
+          <div v-if="info.backup_from_memory && canBackup && !memory" class="store-actions" style="margin-top:6px">
             <input class="input" v-model="backupDir" placeholder="new directory (default: next to the store)" style="flex:1;min-width:0" @click.stop aria-label="Backup directory">
             <button class="btn small" :disabled="locked" @click.stop="backup(true)"
-                    v-bind="task('backupFromMemory', 'Write the intact graph in memory into a new backup directory; nothing is written to the damaged store')"><store-task-label task="backupFromMemory" label="Back up from memory"></store-task-label></button>
+                    v-bind="task('backup_from_memory', 'Write the intact graph in memory into a new backup directory; nothing is written to the damaged store')"><store-task-label task="backup_from_memory" label="Back up from memory"></store-task-label></button>
           </div>
           <div v-if="!memory" style="margin-top:6px"><small>Then repair: <code>graphersal store repair {{ info.dir }} --to &lt;new_dir&gt;</code></small></div>
         </div>
@@ -326,7 +326,7 @@ export const StoreMenu = {
         <div class="menu-title" style="color:var(--danger)">Maintenance mode: read-only</div>
         <div class="menu-item store-block">
           <div><small>{{ info.maintenance.recoverable ? 'Every damaged item has a donor: a repair keeps all data (not the history before it, nor the marks).' : 'Some damage has no donor: a repair loses data (restore a backup if you have one).' }}</small></div>
-          <div v-if="info.maintenance.lineageNote" style="margin-top:4px"><small><b>lineage</b> {{ info.maintenance.lineageNote }}</small></div>
+          <div v-if="info.maintenance.lineage_note" style="margin-top:4px"><small><b>lineage</b> {{ info.maintenance.lineage_note }}</small></div>
           <div v-for="(d, i) in info.maintenance.damage" :key="i" style="margin-top:4px">
             <small :style="d.lost ? 'color:var(--danger)' : ''"><b>{{ d.kind }}</b> {{ d.text }}</small>
           </div>
@@ -341,7 +341,7 @@ export const StoreMenu = {
           <div style="margin-top:6px"><small>An independent writable copy instead: <code>{{ info.backup.fork }}</code> (or Fork… on any point below).</small></div>
         </div>
       </template>
-      <template v-else-if="!state.storeView && !info.frozenByDamage">
+      <template v-else-if="!state.storeView && !info.frozen_by_damage">
         <div class="menu-sep"></div>
         <div class="menu-item" style="cursor:default;gap:6px">
           <input class="input" v-model="checkpointName" placeholder="snapshot name (optional)" style="flex:1;min-width:0"
@@ -378,10 +378,10 @@ export const StoreMenu = {
       <div v-if="!info.marks.length" class="menu-item" style="cursor:default"><small>none yet</small></div>
       <div v-for="m in recent.marks" :key="m.name" class="menu-item store-row">
         <div class="store-row-head">
-          <span>{{ m.name }}</span><small>commit {{ m.commitSeq }} · {{ m.timeText }}</small>
+          <span>{{ m.name }}</span><small>commit {{ m.commit_seq }} · {{ m.time_text }}</small>
         </div>
         <div class="store-actions">
-          <button v-for="a in actions" :key="a.id" class="btn small" :disabled="actionDisabled(info, a.id, m.commitSeq, locked)"
+          <button v-for="a in actions" :key="a.id" class="btn small" :disabled="actionDisabled(info, a.id, m.commit_seq, locked)"
                   :title="wait(a.title)" @click.stop="action(a.id, markTarget(m.name))">{{ a.short }}</button>
         </div>
       </div>
@@ -389,22 +389,22 @@ export const StoreMenu = {
       <div class="menu-sep"></div>
       <div class="menu-title">Snapshots ({{ info.snapshots.length }})</div>
       <div class="store-explain">{{ EXPLAIN.snapshot }}</div>
-      <div v-for="s in recent.snapshots" :key="s.commitSeq" class="menu-item store-row">
+      <div v-for="s in recent.snapshots" :key="s.commit_seq" class="menu-item store-row">
         <div class="store-row-head">
-          <span>#{{ s.commitSeq }}<b v-if="s.name">&nbsp;{{ s.name }}</b></span>
-          <small>{{ s.lastCommitText }} · {{ formatCount(s.vertexCount) }} V · {{ formatCount(s.edgeCount) }} E</small>
+          <span>#{{ s.commit_seq }}<b v-if="s.name">&nbsp;{{ s.name }}</b></span>
+          <small>{{ s.last_commit_text }} · {{ formatCount(s.vertex_count) }} V · {{ formatCount(s.edge_count) }} E</small>
         </div>
         <div class="store-actions">
-          <button v-for="a in actions" :key="a.id" class="btn small" :disabled="actionDisabled(info, a.id, s.commitSeq, locked)"
-                  :title="wait(a.title)" @click.stop="action(a.id, commitTarget(s.commitSeq))">{{ a.short }}</button>
-          <a v-if="snapshotUrl(s.commitSeq)" class="btn small" :href="snapshotUrl(s.commitSeq)" :download="snapshotFileName(s.commitSeq)"
+          <button v-for="a in actions" :key="a.id" class="btn small" :disabled="actionDisabled(info, a.id, s.commit_seq, locked)"
+                  :title="wait(a.title)" @click.stop="action(a.id, commitTarget(s.commit_seq))">{{ a.short }}</button>
+          <a v-if="snapshotUrl(s.commit_seq)" class="btn small" :href="snapshotUrl(s.commit_seq)" :download="snapshotFileName(s.commit_seq)"
              :title="withoutModels ? 'Download this snapshot as one packed file (.gsnap) WITH the embedding models of the store and their licences' : 'Download this snapshot as one packed file (.gsnap)'">.gsnap</a>
-          <button v-else class="btn small" @click.stop="downloadSnapshot(s.commitSeq)"
+          <button v-else class="btn small" @click.stop="downloadSnapshot(s.commit_seq)"
                   :title="withoutModels ? 'Download this snapshot as one packed file (.gsnap) WITH the embedding models of the store and their licences' : 'Download this snapshot as one packed file (.gsnap)'">.gsnap</button>
           <template v-if="withoutModels">
-            <a v-if="snapshotUrl(s.commitSeq, false)" class="btn small" :href="snapshotUrl(s.commitSeq, false)" :download="snapshotFileName(s.commitSeq, false)"
+            <a v-if="snapshotUrl(s.commit_seq, false)" class="btn small" :href="snapshotUrl(s.commit_seq, false)" :download="snapshotFileName(s.commit_seq, false)"
                title="Download this snapshot WITHOUT the embedding models (to hand it on without redistributing them)">.gsnap without models</a>
-            <button v-else class="btn small" @click.stop="downloadSnapshot(s.commitSeq, false)"
+            <button v-else class="btn small" @click.stop="downloadSnapshot(s.commit_seq, false)"
                     title="Download this snapshot WITHOUT the embedding models (to hand it on without redistributing them)">.gsnap without models</button>
           </template>
         </div>
@@ -472,7 +472,7 @@ export const StoreMenu = {
           </div>
         </div>
       </template>
-      <template v-else-if="info.detailsPending && !info.maintenance && !info.backup">
+      <template v-else-if="info.details_pending && !info.maintenance && !info.backup">
         <div class="menu-sep"></div>
         <div class="menu-title">Disk space</div>
         <div class="menu-item store-block store-compaction" aria-busy="true"><small>Weighing the store…</small></div>
@@ -492,7 +492,7 @@ export const StoreMenu = {
       <button class="menu-item" data-keep-open :disabled="locked" @click="verify"
               v-bind="task('verify', 'Check every checksum of the store: snapshots, WAL records, commit continuity, lineage')"><store-task-label task="verify" label="Verify the store"></store-task-label></button>
       <div v-if="lastVerify" class="menu-item store-block store-verify-result">
-        <div v-if="lastVerify.ok"><small><b>Last verify: no damage</b> · {{ lastVerify.snapshotsChecked }} snapshot(s), {{ lastVerify.recordsChecked }} WAL record(s) checked</small></div>
+        <div v-if="lastVerify.ok"><small><b>Last verify: no damage</b> · {{ lastVerify.snapshots_checked }} snapshot(s), {{ lastVerify.records_checked }} WAL record(s) checked</small></div>
         <template v-else>
           <div style="color:var(--danger)"><small><b>Last verify: {{ lastVerify.problems.length }} problem(s)</b></small></div>
           <div v-for="(p, i) in lastVerify.problems.slice(0, 20)" :key="i"><small style="color:var(--danger)">{{ p.path }}{{ p.offset !== null && p.offset !== undefined ? ' at byte ' + p.offset : '' }}: {{ p.reason }}</small></div>

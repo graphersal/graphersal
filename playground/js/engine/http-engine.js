@@ -525,9 +525,9 @@ export class HttpEngine extends Engine {
   }
 
   /**
-   * The Store of the server (`--graph <dir>`): `{dir, graphId, commitSeq, lastCommitText,
-   * snapshots: [{commitSeq, name, lastCommitText, vertexCount, edgeCount}], marks: [{name,
-   * commitSeq, timeText}], walSegments, walBytes, ...}`, or null when the server has none.
+   * The Store of the server (`--graph <dir>`): `{dir, graph_id, commit_seq, last_commit_text,
+   * snapshots: [{commit_seq, name, last_commit_text, vertex_count, edge_count}], marks: [{name,
+   * commit_seq, time_text}], wal_segments, wal_bytes, ...}`, or null when the server has none.
    */
   async storeInfo() {
     const res = await this.request('GET', 'store');
@@ -536,7 +536,7 @@ export class HttpEngine extends Engine {
 
   /**
    * The Store menu's first call: `storeInfo()` without the figures that weigh the store or walk
-   * the graph (`compaction`, `storeBytes`, `graphBytes` null, `detailsPending: true`), or null
+   * the graph (`compaction`, `store_bytes`, `graph_bytes` null, `details_pending: true`), or null
    * without a store.
    */
   async storeSummary() {
@@ -544,7 +544,7 @@ export class HttpEngine extends Engine {
     return res ? res.store : null;
   }
 
-  /** Its second call: `{commitSeq, compaction, compactionError, storeBytes, graphBytes, ...}`. */
+  /** Its second call: `{commit_seq, compaction, compaction_error, store_bytes, graph_bytes, ...}`. */
   async storeDetails() {
     const res = await this.request('GET', 'store/details');
     return res ? res.details : null;
@@ -556,7 +556,7 @@ export class HttpEngine extends Engine {
     return res.snapshot;
   }
 
-  /** Sets a mark at the current position; resolves to `{name, commitSeq, timeText}`. */
+  /** Sets a mark at the current position; resolves to `{name, commit_seq, time_text}`. */
   async mark(name) {
     const res = await this.request('POST', 'store/mark', JSON.stringify({ name }));
     return res.mark;
@@ -576,7 +576,7 @@ export class HttpEngine extends Engine {
   /**
    * Serves a read-only view of the state at `target` (`{commit}`, `{mark}` or `{time}`, see
    * js/store-model.js) instead of the live graph: queries read it, writes are refused. Resolves
-   * to `{view: {commitSeq, label, timeText, target}, graph}`.
+   * to `{view: {commit_seq, label, time_text, target}, graph}`.
    */
   async openView(target) {
     const res = await this.request('POST', 'store/view', JSON.stringify({ target }));
@@ -595,7 +595,7 @@ export class HttpEngine extends Engine {
 
   /**
    * Forks the state at `target` into a NEW store directory: `dir` (a relative path is next to
-   * the store; empty: `<store>-fork-<target>`). Resolves to `{fork: {dir, commitSeq, open, undo}}`.
+   * the store; empty: `<store>-fork-<target>`). Resolves to `{fork: {dir, commit_seq, open, undo}}`.
    */
   async fork(target, dir = '') {
     return this.request('POST', 'store/fork', JSON.stringify({ target, dir }));
@@ -604,7 +604,7 @@ export class HttpEngine extends Engine {
   /**
    * Rolls the store back in place to `target` (the server cancels the running query first);
    * `deleteHistory`: delete what comes after instead of moving it to the attic. Resolves to
-   * `{rollback: {target, previousCommitSeq, attic, undo}, graph, store}`.
+   * `{rollback: {target, previous_commit_seq, attic, undo}, graph, store}`.
    */
   async rollback(target, deleteHistory = false) {
     const res = await this.request('POST', 'store/rollback', JSON.stringify({ target, delete: !!deleteHistory }));
@@ -615,14 +615,14 @@ export class HttpEngine extends Engine {
 
   /**
    * One page of what attic entry `id` holds: commits `offset..offset + limit` (default 100)
-   * and the totals over all of them: `{commitCount, mutationCount, totals, offset, limit,
-   * commits, hasMore}`.
+   * and the totals over all of them: `{commit_count, mutation_count, totals, offset, limit,
+   * commits, has_more}`.
    */
   async atticChanges(id, offset = 0, limit = 100) {
     return this.request('GET', `store/attic/changes?id=${encodeURIComponent(id)}&offset=${Number(offset) || 0}&limit=${Number(limit) || 100}`);
   }
 
-  /** Scrubs the store: `{verify: {ok, problems, notes, snapshotsChecked, recordsChecked}}`. */
+  /** Scrubs the store: `{verify: {ok, problems, notes, snapshots_checked, records_checked}}`. */
   async verifyStore() {
     return this.request('POST', 'store/verify', '{}');
   }
@@ -630,8 +630,8 @@ export class HttpEngine extends Engine {
   /**
    * A backup of the store on the server: `{dir}` (default `<store>-backup` next to it; an
    * existing backup of the store takes an increment), `full`, `from_memory` (the graph in
-   * memory, only when damage was found). Resolves to `{backup: {dir, incremental, fromMemory,
-   * commitSeq, bytesText, warnings, restore}, store}`.
+   * memory, only when damage was found). Resolves to `{backup: {dir, incremental, from_memory,
+   * commit_seq, bytes_text, warnings, restore}, store}`.
    */
   async backupStore(body) {
     return this.request('POST', 'store/backup', JSON.stringify(body || {}));
@@ -639,7 +639,7 @@ export class HttpEngine extends Engine {
 
   /**
    * Whether Compact is worth it now, cheaply (no data is read): `{compaction: {recommended,
-   * reason, decidedBy, totalBytes, liveBytes, garbageBytes, pruneBytes, reclaimableBytes, ...}}`.
+   * reason, decided_by, total_bytes, live_bytes, garbage_bytes, prune_bytes, reclaimable_bytes, ...}}`.
    */
   async compactionAdvice() {
     return this.request('GET', 'store/compaction');
@@ -647,15 +647,15 @@ export class HttpEngine extends Engine {
 
   /**
    * Compact: a prune up to the current commit, then (a single-file store) the file rewritten
-   * without its garbage: `{compact: {snapshotsRemoved, segmentsRemoved, bytesFreed, ...},
-   * compaction}`. `dropMarks`: the user confirmed that marks become unreachable (without it
-   * the server refuses such a Compact with 409 and the list `marksUnreachable`).
+   * without its garbage: `{compact: {snapshots_removed, segments_removed, bytes_freed, ...},
+   * compaction}`. `drop_marks`: the user confirmed that marks become unreachable (without it
+   * the server refuses such a Compact with 409 and the list `marks_unreachable`).
    */
-  async compactStore({ dropMarks = false } = {}) {
-    return this.request('POST', 'store/compact', JSON.stringify({ dropMarks: !!dropMarks }));
+  async compactStore({ drop_marks = false } = {}) {
+    return this.request('POST', 'store/compact', JSON.stringify({ drop_marks: !!drop_marks }));
   }
 
-  /** Undoes the rollback of attic entry `id`; resolves to `{restored: {commitSeq}, graph, store}`. */
+  /** Undoes the rollback of attic entry `id`; resolves to `{restored: {commit_seq}, graph, store}`. */
   async atticRestore(id) {
     const res = await this.request('POST', 'store/attic/restore', JSON.stringify({ id }));
     this.serverInfo = { ...this.serverInfo, view: null };

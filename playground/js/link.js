@@ -210,11 +210,11 @@ export const MAX_SHARE_ELEMENTS = 20000;
  * Whether a link can name the graph as a sample instead of carrying it: a sample that has not
  * changed since it was loaded (commit 0 of the playground's store in memory, no past view open).
  * @param {{kind?: string}|null} graph  the graph info
- * @param {{commitSeq?: number}|null} store  the store info (null when the engine has none)
+ * @param {{commit_seq?: number}|null} store  the store info (null when the engine has none)
  * @param {boolean} inView  a read-only view of a past state is open
  */
 export function isUnchangedSample(graph, store, inView) {
-  return !!graph && LINK_GRAPHS.includes(graph.kind) && !!store && store.commitSeq === 0 && !inView;
+  return !!graph && LINK_GRAPHS.includes(graph.kind) && !!store && store.commit_seq === 0 && !inView;
 }
 
 /**

@@ -182,7 +182,7 @@ export class WasmEngine extends Engine {
 
   /**
    * The Store menu's first and second call (see http-engine.js `storeSummary`); a cached, older
-   * worker.js without them answers the whole `storeInfo()` (no `detailsPending`: no second call).
+   * worker.js without them answers the whole `storeInfo()` (no `details_pending`: no second call).
    */
   async storeSummary() {
     if (!this.worker) this.spawn();
@@ -200,7 +200,7 @@ export class WasmEngine extends Engine {
     return (await this.call('checkpoint', name)).snapshot;
   }
 
-  /** Sets a mark at the current position; resolves to `{name, commitSeq, timeText}`. */
+  /** Sets a mark at the current position; resolves to `{name, commit_seq, time_text}`. */
   async mark(name) {
     return (await this.call('mark', name)).mark;
   }
@@ -265,10 +265,10 @@ export class WasmEngine extends Engine {
 
   /**
    * Compact (in memory: a prune up to the current commit): `{compact, compaction}`.
-   * `dropMarks`: the user confirmed that marks become unreachable (refused without it).
+   * `drop_marks`: the user confirmed that marks become unreachable (refused without it).
    */
-  async compactStore({ dropMarks = false } = {}) {
-    return this.call('compactStore', !!dropMarks);
+  async compactStore({ drop_marks = false } = {}) {
+    return this.call('compactStore', !!drop_marks);
   }
 
   /** Switches to database `id` (a fork, or main): `{graph, store}`. */
