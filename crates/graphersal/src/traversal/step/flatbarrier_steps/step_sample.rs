@@ -139,7 +139,7 @@ fn weight_of<S: GraphStorage>(
     context: &TraverserContext<'_, S>,
     value: TraverserValue<S>,
 ) -> TraverserResult<f64> {
-    let property = value.into_stream_property(context.storage)?;
+    let property = value.to_stream_property(context.storage)?;
     let weight = match &property {
         ElementProperty::Number(number) => number
             .as_f64()

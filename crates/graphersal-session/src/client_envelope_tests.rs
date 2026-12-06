@@ -72,7 +72,7 @@ fn keys(value: &Value) -> Vec<&str> {
 }
 
 /// `wanted` sorted, to compare with [`keys`].
-fn sorted<'a>(mut wanted: Vec<&'a str>) -> Vec<&'a str> {
+fn sorted(mut wanted: Vec<&str>) -> Vec<&str> {
     wanted.sort_unstable();
     wanted
 }

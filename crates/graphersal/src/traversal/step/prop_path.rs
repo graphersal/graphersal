@@ -51,7 +51,7 @@ pub(crate) fn peek_path<S: GraphStorage, R>(
         TraverserValue::Object(_) | TraverserValue::Record { .. } => {
             match TraverserValue::resolve_json_path(context, value, segments)? {
                 Some(leaf) => {
-                    let leaf = leaf.into_stream_property(context.storage)?;
+                    let leaf = leaf.to_stream_property(context.storage)?;
                     Ok(Some(f(&leaf)))
                 }
                 None => Ok(None),

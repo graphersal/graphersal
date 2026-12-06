@@ -3100,7 +3100,7 @@ fn saved_queries_over_http() {
     let port = server.port;
     assert_eq!(get(port, "/api/v1/queries").json(), serde_json::json!([]));
     let defined = post(port, "/api/v1/queries/define", OLDER_THAN).json();
-    assert_eq!(defined["ok"], true, "{defined}");
+    assert!(defined["query"].is_object(), "{defined}");
     assert_eq!(defined["query"]["params"][0]["default"], 30);
     // A catalog change is a commit: the change feed records it.
     assert_eq!(changes(port)["commit_seq"], 1);
@@ -3181,7 +3181,7 @@ fn compression_rules_over_http() {
         r#"{"name": "names", "label": "person", "path": "name", "min_bytes": 1}"#,
     )
     .json();
-    assert_eq!(defined["ok"], true, "{defined}");
+    assert!(defined["rule"].is_object(), "{defined}");
     assert_eq!(defined["rule"]["path"], "$.name");
     // A rule change is a commit: the change feed records it.
     assert_eq!(changes(port)["commit_seq"], 1);
@@ -3242,7 +3242,7 @@ fn property_indexes_over_http() {
         r#"{"label": "person", "key": "age"}"#,
     )
     .json();
-    assert_eq!(created["ok"], true, "{created}");
+    assert!(created["index"].is_object(), "{created}");
     assert_eq!(created["index"]["name"], "person_age");
     assert_eq!(created["index"]["stats"]["entries"], 4);
     // Creating an index is a commit: the change feed records it.
@@ -3369,7 +3369,7 @@ fn property_index_types_over_http_and_mcp() {
         r#"{"label": "person", "key": "age", "type": "memory-ordered"}"#,
     )
     .json();
-    assert_eq!(created["ok"], true, "{created}");
+    assert!(created["index"].is_object(), "{created}");
     assert_eq!(created["index"]["type"], "memory-ordered", "{created}");
     let listed = get(port, "/api/v1/indexes").json();
     assert_eq!(listed[0]["type"], "memory-ordered", "{listed}");
@@ -3474,10 +3474,7 @@ fn mcp_saved_query_tools_and_resource() {
     let (error, text) = mcp.call("list_saved_queries", serde_json::json!({}));
     assert!(!error && text.contains("no saved queries"), "{text}");
 
-    assert_eq!(
-        post(port, "/api/v1/queries/define", OLDER_THAN).json()["ok"],
-        true
-    );
+    assert!(post(port, "/api/v1/queries/define", OLDER_THAN).json()["query"].is_object());
     let (error, text) = mcp.call("list_saved_queries", serde_json::json!({"search": "OLDER"}));
     assert!(!error, "{text}");
     assert!(
@@ -3537,16 +3534,10 @@ fn mcp_saved_query_tools_and_resource() {
         "--mcp-query-tools",
     ]);
     let port = server.port;
-    assert_eq!(
-        post(port, "/api/v1/queries/define", OLDER_THAN).json()["ok"],
-        true
-    );
+    assert!(post(port, "/api/v1/queries/define", OLDER_THAN).json()["query"].is_object());
     // A query named like a built-in tool is reached through run_saved_query only.
     let statistics = r#"{"name": "statistics", "body": "fn statistics() { g.v().count() }"}"#;
-    assert_eq!(
-        post(port, "/api/v1/queries/define", statistics).json()["ok"],
-        true
-    );
+    assert!(post(port, "/api/v1/queries/define", statistics).json()["query"].is_object());
     let mut mcp = McpClient::connect(port, &[]);
     let tools = mcp.rpc("tools/list", serde_json::json!({}));
     let listed = tools["result"]["tools"].as_array().unwrap();
@@ -3598,10 +3589,7 @@ fn saved_queries_that_write_over_http_and_mcp() {
         "--mcp-query-tools",
     ]);
     let port = server.port;
-    assert_eq!(
-        post(port, "/api/v1/queries/define", define).json()["ok"],
-        true
-    );
+    assert!(post(port, "/api/v1/queries/define", define).json()["query"].is_object());
     let preview = post(port, "/api/ui/queries/preview", r#"{"name": "add_ghost"}"#).json();
     assert_eq!(preview["changes"]["vertices_added"], 1, "{preview}");
     assert_eq!(ghosts(port), 0);
@@ -3655,10 +3643,7 @@ fn saved_queries_that_write_over_http_and_mcp() {
         "--mcp-query-tools",
     ]);
     let port = server.port;
-    assert_eq!(
-        post(port, "/api/v1/queries/define", define).json()["ok"],
-        true
-    );
+    assert!(post(port, "/api/v1/queries/define", define).json()["query"].is_object());
     let mut mcp = McpClient::connect(port, &[]);
     let (_, text) = mcp.call("list_saved_queries", serde_json::json!({}));
     assert!(text.contains("no saved queries"), "{text}");
@@ -3695,7 +3680,7 @@ fn saved_queries_written_in_gql_over_http_and_mcp() {
     ]);
     let port = server.port;
     let defined = post(port, "/api/v1/queries/define", older).json();
-    assert_eq!(defined["ok"], true, "{defined}");
+    assert!(defined["query"].is_object(), "{defined}");
     assert_eq!(defined["query"]["language"], "gql");
     assert_eq!(defined["query"]["dialect"], "graphersal-gql/1");
     let mut mcp = McpClient::connect(port, &[]);
@@ -3760,12 +3745,9 @@ fn saved_queries_written_in_gql_over_http_and_mcp() {
         "--mcp-read-only",
     ]);
     let port = server.port;
-    assert_eq!(
-        post(port, "/api/v1/queries/define", older).json()["ok"],
-        true
-    );
+    assert!(post(port, "/api/v1/queries/define", older).json()["query"].is_object());
     let add = r#"{"name": "add_person", "language": "gql", "params": [{"name": "name", "schema": {"type": "string"}}], "body": "INSERT (:person {name: $name})"}"#;
-    assert_eq!(post(port, "/api/v1/queries/define", add).json()["ok"], true);
+    assert!(post(port, "/api/v1/queries/define", add).json()["query"].is_object());
     let mut mcp = McpClient::connect(port, &[]);
     let (_, text) = mcp.call("list_saved_queries", serde_json::json!({}));
     assert!(
@@ -3806,7 +3788,7 @@ fn the_memory_report_of_many_labels_is_bounded_over_http_and_mcp() {
     assert!(!error, "{text}");
 
     let answer = post(port, "/api/v1/memory/report", "{}").json();
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer["report"].is_object(), "{answer}");
     let report = &answer["report"];
     assert_eq!(report["properties"].as_array().unwrap().len(), 500);
     assert_eq!(report["labels"].as_array().unwrap().len(), 500);
@@ -5290,7 +5272,7 @@ mod ai_chat {
             Some(define),
             &[JSON],
         );
-        assert_eq!(answer.json()["ok"], true, "{}", answer.body);
+        assert!(answer.json()["query"].is_object(), "{}", answer.body);
         let count = || {
             super::execute(port, "g.v().has_label(\"ghost\").count().next()")["execution"]
                 ["results"][0]
@@ -5953,7 +5935,7 @@ fn property_index_transforms_over_http_and_mcp() {
         r#"{"label": "person", "key": "name", "transform": "to_lower"}"#,
     )
     .json();
-    assert_eq!(created["ok"], true, "{created}");
+    assert!(created["index"].is_object(), "{created}");
     assert_eq!(
         created["index"]["name"], "person_name_to_lower",
         "{created}"
@@ -6340,7 +6322,7 @@ fn a_compression_estimate_over_http_and_mcp_changes_nothing() {
         r#"{"label": "person", "path": "name"}"#,
     )
     .json();
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer["estimate"].is_object(), "{answer}");
     assert_eq!(answer["estimate"]["values_found"], 4);
     assert_eq!(
         answer["estimate"]["candidates"].as_array().unwrap().len(),
@@ -6908,10 +6890,7 @@ fn mcp_max_items_is_offered_and_its_cut_is_noted() {
 fn mcp_saved_query_tools_page() {
     let (server, mut mcp) = items_server("mcp_query_paging", &["--mcp-query-tools"]);
     let spec = r#"{"name": "items", "body": "fn items() { g.v().has_label(\"item\").order().by(\"n\").values(\"n\") }"}"#;
-    assert_eq!(
-        post(server.port, "/api/v1/queries/define", spec).json()["ok"],
-        true
-    );
+    assert!(post(server.port, "/api/v1/queries/define", spec).json()["query"].is_object());
     let tools = mcp.rpc("tools/list", serde_json::json!({}));
     let own = tools["result"]["tools"]
         .as_array()
@@ -7088,7 +7067,7 @@ fn scheduled_jobs_over_http() {
         "path": backups.to_str().unwrap(),
     });
     let defined = post(port, "/api/v1/jobs/define", &spec.to_string()).json();
-    assert_eq!(defined["ok"], true, "{defined}");
+    assert!(defined["job"].is_object(), "{defined}");
     assert_eq!(
         defined["job"]["effects"][0]["action"], "Create",
         "{defined}"
@@ -7302,7 +7281,7 @@ fn storage_advice_over_http_and_mcp() {
     }
     let spec = r#"{"everything": true}"#;
     let advice = post(port, "/api/v1/advise", spec).json();
-    assert_eq!(advice["ok"], true, "{advice}");
+    assert!(advice["advice"].is_object(), "{advice}");
     let id = "create_index:vertex:person:name";
     assert!(
         advice["advice"]["recommendations"]
@@ -7322,7 +7301,7 @@ fn storage_advice_over_http_and_mcp() {
         &serde_json::json!({"id": id, "spec": {"everything": true}}).to_string(),
     )
     .json();
-    assert_eq!(applied["ok"], true, "{applied}");
+    assert_eq!(applied["id"], id, "{applied}");
     assert_eq!(get(port, "/api/v1/graph").json()["property_indexes"], 1);
     let again = post(port, "/api/v1/advise", spec).json();
     assert!(
@@ -7341,7 +7320,7 @@ fn storage_advice_over_http_and_mcp() {
         &serde_json::json!({"id": drop_id, "days": 7}).to_string(),
     )
     .json();
-    assert_eq!(dismissed["ok"], true, "{dismissed}");
+    assert_eq!(dismissed, serde_json::json!({}), "{dismissed}");
     let hidden = post(port, "/api/v1/advise", spec).json();
     assert_eq!(hidden["advice"]["dismissed"][0]["id"], drop_id, "{hidden}");
     let restored = post(
@@ -7350,7 +7329,7 @@ fn storage_advice_over_http_and_mcp() {
         &serde_json::json!({"id": drop_id}).to_string(),
     )
     .json();
-    assert_eq!(restored["ok"], true);
+    assert_eq!(restored, serde_json::json!({}));
     assert_eq!(post(port, "/api/v1/advise/dismiss", "{}").status, 400);
 }
 
@@ -7401,7 +7380,7 @@ fn several_recommendations_are_applied_at_once_over_http_and_mcp() {
         &serde_json::json!({"ids": &ids[..2], "spec": spec}).to_string(),
     )
     .json();
-    assert_eq!(applied["ok"], true, "{applied}");
+    assert!(applied["applied"].is_array(), "{applied}");
     assert_eq!(applied["applied"].as_array().unwrap().len(), 2);
     assert_eq!(get(port, "/api/v1/graph").json()["compression_rules"], 2);
     assert_eq!(
@@ -8194,7 +8173,7 @@ fn the_memory_report_names_the_servers_components() {
     let port = server.port;
     let mut mcp = McpClient::connect(port, &[]);
     let answer = post(port, "/api/v1/memory/report", "{}").json();
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer["report"].is_object(), "{answer}");
     let report = &answer["report"];
     let components = report["components"].as_array().unwrap();
     let part = |name: &str| components.iter().find(|c| c["name"] == name);
@@ -9355,7 +9334,7 @@ fn a_layer_server_answers_its_layer_info_origins_and_diff() {
     let diff = post(server.port, "/api/v1/layer/diff", r#"{"kinds": "vertex"}"#);
     assert_eq!(diff.status, 200, "{}", diff.body);
     let diff = diff.json();
-    assert_eq!(diff["ok"], true, "{diff}");
+    assert!(diff["diff"].is_object(), "{diff}");
     assert_eq!(diff["diff"]["added"][0]["id"], "ada", "{diff}");
     assert_eq!(diff["diff"]["modified"][0]["id"], "1", "{diff}");
     drop(server);

@@ -143,7 +143,7 @@ fn a_reader_answers_zero_counters_and_no_commit_seq_like_the_session() {
     let on_session = s
         .run_gql_text(query, &Value::Null, &options, playground(), &cancel)
         .to_value();
-    let on_reader = (&reader
+    let on_reader = (reader
         .run_gql_text_reading(
             query,
             &Value::Null,
@@ -152,7 +152,7 @@ fn a_reader_answers_zero_counters_and_no_commit_seq_like_the_session() {
             &cancel,
         )
         .expect("a read runs on a reader"))
-        .to_value();
+    .to_value();
     assert_eq!(on_reader, on_session);
     assert_eq!(on_reader["counters"], counters(0, 0, 0, 0, 0, 0));
     assert_eq!(on_reader["commit_seq"], Value::Null);

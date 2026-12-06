@@ -122,7 +122,7 @@ impl<'g, S: GraphStorage + 'g> OrderClauses<'g, S> {
     ) -> TraverserResult<bool> {
         keys.clear();
         if self.clauses.is_empty() {
-            keys.push(traverser.value.into_stream_property(context.storage)?);
+            keys.push(traverser.value.to_stream_property(context.storage)?);
             return Ok(true);
         }
         for (by, _) in &self.clauses {
@@ -134,11 +134,11 @@ impl<'g, S: GraphStorage + 'g> OrderClauses<'g, S> {
                         &traverser.value,
                         by,
                     )? {
-                        Some(value) => value.into_stream_property(context.storage)?,
+                        Some(value) => value.to_stream_property(context.storage)?,
                         None => return Ok(false),
                     }
                 }
-                None => traverser.value.into_stream_property(context.storage)?,
+                None => traverser.value.to_stream_property(context.storage)?,
             };
             keys.push(key);
         }

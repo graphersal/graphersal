@@ -55,7 +55,7 @@ pub(crate) fn push_side_effect_n<S: GraphStorage>(
             | TraverserValue::EdgeProperty(_, _, kind)
                 if kind.is_value() =>
             {
-                TraverserValue::Computed(value.into_stream_property(storage)?, None)
+                TraverserValue::Computed(value.to_stream_property(storage)?, None)
             }
             other => other,
         };
@@ -65,7 +65,7 @@ pub(crate) fn push_side_effect_n<S: GraphStorage>(
     if let Some(SideEffectValue::Reduced { pending, .. }) = side_effect.get_mut(key) {
         // A reduced bucket (`withSideEffect(key, init, Operator)`) only queues the value here;
         // `flush_reduced` folds the queue into the accumulator once per batch.
-        let value = value.into_stream_property(storage)?;
+        let value = value.to_stream_property(storage)?;
         pending.try_reserve(copies).map_err(|_| too_many(n))?;
         return crate::traversal::bulk::push_copies(pending, value, n, deadline);
     }

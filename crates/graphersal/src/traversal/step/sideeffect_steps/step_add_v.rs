@@ -354,7 +354,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepSideEffectMut<'g, S> for StepAddVBy<'g, 
         let mut seed = None;
         let parent = parent_or_seed(context, &source, &mut seed);
         let label = match self.label.first(context, parent)? {
-            Some(found) => match found.value.into_stream_property(context.storage)? {
+            Some(found) => match found.value.to_stream_property(context.storage)? {
                 ElementProperty::String(text) => text,
                 other => {
                     return Err(Box::new(TraverserError::cast_exception_str(

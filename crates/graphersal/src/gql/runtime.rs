@@ -733,7 +733,7 @@ impl<'a, 'c, S: GraphStorage> Row<'a, 'c, S> {
     /// `value` materialized as a property value; a failure is kept for [`Self::finish`].
     #[inline(never)]
     fn materialized(&self, value: &TraverserValue<S>) -> RowValue<S> {
-        match value.into_stream_property(&*self.context.storage) {
+        match value.to_stream_property(&*self.context.storage) {
             Ok(property) => Value::from_property(property),
             Err(error) => {
                 self.failure.borrow_mut().get_or_insert(error);
