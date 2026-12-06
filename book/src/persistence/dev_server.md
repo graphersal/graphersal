@@ -1394,9 +1394,9 @@ the content: a string stays a string, even when it looks like a date or a UUID.
 | UUID | `g:UUID` | `{"@type": "g:UUID", "@value": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"}` |
 | temporal | `gx:LocalDate`, `gx:LocalDateTime`, `gx:OffsetDateTime`, `gx:ZonedDateTime`, `gx:LocalTime`, `gx:OffsetTime`, `gx:Duration`, `gx:Period`, `graphersal:Interval`, with the canonical text | `{"@type": "gx:LocalDate", "@value": "2024-03-02"}` |
 | vector | `graphersal:Vector`, exact | `{"@type": "graphersal:Vector", "@value": {"element": "f32", "data": [0.5, 1.0]}}` |
-| vertex | `g:Vertex` | `{"@type": "g:Vertex", "@value": {"id": "1", "label": "person", "labels": ["person"], "properties": {"name": "marko"}}}` |
-| edge | `g:Edge` | `{"@type": "g:Edge", "@value": {"id": "7", "label": "knows", "out_v": "1", "out_v_label": "person", "in_v": "2", "in_v_label": "person", "properties": {}}}` |
-| path | `g:Path`, with the step labels | `{"@type": "g:Path", "@value": {"labels": [["a"], []], "objects": [{..vertex..}, {..vertex..}]}}` |
+| vertex | `g:Vertex` | `g.V(1)` on `modern`: `{"@type": "g:Vertex", "@value": {"id": "1", "label": "person", "labels": ["person"], "properties": {"name": "marko", "age": 29}}}` |
+| edge | `g:Edge` | `g.V(1).out_e("knows").limit(1)`: `{"@type": "g:Edge", "@value": {"id": "2", "label": "knows", "out_v": "1", "out_v_label": "person", "in_v": "4", "in_v_label": "person", "properties": {"weight": 1.0}}}` |
+| path | `g:Path`, with the step labels | `g.V(1).as("a").out("knows").as("b").path().limit(1)`: `{"@type": "g:Path", "@value": {"labels": [["a"], ["b"]], "objects": [{"@type": "g:Vertex", "@value": {"id": "1", "label": "person", "labels": ["person"], "properties": {"name": "marko", "age": 29}}}, {"@type": "g:Vertex", "@value": {"id": "4", "label": "person", "labels": ["person"], "properties": {"name": "josh", "age": 32}}}]}}` |
 | subgraph | `graphersal:Graph` | `{"@type": "graphersal:Graph", "@value": {"vertices": [..], "edges": [..]}}` |
 
 `g:Set` is reserved. Parameters take the same tags, except that a vertex, an edge, a path and a
