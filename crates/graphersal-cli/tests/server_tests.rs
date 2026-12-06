@@ -931,17 +931,17 @@ fn cancel_stops_a_running_query_and_rolls_it_back() {
     let server = start(&["--graph", "modern", "--ui-dir", ui.to_str().unwrap()]);
     let port = server.port;
     // Nothing runs: nothing to cancel.
-    assert_eq!(post(port, "/api/v1/cancel", "").json()["cancelled"], false);
+    assert!(!page_stop(port, "stopper", None));
     for script in [
         r#"g.inject(1).addV("ghost").repeat(__.identity()).times(1000000000).count()"#,
         "let n = 0; loop { n += 1; }",
     ] {
         let script = script.to_string();
-        let running = std::thread::spawn(move || execute(port, &script));
+        let running = std::thread::spawn(move || page_run(port, "stopper", &script, None));
         let mut cancelled = false;
         for _ in 0..100 {
             std::thread::sleep(Duration::from_millis(50));
-            if post(port, "/api/v1/cancel", "").json()["cancelled"] == true {
+            if page_stop(port, "stopper", None) {
                 cancelled = true;
                 break;
             }
@@ -958,7 +958,7 @@ fn cancel_stops_a_running_query_and_rolls_it_back() {
 }
 
 /// A query of the page `page` (`X-Graphersal-Client`) with its own id `run_id`.
-fn page_run(port: u16, page: &str, script: &str, run_id: Option<&str>) -> Value {
+fn page_run(port: u16, page: &str, script: &str, run_id: Option<u64>) -> Value {
     let body = match run_id {
         Some(id) => serde_json::json!({ "script": script, "runId": id }),
         None => serde_json::json!({ "script": script }),
@@ -976,7 +976,7 @@ fn page_run(port: u16, page: &str, script: &str, run_id: Option<&str>) -> Value 
 }
 
 /// `POST /api/v1/cancel` of the page `page`, for its run `run_id` or all its runs: `cancelled`.
-fn page_stop(port: u16, page: &str, run_id: Option<&str>) -> bool {
+fn page_stop(port: u16, page: &str, run_id: Option<u64>) -> bool {
     let body = match run_id {
         Some(id) => serde_json::json!({ "runId": id }).to_string(),
         None => String::new(),
@@ -994,7 +994,7 @@ fn page_stop(port: u16, page: &str, run_id: Option<&str>) -> bool {
 }
 
 /// Stops until a stop finds the run (its request may not have reached the server yet).
-fn stop_until_found(port: u16, page: &str, run_id: Option<&str>) {
+fn stop_until_found(port: u16, page: &str, run_id: Option<u64>) {
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     while !page_stop(port, page, run_id) {
         assert!(
@@ -1018,12 +1018,12 @@ fn a_stop_reaches_only_the_pages_own_runs_also_while_they_wait() {
     let a = std::thread::spawn(move || page_run(port, "a", endless, None));
     std::thread::sleep(Duration::from_millis(300));
     // Page b queues two runs behind it.
-    let q1 = std::thread::spawn(move || page_run(port, "b", "1 + 1", Some("q1")));
-    let q2 = std::thread::spawn(move || page_run(port, "b", "2 + 2", Some("q2")));
-    stop_until_found(port, "b", Some("q1"));
+    let q1 = std::thread::spawn(move || page_run(port, "b", "1 + 1", Some(1)));
+    let q2 = std::thread::spawn(move || page_run(port, "b", "2 + 2", Some(2)));
+    stop_until_found(port, "b", Some(1));
     // Unknown ids and other pages find nothing.
-    assert!(!page_stop(port, "b", Some("zz")));
-    assert!(!page_stop(port, "c", Some("q1")));
+    assert!(!page_stop(port, "b", Some(99)));
+    assert!(!page_stop(port, "c", Some(1)));
     assert!(!page_stop(port, "c", None));
     // Page a's query was not touched by page b's Stop.
     std::thread::sleep(Duration::from_millis(300));
@@ -1046,11 +1046,11 @@ fn a_stop_reaches_only_the_pages_own_runs_also_while_they_wait() {
         port,
         "POST",
         "/api/v1/cancel",
-        Some(r#"{"runId": 7}"#),
+        Some(r#"{"runId": "7"}"#),
         &[JSON, client],
     );
     assert_eq!(refused.status, 400, "{}", refused.body);
-    let long = serde_json::json!({ "script": "1", "runId": "x".repeat(129) }).to_string();
+    let long = serde_json::json!({ "script": "1", "runId": "x" }).to_string();
     let refused = request(
         port,
         "POST",
@@ -1092,7 +1092,7 @@ fn the_run_administration_lists_and_kills_other_clients_runs() {
     assert_eq!(get(port, "/api/v1/admin/runs").status, 403);
     let token = "X-Graphersal-Admin-Token: s3cret";
     let endless = "let n = 0; loop { n += 1; }";
-    let a = std::thread::spawn(move || page_run(port, "a", endless, Some("r1")));
+    let a = std::thread::spawn(move || page_run(port, "a", endless, Some(1)));
     // The admin page sees page a's run once it runs.
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     let run = loop {
@@ -1109,7 +1109,7 @@ fn the_run_administration_lists_and_kills_other_clients_runs() {
         std::thread::sleep(Duration::from_millis(20));
     };
     assert_eq!(run["client"], "page:a");
-    assert_eq!(run["alias"], "r1");
+    assert_eq!(run["alias"], "1");
     assert_eq!(run["kind"], "query");
     assert_eq!(run["text"], endless);
     let kill = serde_json::json!({ "id": run["id"] }).to_string();
@@ -2277,13 +2277,15 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     // Opening a view, and a rollback from inside it (which lands on the live graph), wait
     // for a running query instead of cancelling it: stopping a query is its client's Stop.
     let waits_for_the_query = |path: &'static str, body: &'static str| {
-        let running = std::thread::spawn(move || execute(port, "let n = 0; loop { n += 1; }"));
+        let running = std::thread::spawn(move || {
+            page_run(port, "stopper", "let n = 0; loop { n += 1; }", None)
+        });
         std::thread::sleep(Duration::from_millis(500));
         let action = std::thread::spawn(move || post(port, path, body));
         std::thread::sleep(Duration::from_millis(500));
         assert!(!action.is_finished(), "{path} waits for the query");
         assert!(!running.is_finished(), "{path} did not cancel the query");
-        assert_eq!(post(port, "/api/v1/cancel", "").json()["cancelled"], true);
+        assert!(page_stop(port, "stopper", None));
         let r = running.join().unwrap();
         assert_eq!(r["ok"], false, "cancelled by its Stop: {r}");
         ok_json(action.join().unwrap())
@@ -7529,7 +7531,7 @@ fn the_openapi_description_matches_the_router() {
     assert_eq!(served.json()["info"]["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(get(port, "/api/v1/openapi.json").json(), served.json());
     // The unversioned aliases are gone (0.12.0): `endpoint_moved` naming the versioned path.
-    let old = get(port, "/api/statistics");
+    let old = get(port, &format!("/api/{}", "statistics"));
     assert_eq!(old.status, 404, "{}", old.body);
     assert_eq!(old.json()["code"], 9, "{}", old.body);
     assert!(old.body.contains("/api/v1/statistics"), "{}", old.body);
@@ -7565,7 +7567,7 @@ fn send_only(port: u16, script: &str) -> TcpStream {
     let mut stream = connect(port).unwrap();
     let head = format!(
         "POST /api/ui/execute HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\
-         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+         Content-Type: application/json\r\nX-Graphersal-Client: stopper\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(head.as_bytes()).unwrap();
@@ -7637,7 +7639,7 @@ fn health_endpoints_answer_any_host_and_while_a_query_runs() {
         "{:?}",
         started.elapsed()
     );
-    assert_eq!(post(port, "/api/v1/cancel", "").json()["cancelled"], true);
+    assert!(page_stop(port, "stopper", None));
 
     // Network mode: any name, too.
     let (network, _, _) = start_on_host(&["--host", "0.0.0.0", "--port", "0"]);

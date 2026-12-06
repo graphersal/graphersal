@@ -44,11 +44,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use graphersal::exec::CancelToken;
+use graphersal_session::problem::{Problem, codes};
 
 use crate::context::ServeError;
-
-/// The longest client id of a run (`runId`) the server accepts.
-pub(crate) const MAX_ALIAS_CHARS: usize = 128;
 
 /// How many characters of a run's query text a [`RunObserver`] is shown ([`RunInfo::text`]).
 pub const RUN_TEXT_HEAD_CHARS: usize = 200;
@@ -253,6 +251,9 @@ pub(crate) struct RunDetails {
     pub(crate) text: Option<String>,
     pub(crate) identity: Option<String>,
     pub(crate) mount: Option<String>,
+    /// The registration is refused (`7009`) when a run of the same client and alias is in
+    /// flight.
+    pub(crate) unique_alias: bool,
 }
 
 /// One registered run.
@@ -361,6 +362,18 @@ impl Runs {
         details: RunDetails,
     ) -> Result<u64, ServeError> {
         let mut state = self.lock();
+        if details.unique_alias
+            && let Some(alias) = alias
+            && state
+                .runs
+                .values()
+                .any(|run| run.info.client == client && run.info.alias.as_deref() == Some(alias))
+        {
+            return Err(ServeError::Problem(Box::new(Problem::new(
+                codes::RUN_ID_IN_USE,
+                format!("a run with run id {alias} of this client is in flight already"),
+            ))));
+        }
         state.next += 1;
         let id = state.next;
         let info = RunInfo {

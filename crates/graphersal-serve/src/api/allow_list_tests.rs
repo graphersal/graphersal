@@ -152,7 +152,7 @@ fn the_query_endpoint_runs_any_saved_query_in_full_mode() {
     assert_eq!(notes(&context), 1);
     let counted = body_json(&query(
         &context,
-        json!({"name": "count_notes", "params": {"project": "p"}, "runId": "r1"}),
+        json!({"name": "count_notes", "params": {"project": "p"}, "runId": 1}),
     ));
     assert_eq!(counted["results"], json!([1]), "{counted}");
 
@@ -180,8 +180,8 @@ fn the_query_endpoint_runs_any_saved_query_in_full_mode() {
             "\"params\" is a JSON object",
         ),
         (
-            json!({"name": "people", "runId": 5}),
-            "runId must be a string",
+            json!({"name": "people", "runId": "5"}),
+            "run_id must be an integer",
         ),
     ] {
         let refused = query(&context, body.clone());

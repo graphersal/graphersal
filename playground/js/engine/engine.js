@@ -423,7 +423,7 @@ export class Engine {
    * `runId` names the run for `stop(runId)` (the dev server cancels exactly that run).
    * @param {string} script
    * @param {ExecuteOptions} [opts]
-   * @param {{runId?: string}} [run]
+   * @param {{runId?: number}} [run]
    * @returns {Promise<ExecuteResponse>}
    */
   async execute(script, opts, run) { throw notImplemented('execute'); }
@@ -889,7 +889,7 @@ export class Engine {
   /**
    * Stops a running query: the WebAssembly engine restarts and restores the graph from the last
    * loaded or saved state (`{restored}`); the dev server cancels the run `runId` of `execute`
-   * (`{restored: null, cancelled}`). @param {string} [runId]
+   * (`{restored: null, cancelled}`). @param {number} [runId]
    * @returns {Promise<{restored:string|null, cancelled?:boolean}>}
    */
   async stop(runId) { throw notImplemented('stop'); }

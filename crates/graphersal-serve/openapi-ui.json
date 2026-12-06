@@ -1227,9 +1227,9 @@
                     }
                   },
                   "runId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
                     "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
                   }
                 },

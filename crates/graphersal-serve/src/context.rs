@@ -351,6 +351,12 @@ pub(crate) struct Client {
     /// The request is marked read-only ([`Request::mark_read_only`]); reset with every request
     /// like the identity.
     pub(crate) read_only: bool,
+    /// The number of a request without `X-Graphersal-Client`: its runs are keyed by it, so no
+    /// other request can cancel them by id ([`Client::run_key`]).
+    pub(crate) anonymous: Option<u64>,
+    /// The host's disconnect signal of the request ([`Request::with_disconnect`]); the runs the
+    /// request starts attach their tokens to it.
+    pub(crate) disconnect: Option<crate::Disconnect>,
 }
 
 impl Client {
@@ -362,6 +368,8 @@ impl Client {
             key: None,
             identity: None,
             read_only: false,
+            anonymous: None,
+            disconnect: None,
         }
     }
 
@@ -382,12 +390,30 @@ impl Client {
     /// whatever the identity contains, and a key without an identity starts with a letter.
     /// Without an identity the key is the plain one (the CLI's dev server).
     pub(crate) fn pool_key(&self) -> String {
-        let base = match (self.name.as_str(), &self.key, &self.detail) {
+        self.prefixed(self.base_key())
+    }
+
+    /// The key the run registry files this client's runs under: [`Self::pool_key`], except a
+    /// request without `X-Graphersal-Client`, whose key is unique (`anon:<n>`): the job queue
+    /// still counts all such requests as one client (the pool's cap), but no request can
+    /// cancel another's run by id.
+    pub(crate) fn run_key(&self) -> String {
+        match self.anonymous {
+            Some(n) if self.name.is_empty() => self.prefixed(format!("anon:{n}")),
+            _ => self.pool_key(),
+        }
+    }
+
+    fn base_key(&self) -> String {
+        match (self.name.as_str(), &self.key, &self.detail) {
             ("mcp", Some(key), _) => format!("mcp:{key}"),
             ("mcp", None, _) => "mcp".to_string(),
             ("ai", _, detail) => format!("ai:{}", detail.as_deref().unwrap_or_default()),
             (name, _, _) => format!("page:{name}"),
-        };
+        }
+    }
+
+    fn prefixed(&self, base: String) -> String {
         match &self.identity {
             Some(identity) => format!("{}:{identity}/{base}", identity.len()),
             None => base,
@@ -1335,10 +1361,18 @@ impl Context {
         kind: runs::RunKind,
         text: Option<&str>,
     ) -> Result<runs::Registered<'_>, HttpError> {
-        let (key, identity) = CLIENT.with(|c| {
+        let (key, identity, disconnect) = CLIENT.with(|c| {
             let client = c.borrow();
-            (client.pool_key(), client.identity.clone())
+            (
+                client.run_key(),
+                client.identity.clone(),
+                client.disconnect.clone(),
+            )
         });
+        // Before the job is queued: a client already gone cancels the run at once.
+        if let Some(disconnect) = &disconnect {
+            disconnect.attach(&cancel);
+        }
         self.runs
             .register_with(
                 &key,
@@ -1349,9 +1383,10 @@ impl Context {
                     text: text.map(str::to_string),
                     identity,
                     mount: self.mount_path.clone(),
+                    unique_alias: true,
                 },
             )
-            .map_err(|err| HttpError::coded(codes::INTERNAL_ERROR, err.to_string()))
+            .map_err(HttpError::from)
     }
 
     /// Runs `job` on the session thread and waits for its answer. A job that changes the

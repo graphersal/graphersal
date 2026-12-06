@@ -246,10 +246,10 @@
                 "type": "object",
                 "properties": {
                   "runId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128,
-                    "description": "The page's own id of the run, as given to `POST /api/ui/execute`."
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "The client's own id of the run: an integer sequence per client (also accepted as `run_id`); echoed as `run_id` in the answer of a run; a second in-flight run of the same client with the same id is `409` (`7009`)."
                   }
                 }
               }
@@ -315,9 +315,9 @@
                     "description": "The named arguments (parameter name -> value)."
                   },
                   "runId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
                     "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
                   }
                 },
@@ -414,9 +414,9 @@
                     }
                   },
                   "runId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
                     "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
                   }
                 },
@@ -543,9 +543,9 @@
                     }
                   },
                   "runId": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 128,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991,
                     "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
                   }
                 },
