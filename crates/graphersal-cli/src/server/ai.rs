@@ -981,12 +981,12 @@ fn graph_summary(info: &Value, statistics: &Value) -> String {
          tabs or agents) may change it while you work, so call statistics or graph_info for the \
          current numbers.",
         info["name"].as_str().unwrap_or("graph"),
-        info["vertexCount"],
-        info["edgeCount"],
-        info["schemaMode"]
+        info["vertex_count"],
+        info["edge_count"],
+        info["schema_mode"]
             .as_str()
             .unwrap_or("none (no stored schema)"),
-        info["savedQueries"],
+        info["saved_queries"],
     );
     let stats = &statistics["statistics"];
     for (key, title) in [
@@ -1036,8 +1036,8 @@ mod tests {
     fn summaries_and_the_graph_summary() {
         assert_eq!(summary("ok: 3 results\n[1, 2, 3]"), "ok: 3 results");
         assert_eq!(cut_chars("abcdef", 3), "abc…");
-        let info = json!({"name": "Modern", "vertexCount": 6, "edgeCount": 6,
-                          "schemaMode": null, "savedQueries": 0});
+        let info = json!({"name": "Modern", "vertex_count": 6, "edge_count": 6,
+                          "schema_mode": null, "saved_queries": 0});
         let statistics = json!({"statistics": {
             "vertex_labels": [{"label": "person", "count": 4}, {"label": "software", "count": 2}],
             "edge_labels": [{"label": "knows", "count": 2}],

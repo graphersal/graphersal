@@ -65,7 +65,7 @@ fn execute_commits_and_rolls_back_alike() {
     });
     assert_eq!(added["ok"], true, "{added}");
     assert_eq!(added["mutated"], true);
-    assert_eq!(added["graph"]["vertexCount"], 7);
+    assert_eq!(added["graph"]["vertex_count"], 7);
     // A failing script after a write: the whole run is rolled back.
     let failed = same(&mut s, |s| {
         run(
@@ -75,7 +75,7 @@ fn execute_commits_and_rolls_back_alike() {
     });
     assert_eq!(failed["ok"], false);
     assert_eq!(failed["mutated"], false);
-    assert_eq!(failed["graph"]["vertexCount"], 7);
+    assert_eq!(failed["graph"]["vertex_count"], 7);
     // Implicit execution, a subgraph, a profile.
     let traversal = same(&mut s, |s| {
         run(s, r#"g.v().has_label("person").out_e("knows")"#)
@@ -189,19 +189,22 @@ fn saved_queries_and_the_catalog_file_are_equal() {
     let info = same(&mut s, |s| {
         s.load_graphml(graphml.as_bytes(), "saved", None).unwrap()
     });
-    assert_eq!(info["savedQueries"], 1);
+    assert_eq!(info["saved_queries"], 1);
 }
 
 #[test]
 fn compression_rules_work_and_a_storage_without_compression_says_so() {
     let cv = "Senior engineer, led the platform team in Rust. ".repeat(20);
     let add = format!(r#"g.add_v("customer").property("cv", "{cv}").to_list()"#);
-    let rule = json!({"name": "cv", "label": "customer", "path": "cv", "minBytes": 64});
+    let rule = json!({"name": "cv", "label": "customer", "path": "cv", "min_bytes": 64});
 
     let mut s = both(false);
     same(&mut s, |s| run(s, &add));
     let defined = same(&mut s, |s| s.define_compression(&rule));
-    assert_eq!(defined["rule"]["stats"]["compressedValues"], 1, "{defined}");
+    assert_eq!(
+        defined["rule"]["stats"]["compressed_values"], 1,
+        "{defined}"
+    );
     same(&mut s, |s| s.recompress("cv").unwrap());
     same(&mut s, |s| s.list_compressions().unwrap());
 
@@ -276,7 +279,7 @@ fn the_store_menu_works_on_a_memory_store_of_either_storage() {
             .unwrap()["graph"]
             .clone()
     });
-    assert_eq!(view["vertexCount"], 6);
+    assert_eq!(view["vertex_count"], 6);
     same(&mut s, |s| run(s, r#"g.add_v("x").next()"#)["ok"].clone());
     same(&mut s, |s| s.store_close_view().unwrap()["graph"].clone());
     // Fork into the database list, switch to it, write there, back.
@@ -300,7 +303,7 @@ fn the_store_menu_works_on_a_memory_store_of_either_storage() {
         let answer = s.store_rollback(&json!({"target": {"commit": 0}})).unwrap();
         json!([answer["graph"], answer["rollback"]["previous_commit_seq"]])
     });
-    assert_eq!(rolled[0]["vertexCount"], 6);
+    assert_eq!(rolled[0]["vertex_count"], 6);
     same(&mut s, |s| {
         let id = s.store_info().unwrap()["attic"][0]["id"]
             .as_str()
@@ -331,7 +334,7 @@ fn loads_go_through_the_factory() {
     let mut back = Session::new();
     back.load_snapshot(&fw.save_snapshot().unwrap(), "back")
         .unwrap();
-    assert_eq!(back.info().unwrap()["vertexCount"], 6);
+    assert_eq!(back.info().unwrap()["vertex_count"], 6);
 }
 
 #[test]
@@ -343,7 +346,7 @@ fn load_shared_serves_a_graph_of_any_storage() {
     let info = session
         .load_shared(graph.clone(), "host graph", "host")
         .unwrap();
-    assert_eq!(info["vertexCount"], 6);
+    assert_eq!(info["vertex_count"], 6);
     assert_eq!(run(&mut session, r#"g.add_v("person").next()"#)["ok"], true);
     // The host's own handle sees the commit.
     assert_eq!(
@@ -359,7 +362,7 @@ fn a_storage_without_persistence_serves_graphs_without_stores() {
     let mut s = Session::with_storage(factory);
     s.set_memory_stores(true);
     let info = s.load_sample("modern").unwrap();
-    assert_eq!(info["vertexCount"], 6);
+    assert_eq!(info["vertex_count"], 6);
     let warnings = info["warnings"].to_string();
     assert!(warnings.contains("keeps no stores"), "{warnings}");
     let refused = s.store_info().unwrap_err();
@@ -435,10 +438,10 @@ fn an_estimate_is_the_same_on_both_storages_and_unsupported_without_compression(
     let add = format!(r#"g.add_v("customer").property("cv", "{cv}").to_list()"#);
     let spec = json!({"label": "customer", "path": "cv"});
     let without_timings = |mut answer: Value| {
-        answer["estimate"]["elapsedMs"] = Value::Null;
+        answer["estimate"]["elapsed_ms"] = Value::Null;
         for candidate in answer["estimate"]["candidates"].as_array_mut().unwrap() {
-            candidate["encodeBytesPerSec"] = Value::Null;
-            candidate["decodeBytesPerSec"] = Value::Null;
+            candidate["encode_bytes_per_sec"] = Value::Null;
+            candidate["decode_bytes_per_sec"] = Value::Null;
         }
         answer
     };
@@ -446,7 +449,7 @@ fn an_estimate_is_the_same_on_both_storages_and_unsupported_without_compression(
     same(&mut s, |s| run(s, &add));
     let estimate = same(&mut s, |s| without_timings(s.estimate_compression(&spec)));
     assert_eq!(estimate["ok"], true, "{estimate}");
-    assert_eq!(estimate["estimate"]["stringValues"], 1);
+    assert_eq!(estimate["estimate"]["string_values"], 1);
 
     let mut plain = Session::with_storage(Arc::new(StorageKind::<NoCompression>::persistent()));
     plain.load_sample("modern").unwrap();
@@ -508,7 +511,7 @@ fn session_graph_reads_answer_a_forbidden_view_with_its_error() {
         assert!(session.get_schema_text().is_err());
     }
     assert_eq!(graph.vertex_count().unwrap(), 6);
-    assert_eq!(session.info().unwrap()["vertexCount"], 6);
+    assert_eq!(session.info().unwrap()["vertex_count"], 6);
     graph
         .rollback_run(mark, &graphersal::changes::RollbackReason::failed(&"test"))
         .unwrap();

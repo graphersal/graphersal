@@ -62,7 +62,7 @@ test('info().dev follows the host\'s dev field; an info without protocol is no e
 });
 
 test('execute posts the script and options as JSON and returns the server response', async () => {
-  const response = { ok: true, terminal: 'execute', execution: { results: [1], error: null, profile: null }, graph: { vertexCount: 6 } };
+  const response = { ok: true, terminal: 'execute', execution: { results: [1], error: null, profile: null }, graph: { vertex_count: 6 } };
   const { fetch, calls } = fakeFetch({ 'POST /api/ui/execute': [200, response] });
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   const res = await engine.execute('g.v().count()', { profile: true });
@@ -74,7 +74,7 @@ test('execute posts the script and options as JSON and returns the server respon
 
 test('statistics is one GET; setSchema passes the mode as a query parameter', async () => {
   const stats = { statistics: { vertex_count: 6 }, memory: null, limits: { presets: { options: {} }, defaults: {} } };
-  const info = { name: 'g', schemaMode: 'closed' };
+  const info = { name: 'g', schema_mode: 'closed' };
   const { fetch, calls } = fakeFetch({ 'GET /api/v1/statistics': [200, stats], 'POST /api/v1/schema/set': [200, info] });
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   assert.deepEqual(await engine.statistics(), stats);
@@ -122,13 +122,13 @@ test('the schema methods, views and saving map to their endpoints', async () => 
   const { fetch, calls } = fakeFetch({
     'GET /api/v1/schema/stored': [200, 'null'],
     'GET /api/v1/schema/infer': [200, schema],
-    'POST /api/v1/schema/set': [200, { vertexCount: 6, schemaMode: 'open' }],
+    'POST /api/v1/schema/set': [200, { vertex_count: 6, schema_mode: 'open' }],
     'POST /api/v1/schema/patch': [200, schema],
     'POST /api/v1/schema/validate': [200, { violations: {}, diff: [], compatible: true }],
     'POST /api/v1/schema/validate-patch': [200, { violations: {}, diff: [], compatible: true }],
     'POST /api/v1/schema/diff': [200, { changes: [], compatible: true }],
     'GET /api/ui/schema': [200, { mode: 'open', source: 'stored' }],
-    'GET /api/v1/graph': [200, { vertexCount: 6, schemaMode: 'open' }],
+    'GET /api/v1/graph': [200, { vertex_count: 6, schema_mode: 'open' }],
     'GET /api/ui/graph-view': [200, { vertexIds: ['1'], vertexLabel: [0], vertexName: [null], edgeIds: ['0'], edgeSource: [0], edgeTarget: [0], edgeLabel: [1], labels: ['a', 'b'] }],
     'GET /api/ui/element': (init, u) => [200, { kind: u.searchParams.get('kind'), id: u.searchParams.get('id'), properties: { name: 'marko' } }],
     'GET /api/ui/completions': [200, []],
@@ -140,7 +140,7 @@ test('the schema methods, views and saving map to their endpoints', async () => 
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   assert.equal(await engine.getSchema(), null);
   assert.deepEqual(await engine.inferSchema(), schema);
-  assert.equal((await engine.setSchema(schema)).schemaMode, 'open');
+  assert.equal((await engine.setSchema(schema)).schema_mode, 'open');
   assert.deepEqual(await engine.patchSchema({ mode: 'open' }), schema);
   assert.equal((await engine.validateSchema(schema)).compatible, true);
   assert.equal((await engine.validateSchemaPatch('{"mode":"closed"}')).compatible, true);
@@ -246,15 +246,15 @@ test('time travel on a Store: view, back to live, fork, rollback and the attic',
   const view = { commit_seq: 2, label: 'Read-only view of commit 2', time_text: '2026-10-08T02:43:00Z' };
   const body = (init) => JSON.parse(init.body);
   const { fetch, calls } = fakeFetch({
-    'POST /api/v1/store/view': (init) => [200, { view: { ...view, target: body(init).target }, graph: { name: view.label, vertexCount: 2 } }],
-    'POST /api/v1/store/live': [200, { view: null, graph: { name: '/tmp/data', vertexCount: 5 } }],
+    'POST /api/v1/store/view': (init) => [200, { view: { ...view, target: body(init).target }, graph: { name: view.label, vertex_count: 2 } }],
+    'POST /api/v1/store/live': [200, { view: null, graph: { name: '/tmp/data', vertex_count: 5 } }],
     'POST /api/v1/store/fork': (init) => [200, { fork: { dir: body(init).dir || '/tmp/data-fork-commit-2', commit_seq: 2, open: 'graphersal --graph /tmp/data-fork-commit-2 --server --port 0' } }],
-    'POST /api/v1/store/rollback': (init) => [200, { rollback: { target: 2, previous_commit_seq: 5, attic: body(init).delete ? null : 'a1' }, graph: { vertexCount: 2 }, store: { commit_seq: 2 } }],
+    'POST /api/v1/store/rollback': (init) => [200, { rollback: { target: 2, previous_commit_seq: 5, attic: body(init).delete ? null : 'a1' }, graph: { vertex_count: 2 }, store: { commit_seq: 2 } }],
     'GET /api/v1/store/attic/changes': (init, u) => [200, { id: u.searchParams.get('id'), commit_count: 3, commits: [] }],
     'POST /api/v1/store/verify': [200, { verify: { ok: true, problems: [], notes: [] } }],
     'GET /api/v1/store/compaction': [200, { compaction: { recommended: false, reason: 'small' } }],
     'POST /api/v1/store/compact': [200, { compact: { bytes_freed: 10 }, compaction: { recommended: false } }],
-    'POST /api/v1/store/attic/restore': [200, { restored: { commit_seq: 5 }, graph: { vertexCount: 5 }, store: { commit_seq: 5 } }],
+    'POST /api/v1/store/attic/restore': [200, { restored: { commit_seq: 5 }, graph: { vertex_count: 5 }, store: { commit_seq: 5 } }],
     'POST /api/v1/store/attic/fork': (init) => [200, { fork: { dir: '/tmp/x', commit_seq: 5, id: body(init).id } }],
     'POST /api/v1/store/attic/remove': (init) => [200, { removed: body(init).id }],
   });
@@ -264,10 +264,10 @@ test('time travel on a Store: view, back to live, fork, rollback and the attic',
   const opened = await engine.openView({ mark: 'm1' });
   assert.deepEqual(opened.view.target, { mark: 'm1' });
   assert.equal((await engine.info()).view.commit_seq, 2, 'info() follows the view');
-  assert.equal(engine.graph.vertexCount, 2);
+  assert.equal(engine.graph.vertex_count, 2);
   await engine.closeView();
   assert.equal((await engine.info()).view, null);
-  assert.equal(engine.graph.vertexCount, 5);
+  assert.equal(engine.graph.vertex_count, 5);
 
   const fork = await engine.fork({ commit: 2 });
   assert.equal(fork.fork.dir, '/tmp/data-fork-commit-2');
@@ -300,7 +300,7 @@ test('time travel on a Store: view, back to live, fork, rollback and the attic',
   await engine.compactStore({ drop_marks: true });
   assert.equal(body(calls.at(-1).init).drop_marks, true);
   assert.equal((await engine.atticRestore('a1')).restored.commit_seq, 5);
-  assert.equal(engine.graph.vertexCount, 5);
+  assert.equal(engine.graph.vertex_count, 5);
   assert.equal((await engine.atticFork('a1')).fork.id, 'a1');
   assert.equal((await engine.atticRemove('a1')).removed, 'a1');
   for (const c of calls.filter((c) => c.method === 'POST')) {
@@ -328,7 +328,7 @@ test('saved queries map to /api/v1/queries*', async () => {
     'POST /api/v1/queries/move': [200, entry],
     'POST /api/ui/queries/call-text': [200, { text: 'g.query("q", #{n: 1})' }],
     'GET /api/v1/catalog/export': [200, '{"definitions":[]}\n'],
-    'POST /api/v1/catalog/load': [200, { loaded: 1, graph: { savedQueries: 1 } }],
+    'POST /api/v1/catalog/load': [200, { loaded: 1, graph: { saved_queries: 1 } }],
   });
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   assert.deepEqual(await engine.listQueries('a/b'), [entry]);
@@ -346,7 +346,7 @@ test('saved queries map to /api/v1/queries*', async () => {
 });
 
 test('compression rules map to /api/v1/compression*', async () => {
-  const rule = { name: 'cv', element: 'vertex', label: 'customer', path: '$.cv', minBytes: 256, dictionary: true, stats: {} };
+  const rule = { name: 'cv', element: 'vertex', label: 'customer', path: '$.cv', min_bytes: 256, dictionary: true, stats: {} };
   const { fetch, calls } = fakeFetch({
     'GET /api/v1/compression': [200, [rule]],
     'POST /api/v1/compression/define': [200, { ok: true, rule }],
@@ -363,7 +363,7 @@ test('compression rules map to /api/v1/compression*', async () => {
 });
 
 test('a compression estimate maps to POST /api/v1/compression/estimate', async () => {
-  const answer = { ok: true, estimate: { valuesFound: 4, candidates: [], best: null, graphChanged: false } };
+  const answer = { ok: true, estimate: { values_found: 4, candidates: [], best: null, graph_changed: false } };
   const { fetch, calls } = fakeFetch({ 'POST /api/v1/compression/estimate': [200, answer] });
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   const spec = { element: 'vertex', label: 'person', path: 'name' };

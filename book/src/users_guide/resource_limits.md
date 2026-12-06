@@ -393,7 +393,7 @@ the session layer):
   ```
 
 - **Dev server**: `GET /api/v1/statistics` (and the MCP `statistics` tool) carries
-  `process.memory.usedBytes`, `usedTracked`, `limitBytes`, `limitSource`, `usedPercent`,
+  `process.memory.used_bytes`, `used_tracked`, `limit_bytes`, `limit_source`, `used_percent`,
   `segments` (each `{name, bytes}`, the component segments with `parts: [{name, detail?, bytes}]`)
   and `compression`; the start banner's memory row ends with
   `process 47 % of 3.4 GiB (cgroup)`.

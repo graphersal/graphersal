@@ -18,7 +18,7 @@ const WASM = {
   },
   memory: { structure_bytes: 2048, index_bytes: 512, property_bytes: 1536, total_bytes: 4096, total_mb: 0.004 },
   limits: {
-    presets: { options: {}, scriptLimits: {}, scriptTimeoutMs: null },
+    presets: { options: {}, script_limits: {}, script_timeout_ms: null },
     defaults: {
       'bulk.max_expansion': 10000000,
       'repeat.max_loops': 10000,
@@ -84,8 +84,8 @@ test('dev server: presets first, then script limits, then the remaining defaults
     limits: {
       presets: {
         options: { evaluationTimeout: 200, 'memory.limit': 64000000, 'traversal.max_traversers': 3 },
-        scriptLimits: { max_operations: 100000000, max_string_size: 1048576 },
-        scriptTimeoutMs: 200,
+        script_limits: { max_operations: 100000000, max_string_size: 1048576 },
+        script_timeout_ms: 200,
       },
       defaults: { 'repeat.max_loops': 10000 },
     },
@@ -158,14 +158,14 @@ test('the process memory section lists models and the AI Chat history, and is hi
 
 test('the process memory section shows the RSS with its peak, the live heap and the wasm memory', () => {
   const rows = (memory) => statisticsModel({ ...WASM, process: { models: [], memory } }).process;
-  assert.deepEqual(rows({ rssBytes: 2097152, peakRssBytes: 4194304, liveHeapBytes: 1048576, source: 'proc' }), [
+  assert.deepEqual(rows({ rss_bytes: 2097152, peak_rss_bytes: 4194304, live_heap_bytes: 1048576, source: 'proc' }), [
     { name: 'Process memory (RSS)', text: `${formatBytes(2097152)} (peak ${formatBytes(4194304)})` },
     { name: 'Live heap', text: formatBytes(1048576) },
   ]);
-  assert.deepEqual(rows({ rssBytes: 2097152, source: 'ps' }), [
+  assert.deepEqual(rows({ rss_bytes: 2097152, source: 'ps' }), [
     { name: 'Process memory (RSS)', text: formatBytes(2097152) },
   ]);
-  assert.deepEqual(rows({ wasmMemoryBytes: 100663296, source: 'wasm' }), [
+  assert.deepEqual(rows({ wasm_memory_bytes: 100663296, source: 'wasm' }), [
     { name: 'WebAssembly memory', text: formatBytes(100663296) },
   ]);
   assert.equal(rows({ source: 'none' }), null);

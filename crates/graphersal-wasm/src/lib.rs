@@ -313,7 +313,7 @@ impl Playground {
             .map_err(|e| JsError::new(&e.to_string()))
     }
 
-    /// The loaded graph: `{name, kind, vertexCount, edgeCount, schemaMode, warnings}`.
+    /// The loaded graph: `{name, kind, vertex_count, edge_count, schema_mode, warnings}`.
     pub fn info(&self) -> Result<String, JsError> {
         json_text(self.session.info())
     }
@@ -1037,7 +1037,7 @@ impl Playground {
     }
 
     /// The compression rules with their current stats, as JSON text: `[{name, element, label,
-    /// path, codec, minBytes, dictionary, stats}]` (`graphersal_session::compression`).
+    /// path, codec, min_bytes, dictionary, stats}]` (`graphersal_session::compression`).
     #[wasm_bindgen(js_name = listCompressions)]
     pub fn list_compressions(&self) -> Result<String, JsError> {
         json_text(self.session.list_compressions())
@@ -1081,7 +1081,7 @@ impl Playground {
     }
 
     /// Estimates compression rules for an estimate spec (JSON text `{label, path, element?,
-    /// codec?, minBytes?, dictionary?}`) without changing the graph: `{ok, estimate}` or `{ok:
+    /// codec?, min_bytes?, dictionary?}`) without changing the graph: `{ok, estimate}` or `{ok:
     /// false, errors: [{field, message, help?}]}` (`graphersal_session::compression`); never
     /// throws for a refused spec.
     #[wasm_bindgen(js_name = estimateCompression)]
@@ -1146,7 +1146,7 @@ mod tests {
         assert_eq!(json(p.checkpoint("").unwrap())["snapshot"]["commit_seq"], 1);
         assert!(!p.store_snapshot(None).unwrap().is_empty());
         let view = json(p.open_view(r#"{"target": {"commit": 0}}"#).unwrap());
-        assert_eq!(view["graph"]["vertexCount"], 6);
+        assert_eq!(view["graph"]["vertex_count"], 6);
         p.close_view().unwrap();
         let fork = json(p.fork(r#"{"target": {"mark": "m1"}}"#).unwrap());
         let id = fork["fork"]["database"].as_str().unwrap().to_string();
@@ -1165,7 +1165,7 @@ mod tests {
         let compacted = json(p.compact_store(false).unwrap());
         assert_eq!(compacted["compact"]["compacted"], false);
         assert_eq!(
-            json(p.switch_database(&id).unwrap())["graph"]["vertexCount"],
+            json(p.switch_database(&id).unwrap())["graph"]["vertex_count"],
             7
         );
         p.switch_database("main").unwrap();
@@ -1208,7 +1208,7 @@ mod tests {
         let dropped = json(p.drop_layer());
         assert_eq!(dropped["ok"], true, "{dropped}");
         assert!(dropped["info"].get("layer").is_none(), "{dropped}");
-        assert_eq!(dropped["info"]["vertexCount"], 6);
+        assert_eq!(dropped["info"]["vertex_count"], 6);
         assert!(p.session.has_store());
         assert_eq!(json(p.drop_layer())["ok"], false);
         assert_eq!(
@@ -1235,7 +1235,7 @@ mod tests {
         let file = p.save_catalog().unwrap();
         assert_eq!(json(p.drop_query("names").unwrap())["dropped"], true);
         assert_eq!(json(p.load_catalog(&file, true).unwrap())["loaded"], 1);
-        assert_eq!(json(p.info().unwrap())["savedQueries"], 1);
+        assert_eq!(json(p.info().unwrap())["saved_queries"], 1);
     }
 
     #[test]
@@ -1244,12 +1244,12 @@ mod tests {
         let mut p = Playground::new();
         p.load_sample("modern").unwrap();
         let answer = json(
-            p.estimate_compression(r#"{"label": "person", "path": "name", "minBytes": 1}"#)
+            p.estimate_compression(r#"{"label": "person", "path": "name", "min_bytes": 1}"#)
                 .unwrap(),
         );
         assert_eq!(answer["ok"], true, "{answer}");
-        assert_eq!(answer["estimate"]["valuesFound"], 4);
-        assert_eq!(answer["estimate"]["graphChanged"], false);
+        assert_eq!(answer["estimate"]["values_found"], 4);
+        assert_eq!(answer["estimate"]["graph_changed"], false);
         assert_eq!(
             answer["estimate"]["candidates"].as_array().unwrap().len(),
             2
@@ -1259,7 +1259,7 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(refused["errors"][0]["field"], "path");
-        assert_eq!(json(p.info().unwrap())["compressionRules"], 0);
+        assert_eq!(json(p.info().unwrap())["compression_rules"], 0);
     }
 
     #[test]
@@ -1267,7 +1267,7 @@ mod tests {
         let json = |text: String| -> Value { serde_json::from_str(&text).expect("JSON") };
         let mut p = Playground::new();
         p.load_sample("modern").unwrap();
-        let spec = r#"{"name": "names", "label": "person", "path": "name", "minBytes": 1}"#;
+        let spec = r#"{"name": "names", "label": "person", "path": "name", "min_bytes": 1}"#;
         let defined = json(p.define_compression(spec).unwrap());
         assert_eq!(defined["ok"], true, "{defined}");
         assert_eq!(json(p.list_compressions().unwrap())[0]["path"], "$.name");
@@ -1280,9 +1280,9 @@ mod tests {
         let file = p.save_catalog().unwrap();
         assert!(file.contains("\"compression\""), "{file}");
         assert_eq!(json(p.drop_compression("names").unwrap())["dropped"], true);
-        assert_eq!(json(p.info().unwrap())["compressionRules"], 0);
+        assert_eq!(json(p.info().unwrap())["compression_rules"], 0);
         assert_eq!(json(p.load_catalog(&file, true).unwrap())["loaded"], 1);
-        assert_eq!(json(p.info().unwrap())["compressionRules"], 1);
+        assert_eq!(json(p.info().unwrap())["compression_rules"], 1);
         assert_eq!(json(p.info().unwrap())["catalog"]["compression"], 1);
     }
 
@@ -1354,11 +1354,11 @@ mod tests {
         assert_eq!(json(p.list_indexes().unwrap())[0]["stats"]["entries"], 4);
         let refused = json(p.create_index(r#"{"label": "person"}"#).unwrap());
         assert_eq!(refused["errors"][0]["field"], "key");
-        assert_eq!(json(p.info().unwrap())["propertyIndexes"], 1);
+        assert_eq!(json(p.info().unwrap())["property_indexes"], 1);
         let file = p.save_catalog().unwrap();
         assert!(file.contains("\"property_index\""), "{file}");
         assert_eq!(json(p.drop_index("person_age").unwrap())["dropped"], true);
-        assert_eq!(json(p.info().unwrap())["propertyIndexes"], 0);
+        assert_eq!(json(p.info().unwrap())["property_indexes"], 0);
         assert_eq!(json(p.load_catalog(&file, true).unwrap())["loaded"], 1);
         assert_eq!(json(p.info().unwrap())["catalog"]["property_index"], 1);
     }

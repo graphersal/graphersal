@@ -268,19 +268,6 @@ fn call_tool_with(
     Ok(outcome(run_tool(context, caller, tool.name, args)))
 }
 
-/// PROVISIONAL (v1fix F4): the tool argument is `min_bytes`; the session of this branch still
-/// reads `minBytes` until stage F3 renames its spec keys. DELETE this function (and use `args`)
-/// when F3 is merged: the compression tests of graphersal-cli then fail on `minBytes`.
-fn session_spec(args: &Value) -> Value {
-    let mut spec = args.clone();
-    if let Some(map) = spec.as_object_mut()
-        && let Some(value) = map.remove("min_bytes")
-    {
-        map.entry("minBytes").or_insert(value);
-    }
-    spec
-}
-
 /// The note an agent gets while the user has a read-only view of a past state open in the
 /// browser (Store menu): what it serves and why writes fail. MCP cannot close the view (the
 /// endpoint has no persistence tools); `None` on the live graph.
@@ -635,7 +622,7 @@ pub(crate) fn run_tool(
             })
         }
         "estimate_compression" => {
-            let mut spec = session_spec(args);
+            let spec = args.clone();
             let answer = context.call(move |s| s.estimate_compression(&spec))?;
             if answer["ok"] == json!(true) {
                 Ok(format!(
@@ -652,7 +639,7 @@ pub(crate) fn run_tool(
             }
         }
         "define_compression" => {
-            let mut spec = session_spec(args);
+            let spec = args.clone();
             let answer = context.call(move |s| s.define_compression(&spec))?;
             if answer["ok"] == json!(true) {
                 Ok(format!("Rule stored.\n{}", compact(&answer["rule"])))

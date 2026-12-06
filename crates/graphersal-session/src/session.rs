@@ -209,7 +209,7 @@ impl SessionPresets {
     }
 
     /// The presets as data, as `GET /api/info` and the statistics panel show them:
-    /// `{options: {key: value}, scriptLimits: {max_operations, ...}, scriptTimeoutMs}`, plus
+    /// `{options: {key: value}, script_limits: {max_operations, ...}, script_timeout_ms}`, plus
     /// `ceilings: true` when [`Self::ceilings`] is set. Only the
     /// Rhai limits that bound anything are listed (`0` is unlimited and left out); values go
     /// through the physical codec (serde), never `Debug`.
@@ -235,8 +235,8 @@ impl SessionPresets {
         }
         let mut value = json!({
             "options": options,
-            "scriptLimits": script,
-            "scriptTimeoutMs": self.script_timeout_ms,
+            "script_limits": script,
+            "script_timeout_ms": self.script_timeout_ms,
         });
         // Only when set, so a host without ceilings answers as before.
         if self.ceilings {
@@ -1028,9 +1028,9 @@ impl Session {
         }
     }
 
-    /// `{name, kind, vertexCount, edgeCount, schemaMode, savedQueries, compressionRules,
-    /// propertyIndexes, catalog, warnings, layer?}` of the loaded graph (`savedQueries`,
-    /// `compressionRules`, `propertyIndexes`: how many of each its catalog holds; `catalog`:
+    /// `{name, kind, vertex_count, edge_count, schema_mode, saved_queries, compression_rules,
+    /// property_indexes, catalog, warnings, layer?}` of the loaded graph (`saved_queries`,
+    /// `compression_rules`, `property_indexes`: how many of each its catalog holds; `catalog`:
     /// every kind's count by kind name; `layer` only on a layered graph:
     /// [`crate::layer::layer_info`]). Fails when the graph cannot be read
     /// ([`SessionError::Graph`]).
@@ -1047,18 +1047,18 @@ impl Session {
         let mut info = json!({
             "name": self.name,
             "kind": self.kind,
-            "vertexCount": g.vertex_count()?,
-            "edgeCount": g.edge_count()?,
-            "schemaMode": g.get_schema()?.map(|s| s.mode.as_str()),
-            "savedQueries": definitions
+            "vertex_count": g.vertex_count()?,
+            "edge_count": g.edge_count()?,
+            "schema_mode": g.get_schema()?.map(|s| s.mode.as_str()),
+            "saved_queries": definitions
                 .iter()
                 .filter(|d| d.kind() == DefinitionKind::QUERY)
                 .count(),
-            "compressionRules": definitions
+            "compression_rules": definitions
                 .iter()
                 .filter(|d| d.kind() == DefinitionKind::COMPRESSION)
                 .count(),
-            "propertyIndexes": definitions
+            "property_indexes": definitions
                 .iter()
                 .filter(|d| d.kind().is_property_index())
                 .count(),
@@ -1127,7 +1127,7 @@ impl Session {
     /// ([`graphersal::storage::AnyGraph::process_memory_components`], no memory report walk):
     /// a store's live graph beside a view, the store, the engine). Volatile, unlike
     /// [`Self::statistics`]. When the components cannot be read the bar is built without them
-    /// and `process.memory.componentsError` says why. Fails like [`Self::statistics`].
+    /// and `process.memory.components_error` says why. Fails like [`Self::statistics`].
     pub fn statistics_with_process(&self) -> Result<Value, SessionError> {
         let mut statistics = self.statistics()?;
         match self.graph.process_memory_components() {
@@ -1141,7 +1141,7 @@ impl Session {
                     .and_then(|process| process.get_mut("memory"))
                     .and_then(Value::as_object_mut)
                 {
-                    memory.insert("componentsError".into(), json!(err.to_string()));
+                    memory.insert("components_error".into(), json!(err.to_string()));
                 }
             }
         }
@@ -1309,7 +1309,7 @@ impl Session {
     /// Starts a force layout of a drawing's topology (`request`: `{vertexCount, edgeSource,
     /// edgeTarget, seed?, iterations?}`, see [`crate::layout::LayoutRequest`]) and runs its first
     /// slice within `budget_ms`. Answers the job's status `{job, state, iterations,
-    /// totalIterations, progress, elapsedMs, vertexCount, cached}` (`state` `running`, `done` or
+    /// totalIterations, progress, elapsed_ms, vertexCount, cached}` (`state` `running`, `done` or
     /// `cancelled`). A layout of the same topology and options as a recent one is answered from
     /// the cache (`state: done`, `cached: true`): the cache is keyed by what is drawn, so it
     /// survives graph changes that do not change the drawing and misses on every one that does.
@@ -3167,7 +3167,7 @@ mod tests {
         let mut s = modern();
         let r = run(&mut s, r#"g.add_v("person").property("name", "zoe")"#);
         assert_eq!(r["mutated"], true);
-        assert_eq!(r["graph"]["vertexCount"], 7);
+        assert_eq!(r["graph"]["vertex_count"], 7);
         let explicit = run(&mut s, r#"g.add_v("x").to_list()"#);
         assert_eq!(explicit["mutated"], true);
         let read = run(&mut s, r#"g.v().has("name", "property").to_list()"#);
@@ -3183,7 +3183,7 @@ mod tests {
         );
         assert_eq!(failed["ok"], false);
         assert_eq!(failed["mutated"], false);
-        assert_eq!(failed["graph"]["vertexCount"], 6);
+        assert_eq!(failed["graph"]["vertex_count"], 6);
         let age = run(&mut s, r#"g.v("1").values("age").next()"#);
         assert_eq!(age["execution"]["results"][0], 29);
         // An error the script returns as an `execute()` result fails the run as well.
@@ -3192,12 +3192,12 @@ mod tests {
             r#"g.add_v("a").next(); g.v().values("name").as_number(GType::LONG).execute()"#,
         );
         assert_eq!(returned["ok"], false);
-        assert_eq!(returned["graph"]["vertexCount"], 6);
+        assert_eq!(returned["graph"]["vertex_count"], 6);
         // A successful run keeps every statement.
         let ok = run(&mut s, r#"g.add_v("a").next(); g.add_v("b").to_list()"#);
         assert_eq!(ok["ok"], true);
         assert_eq!(ok["mutated"], true);
-        assert_eq!(ok["graph"]["vertexCount"], 8);
+        assert_eq!(ok["graph"]["vertex_count"], 8);
     }
 
     #[test]
@@ -3232,8 +3232,8 @@ mod tests {
         let info = t
             .load_graphml(text.as_bytes(), "saved.graphml", None)
             .unwrap();
-        assert_eq!(info["vertexCount"], 6);
-        assert_eq!(info["edgeCount"], 6);
+        assert_eq!(info["vertex_count"], 6);
+        assert_eq!(info["edge_count"], 6);
         let nick = run(&mut t, r#"g.v(1).values("nick").next()"#);
         assert_eq!(nick["execution"]["results"][0], "m");
     }
@@ -3256,8 +3256,8 @@ mod tests {
         let info = t
             .load_graphson(text.as_bytes(), "saved.json", None)
             .unwrap();
-        assert_eq!(info["vertexCount"], 6);
-        assert_eq!(info["edgeCount"], 6);
+        assert_eq!(info["vertex_count"], 6);
+        assert_eq!(info["edge_count"], 6);
         assert_eq!(info["warnings"], json!([]));
         let typed = run(
             &mut t,
@@ -3283,8 +3283,8 @@ mod tests {
         let bytes = s.save_snapshot().unwrap();
         let mut t = Session::new();
         let info = t.load_snapshot(&bytes, "saved.gsnap").unwrap();
-        assert_eq!(info["vertexCount"], 6);
-        assert_eq!(info["schemaMode"], "open", "{info}");
+        assert_eq!(info["vertex_count"], 6);
+        assert_eq!(info["schema_mode"], "open", "{info}");
         let typed = run(
             &mut t,
             r#"g.v(1).values("uid").is(P.typeOf(GType.UUID)).count().next()"#,
@@ -3305,7 +3305,7 @@ mod tests {
         let info = s
             .load_graphson(text.as_bytes(), "dates.json", None)
             .unwrap();
-        assert_eq!(info["vertexCount"], 1);
+        assert_eq!(info["vertex_count"], 1);
         let warnings = info["warnings"].as_array().unwrap();
         assert_eq!(warnings.len(), 1, "{info}");
         assert!(
@@ -3324,7 +3324,7 @@ mod tests {
         assert_eq!(info["warnings"], json!([]));
         // A malformed file fails and keeps the current graph.
         assert!(s.load_graphson(b"{bad", "bad.json", None).is_err());
-        assert_eq!(s.info().unwrap()["vertexCount"], 6);
+        assert_eq!(s.info().unwrap()["vertex_count"], 6);
     }
 
     #[test]
@@ -3492,8 +3492,8 @@ mod tests {
         let info = t
             .load_graphml(text.as_bytes(), "saved.graphml", Some(schema))
             .unwrap();
-        assert_eq!(info["vertexCount"], 6);
-        assert_eq!(info["schemaMode"], "open");
+        assert_eq!(info["vertex_count"], 6);
+        assert_eq!(info["schema_mode"], "open");
         let typed = run(
             &mut t,
             r#"[g.v(1).values("uid").is(P.typeOf(GType.UUID)).count().next(), g.v(1).values("tags").next(), g.v(1).values("config").select("cpu").next()]"#,
@@ -3528,15 +3528,15 @@ mod tests {
         s.set_schema(r#"{"mode": "closed"}"#, Some("closed"))
             .expect_err("closed without declarations rejects the modern data");
         s.set_schema(TYPED_SCHEMA, None).expect("schema applies");
-        assert_eq!(s.info().unwrap()["schemaMode"], "open");
+        assert_eq!(s.info().unwrap()["schema_mode"], "open");
         let info = s.load_graphson(text.as_bytes(), "g.json", None).unwrap();
-        assert_eq!(info["schemaMode"], Value::Null, "{info}");
+        assert_eq!(info["schema_mode"], Value::Null, "{info}");
         assert_eq!(s.get_schema().unwrap(), Value::Null);
         s.set_schema(TYPED_SCHEMA, None).expect("schema applies");
         let info = s
             .load_graphml(graphml.as_bytes(), "g.graphml", None)
             .unwrap();
-        assert_eq!(info["schemaMode"], Value::Null, "{info}");
+        assert_eq!(info["schema_mode"], Value::Null, "{info}");
         assert_eq!(s.get_schema().unwrap(), Value::Null);
     }
 
@@ -3575,8 +3575,8 @@ mod tests {
         let info = s
             .load_graphson(text.as_bytes(), "g.json", Some(r#"{"mode": "open"}"#))
             .unwrap();
-        assert_eq!(info["schemaMode"], "open", "{info}");
-        assert_eq!(info["vertexCount"], 6);
+        assert_eq!(info["schema_mode"], "open", "{info}");
+        assert_eq!(info["vertex_count"], 6);
     }
 
     #[test]
@@ -3591,7 +3591,7 @@ mod tests {
             .unwrap_err();
         assert!(!err.to_string().is_empty());
         assert_eq!(
-            s.info().unwrap()["schemaMode"],
+            s.info().unwrap()["schema_mode"],
             Value::Null,
             "nothing changed"
         );
@@ -3603,10 +3603,14 @@ mod tests {
         let mut s = modern();
         let inferred = s.infer_schema_text().unwrap();
         let info = s.set_schema(&inferred, Some("closed")).unwrap();
-        assert_eq!(info["schemaMode"], "closed");
+        assert_eq!(info["schema_mode"], "closed");
         let err = s.set_schema(&inferred, Some("Closed")).unwrap_err();
         assert!(err.to_string().contains("unknown mode 'Closed'"), "{err}");
-        assert_eq!(s.info().unwrap()["schemaMode"], "closed", "nothing changed");
+        assert_eq!(
+            s.info().unwrap()["schema_mode"],
+            "closed",
+            "nothing changed"
+        );
         // Unlabeled elements: closed names them, open freezes.
         let mut e = Session::new();
         let r = run(&mut e, r#"g.add_v().next(); g.add_v("a").next()"#);
@@ -3618,7 +3622,7 @@ mod tests {
             "{err}"
         );
         assert_eq!(
-            e.set_schema(&inferred, Some("open")).unwrap()["schemaMode"],
+            e.set_schema(&inferred, Some("open")).unwrap()["schema_mode"],
             "open"
         );
     }
@@ -3663,8 +3667,8 @@ mod tests {
         // The playground has no presets: every default is listed.
         let limits = &stats["limits"];
         assert_eq!(limits["presets"]["options"], json!({}));
-        assert_eq!(limits["presets"]["scriptLimits"], json!({}));
-        assert_eq!(limits["presets"]["scriptTimeoutMs"], Value::Null);
+        assert_eq!(limits["presets"]["script_limits"], json!({}));
+        assert_eq!(limits["presets"]["script_timeout_ms"], Value::Null);
         assert_eq!(limits["defaults"]["traversal.max_traversers"], 10_000_000);
         assert_eq!(
             limits["defaults"]["traversal.max_materialized_bytes"],
@@ -3698,7 +3702,7 @@ mod tests {
         );
         let limits = &s.statistics().unwrap()["limits"];
         assert_eq!(limits["presets"]["options"]["traversal.max_traversers"], 5);
-        assert_eq!(limits["presets"]["scriptTimeoutMs"], 100);
+        assert_eq!(limits["presets"]["script_timeout_ms"], 100);
         assert!(limits["defaults"].get("traversal.max_traversers").is_none());
         assert_eq!(limits["defaults"].as_object().unwrap().len(), 5);
         // The large sample has one label per vertex: the list is cut, the totals are not.
@@ -4000,7 +4004,7 @@ mod tests {
             assert_eq!(r["ok"], false, "{r}");
             let diagnostic = r["execution"]["error"]["diagnostic"].as_str().unwrap();
             assert!(diagnostic.contains("cancelled"), "{diagnostic}");
-            assert_eq!(session.info().unwrap()["vertexCount"], 6);
+            assert_eq!(session.info().unwrap()["vertex_count"], 6);
         }
         // `execute` resets the token: the next run is not cancelled.
         assert_eq!(run(&mut session, "g.v().count().next()")["ok"], true);
@@ -4048,7 +4052,7 @@ mod tests {
         assert_eq!(r["ok"], false, "{r}");
         let diagnostic = r["execution"]["error"]["diagnostic"].as_str().unwrap();
         assert!(diagnostic.contains("cancelled"), "{diagnostic}");
-        assert_eq!(session.info().unwrap()["vertexCount"], 6);
+        assert_eq!(session.info().unwrap()["vertex_count"], 6);
         // The token stays cancelled (the host's), the session's own runs are not affected.
         assert!(own.is_cancelled());
         assert_eq!(run(&mut session, "g.v().count().next()")["ok"], true);
@@ -4089,7 +4093,7 @@ mod tests {
             .unwrap();
             canceller.join().unwrap();
             assert_eq!(r["ok"], false, "{r}");
-            assert_eq!(session.info().unwrap()["vertexCount"], 6);
+            assert_eq!(session.info().unwrap()["vertex_count"], 6);
         }
     }
 
@@ -4266,7 +4270,7 @@ mod tests {
         let memory = &stats["process"]["memory"];
         assert!(memory["source"].is_string(), "{stats}");
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        assert!(memory["rssBytes"].as_u64().unwrap() > 0, "{stats}");
+        assert!(memory["rss_bytes"].as_u64().unwrap() > 0, "{stats}");
     }
 
     /// `add_to_statistics` adds the ceiling bar to `process.memory`: used, limit, source,
@@ -4279,10 +4283,10 @@ mod tests {
         });
         let memory = &stats["process"]["memory"];
         assert!(memory["source"].is_string(), "old keys kept: {memory}");
-        assert_eq!(memory["limitBytes"], json!(1u64 << 30), "{memory}");
-        assert!(memory["limitSource"].is_string(), "{memory}");
-        let used = memory["usedBytes"].as_u64().unwrap();
-        let percent = memory["usedPercent"].as_f64().unwrap();
+        assert_eq!(memory["limit_bytes"], json!(1u64 << 30), "{memory}");
+        assert!(memory["limit_source"].is_string(), "{memory}");
+        let used = memory["used_bytes"].as_u64().unwrap();
+        let percent = memory["used_percent"].as_f64().unwrap();
         assert!(
             (percent - used as f64 / (1u64 << 30) as f64 * 100.0).abs() < 0.1,
             "{memory}"
@@ -4309,7 +4313,7 @@ mod tests {
                 + graph["property_index_bytes"].as_u64().unwrap_or(0)
         );
         // Without a tracking allocator (this test binary) the used figure is the known part.
-        if memory["usedTracked"] == json!(false) {
+        if memory["used_tracked"] == json!(false) {
             assert_eq!(used, graph["total_bytes"].as_u64().unwrap(), "{memory}");
         }
     }

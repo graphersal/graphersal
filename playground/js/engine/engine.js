@@ -26,10 +26,10 @@
  * @typedef {Object} GraphInfo
  * @property {string} name          Display name of the loaded graph.
  * @property {string} kind          'empty' | 'modern' | 'large' | 'tree' | 'file'.
- * @property {number} vertexCount
- * @property {number} edgeCount
- * @property {string|null} schemaMode  'none' | 'open' | 'closed' when the graph stores a schema.
- * @property {number} [savedQueries]  How many saved queries the graph's catalog holds.
+ * @property {number} vertex_count
+ * @property {number} edge_count
+ * @property {string|null} schema_mode  'none' | 'open' | 'closed' when the graph stores a schema.
+ * @property {number} [saved_queries]  How many saved queries the graph's catalog holds.
  * @property {string[]} [warnings]  Non-fatal notes from loading.
  */
 
@@ -355,20 +355,20 @@
  *   = those whose first label it is; ordered by count, at most 50 labels per kind (`truncated`).
  * @property {MemoryUsage|null} memory  The graph's own footprint (`g.memory_usage()`).
  * @property {{models:Array<{name:string, model:string, dimension:number, bytes:number, default:boolean}>,
- *             memory?:{liveHeapBytes?:number, rssBytes?:number, peakRssBytes?:number,
- *               wasmMemoryBytes?:number, source:string, usedBytes?:number, usedTracked?:boolean,
- *               limitBytes?:number, limitSource?:string, usedPercent?:number,
+ *             memory?:{live_heap_bytes?:number, rss_bytes?:number, peak_rss_bytes?:number,
+ *               wasm_memory_bytes?:number, source:string, used_bytes?:number, used_tracked?:boolean,
+ *               limit_bytes?:number, limit_source?:string, used_percent?:number,
  *               segments?:Array<{name:string, bytes:number}>,
- *               compression?:{plainBytes:number, storedBytes:number},
- *               estimateAboveHeap?:boolean, limitError?:string},
+ *               compression?:{plain_bytes:number, stored_bytes:number},
+ *               estimate_above_heap?:boolean, limit_error?:string},
  *             aiChat?:Object}} process
  *   Memory beside the graph. `memory` (added by the host, volatile) is the whole process and
- *   its ceiling bar, computed in Rust (`graphersal_session::process::MemoryBar`): `usedBytes`
- *   (the tracked live heap, else the known segments: `usedTracked` false), `limitBytes` and
- *   `usedPercent` (absent without a ceiling), `limitSource` (`configured`, `cgroup`, `physical`,
+ *   its ceiling bar, computed in Rust (`graphersal_session::process::MemoryBar`): `used_bytes`
+ *   (the tracked live heap, else the known segments: `used_tracked` false), `limit_bytes` and
+ *   `used_percent` (absent without a ceiling), `limit_source` (`configured`, `cgroup`, `physical`,
  *   `wasm`, `none`, `unknown`), `segments` (`structure`, `properties`, `compressed`, `indexes`,
  *   `models`, then `other` when tracked). Rendered by `js/memory-bar.js`.
- * @property {{presets:{options:Object<string,*>, scriptLimits:Object<string,number>, scriptTimeoutMs:number|null},
+ * @property {{presets:{options:Object<string,*>, script_limits:Object<string,number>, script_timeout_ms:number|null},
  *             defaults:Object<string,*>}} limits
  *   `presets`: what the host applies to every query (the dev server's `--timeout`, `--max-*`, ...;
  *   empty in the WebAssembly playground); `defaults`: the engine's default of every traversal limit
@@ -703,13 +703,13 @@ export class Engine {
 
   /**
    * The compression rules with their current stats: `[{name, element, label, path, codec,
-   * minBytes, dictionary, stats: {compressedValues, plainBytes, storedBytes, dictionaryBytes}}]`.
+   * min_bytes, dictionary, stats: {compressed_values, plain_bytes, stored_bytes, dictionary_bytes}}]`.
    */
   async listCompressions() { throw notImplemented('listCompressions'); }
 
   /**
    * Defines or replaces a compression rule from the form's spec `{name, element, label, path,
-   * minBytes, dictionary, replaces?}`. Never rejects for a refused rule: `{ok: true, rule}` or
+   * min_bytes, dictionary, replaces?}`. Never rejects for a refused rule: `{ok: true, rule}` or
    * `{ok: false, errors: [{field, message, help?}]}`.
    */
   async defineCompression(spec) { throw notImplemented('defineCompression'); }
@@ -721,17 +721,17 @@ export class Engine {
   async recompress(name) { throw notImplemented('recompress'); }
 
   /**
-   * Estimates compression rules for `{label, path, element?, codec?, minBytes?, dictionary?}`
-   * without changing the graph: `{ok: true, estimate: {valuesFound, stringValues, histogram,
-   * candidates: [{codec, minBytes, dictionary, compressedValues, plainBytes, storedBytes,
-   * dictionaryBytes, savedBytes, ratio, current, decodeBytesPerSec, ...}], best, current,
+   * Estimates compression rules for `{label, path, element?, codec?, min_bytes?, dictionary?}`
+   * without changing the graph: `{ok: true, estimate: {values_found, string_values, histogram,
+   * candidates: [{codec, min_bytes, dictionary, compressed_values, plain_bytes, stored_bytes,
+   * dictionary_bytes, saved_bytes, ratio, current, decode_bytes_per_sec, ...}], best, current,
    * warnings, graphChanged: false, ...}}` or `{ok: false, errors: [{field, message, help?}]}`.
    */
   async estimateCompression(spec) { throw notImplemented('estimateCompression'); }
 
   /**
    * The property indexes with their current stats: `[{name, element, label, key, served,
-   * stats: {entries, distinctValues, bytes} | null}]` (`stats` null when the storage does not
+   * stats: {entries, distinct_values, bytes} | null}]` (`stats` null when the storage does not
    * serve indexes).
    */
   async listIndexes() { throw notImplemented('listIndexes'); }
@@ -747,10 +747,10 @@ export class Engine {
   async dropIndex(name) { throw notImplemented('dropIndex'); }
 
   /**
-   * The scheduled jobs (graphersal_session::jobs `jobs_view`): `{timeZone, store, jobs: [{name,
-   * kind: "system"|"user", schedule, enabled, nextAt, last: {startedAt, micros, error} | null,
-   * timeoutMs, memoryLimit, scheduled, reason, runs, setting? (system), action?, query?, args?,
-   * path?, runOn?, description?, effects?, served? (user)}]}` (times in microseconds).
+   * The scheduled jobs (graphersal_session::jobs `jobs_view`): `{time_zone, store, jobs: [{name,
+   * kind: "system"|"user", schedule, enabled, next_at, last: {started_at, duration_us, error} | null,
+   * timeout_ms, memory_limit, scheduled, reason, runs, setting? (system), action?, query?, args?,
+   * path?, run_on?, description?, effects?, served? (user)}]}` (`next_at`, `started_at`: RFC 3339 UTC instants).
    */
   async jobs() { throw notImplemented('jobs'); }
 
@@ -818,7 +818,7 @@ export class Engine {
   /**
    * The workload statistics of the graph: `{level, queries, properties, locks, jobs}`; with
    * `history` (`minutes`, `hours`, `days`) every row has `history: [{start, count, failed,
-   * items, total_micros, max_micros}]` of that tier (chart data). Read-only.
+   * items, total_us, max_us}]` of that tier (chart data). Read-only.
    */
   async workloadReport(history) { throw notImplemented('workloadReport'); }
 

@@ -14,7 +14,7 @@
 #[cfg(feature = "persist")]
 pub(crate) mod codec;
 pub(crate) mod fingerprint;
-mod property;
+pub(crate) mod property;
 pub(crate) mod scope;
 mod text;
 

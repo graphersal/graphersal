@@ -5,14 +5,14 @@
 //! Every member is optional and left out when it is unknown; collecting never fails and never
 //! panics (a missing `/proc`, a missing `ps` or unparsable output simply omits the member).
 //!
-//! | Platform | `rssBytes` | `peakRssBytes` | other |
+//! | Platform | `rss_bytes` | `peak_rss_bytes` | other |
 //! |---|---|---|---|
 //! | Linux | `VmRSS` of `/proc/self/status` | `VmHWM` (the OS's own high-water mark) | |
 //! | macOS | `ps -o rss= -p <pid>` | highest RSS this process has seen in a report | |
 //! | Windows, other native | omitted | omitted | |
-//! | wasm32 | omitted | omitted | `wasmMemoryBytes`: the linear memory size |
+//! | wasm32 | omitted | omitted | `wasm_memory_bytes`: the linear memory size |
 //!
-//! `liveHeapBytes` is `graphersal::alloc_tracking::global_live_bytes()`: the bytes the Rust
+//! `live_heap_bytes` is `graphersal::alloc_tracking::global_live_bytes()`: the bytes the Rust
 //! allocator currently holds, present only when the binary installed the `TrackingAllocator`
 //! (the CLI, the WebAssembly module and the Python binding do). The library cannot tell
 //! "not installed" from "nothing allocated", and a running process always holds some bytes, so
@@ -24,13 +24,13 @@
 //!
 //! | Key | Meaning |
 //! |---|---|
-//! | `usedBytes`, `usedTracked` | the live heap (tracked) or the known segments' sum (`false`) |
-//! | `limitBytes`, `usedPercent` | the ceiling and the share used; absent without a ceiling |
-//! | `limitSource` | `configured`, `cgroup`, `physical`, `wasm`, `none` or `unknown` |
+//! | `used_bytes`, `used_tracked` | the live heap (tracked) or the known segments' sum (`false`) |
+//! | `limit_bytes`, `used_percent` | the ceiling and the share used; absent without a ceiling |
+//! | `limit_source` | `configured`, `cgroup`, `physical`, `wasm`, `none` or `unknown` |
 //! | `segments` | `[{name, bytes, parts?}]`: `structure`, `properties`, `compressed`, `indexes`, `models`, with the process's components also `live_graph`, `store`, `engine`, then `other` (tracked only); `parts: [{name, detail?, bytes}]` lists the components a segment sums |
-//! | `compression` | `{plainBytes, storedBytes}` when values are compressed or deduplicated |
-//! | `estimateAboveHeap` | `true` when the graph's estimate exceeds the live heap (`other` clamped to 0) |
-//! | `limitError` | instead of the bar's keys when the ceiling could not be read |
+//! | `compression` | `{plain_bytes, stored_bytes}` when values are compressed or deduplicated |
+//! | `estimate_above_heap` | `true` when the graph's estimate exceeds the live heap (`other` clamped to 0) |
+//! | `limit_error` | instead of the bar's keys when the ceiling could not be read |
 
 use graphersal::storage::MemoryComponent;
 use serde_json::{Map, Value, json};
@@ -110,24 +110,24 @@ fn wasm_memory_bytes() -> Option<u64> {
     None
 }
 
-/// `process.memory`: `{liveHeapBytes?, rssBytes?, peakRssBytes?, wasmMemoryBytes?, source}`.
+/// `process.memory`: `{live_heap_bytes?, rss_bytes?, peak_rss_bytes?, wasm_memory_bytes?, source}`.
 /// `source` names where the figures come from (`proc`, `ps`, `wasm`, `allocator` or `none`);
 /// on macOS the peak is the highest value seen by a report of this process.
 pub fn memory() -> Value {
     let mut out = Map::new();
     let live = graphersal::alloc_tracking::global_live_bytes();
     if live > 0 {
-        out.insert("liveHeapBytes".into(), json!(live));
+        out.insert("live_heap_bytes".into(), json!(live));
     }
     let (rss, peak) = os_rss();
     if let Some(rss) = rss {
-        out.insert("rssBytes".into(), json!(rss));
+        out.insert("rss_bytes".into(), json!(rss));
     }
     if let Some(peak) = peak {
-        out.insert("peakRssBytes".into(), json!(peak));
+        out.insert("peak_rss_bytes".into(), json!(peak));
     }
     if let Some(wasm) = wasm_memory_bytes() {
-        out.insert("wasmMemoryBytes".into(), json!(wasm));
+        out.insert("wasm_memory_bytes".into(), json!(wasm));
     }
     let source = if cfg!(target_os = "linux") && rss.is_some() {
         "proc"
@@ -146,13 +146,13 @@ pub fn memory() -> Value {
 
 /// Adds [`memory`] to a [`crate::Session::statistics`] answer as `process.memory`, together
 /// with the ceiling bar ([`memory_bar`] over the answer's own `memory` and `process.models`, no
-/// second engine call): `usedBytes`, `usedTracked`, `limitBytes?`, `limitSource`, `usedPercent?`,
-/// `segments`, `compression?`, `estimateAboveHeap?` ([`MemoryBar::to_value`]). The hosts (the
+/// second engine call): `used_bytes`, `used_tracked`, `limit_bytes?`, `limit_source`, `used_percent?`,
+/// `segments`, `compression?`, `estimate_above_heap?` ([`MemoryBar::to_value`]). The hosts (the
 /// WebAssembly wrapper, the dev server) call it; the session's own answer stays free of these
 /// volatile figures so two reads of an unchanged session are equal.
 ///
 /// Never fails: when the ceiling cannot be read the bar's keys are left out and the error text
-/// is `process.memory.limitError`; the other members are kept.
+/// is `process.memory.limit_error`; the other members are kept.
 pub fn add_to_statistics(statistics: &mut Value) {
     add_bar(statistics, None);
 }
@@ -181,7 +181,7 @@ fn add_bar(statistics: &mut Value, components: Option<&[MemoryComponent]>) {
                     }
                 }
                 Err(err) => {
-                    out.insert("limitError".into(), json!(err.to_string()));
+                    out.insert("limit_error".into(), json!(err.to_string()));
                 }
             }
         }
@@ -443,21 +443,21 @@ fn bar_from_parts(
 }
 
 impl MemoryBar {
-    /// The keys `add_to_statistics` merges into `process.memory` (camelCase like its other
-    /// members): `usedBytes`, `usedTracked`, `limitBytes` (absent without a ceiling),
-    /// `limitSource`, `usedPercent` (absent without a ceiling), `segments: [{name, bytes}]`,
-    /// `compression: {plainBytes, storedBytes}` (when something is compressed or deduplicated)
-    /// and `estimateAboveHeap: true` (only when set).
+    /// The keys `add_to_statistics` merges into `process.memory` (snake_case like its other
+    /// members): `used_bytes`, `used_tracked`, `limit_bytes` (absent without a ceiling),
+    /// `limit_source`, `used_percent` (absent without a ceiling), `segments: [{name, bytes}]`,
+    /// `compression: {plain_bytes, stored_bytes}` (when something is compressed or deduplicated)
+    /// and `estimate_above_heap: true` (only when set).
     pub fn to_value(&self) -> Value {
         let mut out = Map::new();
-        out.insert("usedBytes".into(), json!(self.used_bytes));
-        out.insert("usedTracked".into(), json!(self.used_tracked));
+        out.insert("used_bytes".into(), json!(self.used_bytes));
+        out.insert("used_tracked".into(), json!(self.used_tracked));
         if let Some(limit) = self.limit_bytes {
-            out.insert("limitBytes".into(), json!(limit));
+            out.insert("limit_bytes".into(), json!(limit));
         }
-        out.insert("limitSource".into(), json!(self.limit_source));
+        out.insert("limit_source".into(), json!(self.limit_source));
         if let Some(percent) = self.used_percent {
-            out.insert("usedPercent".into(), json!(percent));
+            out.insert("used_percent".into(), json!(percent));
         }
         out.insert(
             "segments".into(),
@@ -489,11 +489,11 @@ impl MemoryBar {
         if let Some((plain, stored)) = self.compression {
             out.insert(
                 "compression".into(),
-                json!({"plainBytes": plain, "storedBytes": stored}),
+                json!({"plain_bytes": plain, "stored_bytes": stored}),
             );
         }
         if self.estimate_above_heap {
-            out.insert("estimateAboveHeap".into(), json!(true));
+            out.insert("estimate_above_heap".into(), json!(true));
         }
         Value::Object(out)
     }
@@ -625,9 +625,9 @@ mod tests {
     #[test]
     fn the_real_collection_reports_a_plausible_rss() {
         let m = memory();
-        let rss = m["rssBytes"].as_u64().expect("rssBytes");
+        let rss = m["rss_bytes"].as_u64().expect("rss_bytes");
         assert!(rss > 1 << 20 && rss < 1 << 40, "{m}");
-        assert!(m["peakRssBytes"].as_u64().unwrap() >= rss, "{m}");
+        assert!(m["peak_rss_bytes"].as_u64().unwrap() >= rss, "{m}");
         assert!(m["source"] == "proc" || m["source"] == "ps", "{m}");
         let _ = PEAK_SEEN.load(Ordering::Relaxed);
     }
@@ -678,25 +678,25 @@ mod tests {
         assert_eq!(bar.used_percent, Some(39.1));
         assert_eq!(bar.compression, Some((380 * MIB, 95 * MIB)));
         let value = bar.to_value();
-        assert_eq!(value["usedBytes"], json!(1600 * MIB));
-        assert_eq!(value["limitBytes"], json!(4096 * MIB));
-        assert_eq!(value["limitSource"], "cgroup");
-        assert_eq!(value["usedPercent"], json!(39.1));
-        assert_eq!(value["usedTracked"], json!(true));
+        assert_eq!(value["used_bytes"], json!(1600 * MIB));
+        assert_eq!(value["limit_bytes"], json!(4096 * MIB));
+        assert_eq!(value["limit_source"], "cgroup");
+        assert_eq!(value["used_percent"], json!(39.1));
+        assert_eq!(value["used_tracked"], json!(true));
         assert_eq!(
             value["segments"][0],
             json!({"name": "structure", "bytes": 150 * MIB})
         );
         assert_eq!(
             value["compression"],
-            json!({"plainBytes": 380 * MIB, "storedBytes": 95 * MIB})
+            json!({"plain_bytes": 380 * MIB, "stored_bytes": 95 * MIB})
         );
-        assert!(value.get("estimateAboveHeap").is_none());
+        assert!(value.get("estimate_above_heap").is_none());
         // The estimate above the heap: other clamps at 0 and the flag is set.
         let bar = bar_from(&graph_memory(), 0, Some(4096 * MIB), "cgroup", Some(MIB));
         assert_eq!(segment(&bar, "other"), Some(0));
         assert!(bar.estimate_above_heap);
-        assert_eq!(bar.to_value()["estimateAboveHeap"], json!(true));
+        assert_eq!(bar.to_value()["estimate_above_heap"], json!(true));
         // Nothing compressed, no property index: compressed and the saving are left out, the
         // indexes segment holds the id and label indexes alone.
         let plain = json!({"structure_bytes": 10, "index_bytes": 5, "property_bytes": 20});
@@ -728,7 +728,7 @@ mod tests {
             text.ends_with("the percentage is of the known part: process total not tracked"),
             "{text}"
         );
-        assert_eq!(bar.to_value()["usedTracked"], json!(false));
+        assert_eq!(bar.to_value()["used_tracked"], json!(false));
     }
 
     #[test]
@@ -736,8 +736,8 @@ mod tests {
         let bar = bar_from(&graph_memory(), 0, None, "none", Some(900 * MIB));
         assert_eq!(bar.used_percent, None);
         let value = bar.to_value();
-        assert!(value.get("limitBytes").is_none() && value.get("usedPercent").is_none());
-        assert_eq!(value["limitSource"], "none");
+        assert!(value.get("limit_bytes").is_none() && value.get("used_percent").is_none());
+        assert_eq!(value["limit_source"], "none");
         let text = bar.text(80);
         assert!(
             text.starts_with("Memory   900.0 MiB (no ceiling: memory.limit none)"),
@@ -934,9 +934,9 @@ mod tests {
         let mut statistics = json!({"memory": graph_memory(), "process": {"models": []}});
         add_to_statistics(&mut statistics);
         let memory = &statistics["process"]["memory"];
-        assert!(memory["limitSource"].is_string(), "{memory}");
+        assert!(memory["limit_source"].is_string(), "{memory}");
         assert!(memory["segments"].is_array(), "{memory}");
-        assert!(memory["usedBytes"].is_u64(), "{memory}");
-        assert!(memory.get("limitError").is_none(), "{memory}");
+        assert!(memory["used_bytes"].is_u64(), "{memory}");
+        assert!(memory.get("limit_error").is_none(), "{memory}");
     }
 }

@@ -375,8 +375,8 @@ export const Workspace = {
             title="Run administration (--admin-runs): every client's running queries; kill one.">Runs</button>
       <template v-if="state.graph">
         <span class="graph-name" :title="state.graph.name"><span v-if="graphName.dir" class="graph-name-dir"><bdi>{{ graphName.dir }}</bdi></span><span class="graph-name-base">{{ graphName.base }}</span></span>
-        <span class="badge" :title="state.graph.vertexCount + ' vertices, ' + state.graph.edgeCount + ' edges'">
-          {{ formatCount(state.graph.vertexCount) }} V · {{ formatCount(state.graph.edgeCount) }} E
+        <span class="badge" :title="state.graph.vertex_count + ' vertices, ' + state.graph.edge_count + ' edges'">
+          {{ formatCount(state.graph.vertex_count) }} V · {{ formatCount(state.graph.edge_count) }} E
         </span>
         <layer-badge></layer-badge>
       </template>

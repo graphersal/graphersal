@@ -10,7 +10,7 @@
 //! JSON forms:
 //!
 //! - an **entry** (`list_indexes`): `{name, element: "vertex"|"edge", label, key, type,
-//!   transform, unique, served, reason, stats: {entries, distinctValues, skipped, bytes}}`;
+//!   transform, unique, served, reason, stats: {entries, distinct_values, skipped, bytes}}`;
 //!   `unique` is `true` for a unique constraint; `label` is
 //!   `null` for a label-less index (every element of the kind, unlabeled ones included);
 //!   `transform` is `null` for an index of the values themselves (else `"to_lower"`, `"each"`,
@@ -126,7 +126,7 @@ fn entry(name: &str, index: &PropertyIndexDefinition, stats: Option<PropertyInde
     let stats = stats.map(|stats| {
         json!({
             "entries": stats.entries,
-            "distinctValues": stats.distinct_values,
+            "distinct_values": stats.distinct_values,
             "skipped": stats.skipped,
             "bytes": stats.bytes,
         })
@@ -489,7 +489,7 @@ mod tests {
         assert_eq!(created["index"]["element"], "vertex");
         assert_eq!(created["index"]["served"], true);
         assert_eq!(created["index"]["stats"]["entries"], 4);
-        assert_eq!(created["index"]["stats"]["distinctValues"], 4);
+        assert_eq!(created["index"]["stats"]["distinct_values"], 4);
         assert!(created["index"]["stats"]["bytes"].as_u64().unwrap() > 0);
         let edge = s.create_index(&json!({
             "element": "edge", "label": "knows", "key": "weight", "name": "w"
@@ -500,7 +500,7 @@ mod tests {
         assert_eq!(list.as_array().unwrap().len(), 2);
         assert_eq!(list[0]["name"], "person_age");
         assert_eq!(s.index_count().unwrap(), 2);
-        assert_eq!(s.info().unwrap()["propertyIndexes"], 2);
+        assert_eq!(s.info().unwrap()["property_indexes"], 2);
         assert_eq!(s.info().unwrap()["catalog"]["property_index"], 2);
         let memory = &s.statistics().unwrap()["memory"];
         assert!(
@@ -710,7 +710,7 @@ mod tests {
         let edge = s.create_index(&json!({"element": "edge", "key": "weight", "label": null}));
         assert_eq!(edge["index"]["name"], "weight_edge", "{edge}");
         assert_eq!(s.index_count().unwrap(), 2);
-        assert_eq!(s.info().unwrap()["propertyIndexes"], 2);
+        assert_eq!(s.info().unwrap()["property_indexes"], 2);
         assert_eq!(s.info().unwrap()["catalog"]["property_index_ext"], 2);
         // The name is taken across both kinds; an empty label is a mistake, not label-less.
         let taken = s.create_index(&json!({"label": "person", "key": "age", "name": "name"}));

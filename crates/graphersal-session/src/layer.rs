@@ -3,8 +3,8 @@
 //!
 //! - [`Session::info`] carries `layer` on a layered graph ([`layer_info`], from
 //!   `AnyGraph::layer_summary`: no diff walk), absent on any other graph:
-//!   `{base, baseRef: {graphId, commitSeq, committedAt} | null, added: {vertices, edges},
-//!   modified: {vertices, edges}, removed: {vertices, edges}, ownBytes, sharedBytes}`.
+//!   `{base, base_ref: {graph_id, commit_seq, committed_at} | null, added: {vertices, edges},
+//!   modified: {vertices, edges}, removed: {vertices, edges}, own_bytes, shared_bytes}`.
 //! - The drawing's columns carry `vertexOrigin` / `edgeOrigin` and the inspector's element
 //!   `origin` on a layered graph only (`crate::display`).
 //! - [`Session::layer_diff`] answers `{ok: true, diff}` (the engine's `LayerDiff::to_property`
@@ -40,19 +40,19 @@ pub fn layer_info(summary: &LayerSummary) -> Value {
     let counts = |counts: &graphersal::storage::LayerCounts| json!({"vertices": counts.vertices, "edges": counts.edges});
     let base_ref = summary.base_ref.map(|base_ref| {
         json!({
-            "graphId": format_uuid(base_ref.graph_id()),
-            "commitSeq": base_ref.commit_seq(),
-            "committedAt": base_ref.committed_at(),
+            "graph_id": format_uuid(base_ref.graph_id()),
+            "commit_seq": base_ref.commit_seq(),
+            "committed_at": crate::time::instant(Some(base_ref.committed_at())),
         })
     });
     json!({
         "base": summary.base.as_str(),
-        "baseRef": base_ref,
+        "base_ref": base_ref,
         "added": counts(&summary.added),
         "modified": counts(&summary.modified),
         "removed": counts(&summary.removed),
-        "ownBytes": summary.own_bytes,
-        "sharedBytes": summary.shared_bytes,
+        "own_bytes": summary.own_bytes,
+        "shared_bytes": summary.shared_bytes,
     })
 }
 

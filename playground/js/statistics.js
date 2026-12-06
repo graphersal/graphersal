@@ -49,7 +49,7 @@ export function formatLimit(key, value) {
   if (value === null || value === undefined) return 'none';
   if (typeof value === 'number') {
     if (BYTE_KEYS.has(key) || SCRIPT_BYTE_KEYS.has(key)) return formatBytes(value);
-    if (key === 'evaluationTimeout' || key === 'scriptTimeoutMs') return `${formatCount(value)} ms`;
+    if (key === 'evaluationTimeout' || key === 'script_timeout_ms') return `${formatCount(value)} ms`;
     return formatCount(value);
   }
   return typeof value === 'string' ? value : JSON.stringify(value);
@@ -67,12 +67,12 @@ export function processMemoryRows(process) {
   const rows = [];
   const mem = process.memory;
   if (mem) {
-    if (typeof mem.rssBytes === 'number') {
-      const peak = typeof mem.peakRssBytes === 'number' ? ` (peak ${formatBytes(mem.peakRssBytes)})` : '';
-      rows.push({ name: 'Process memory (RSS)', text: `${formatBytes(mem.rssBytes)}${peak}` });
+    if (typeof mem.rss_bytes === 'number') {
+      const peak = typeof mem.peak_rss_bytes === 'number' ? ` (peak ${formatBytes(mem.peak_rss_bytes)})` : '';
+      rows.push({ name: 'Process memory (RSS)', text: `${formatBytes(mem.rss_bytes)}${peak}` });
     }
-    if (typeof mem.liveHeapBytes === 'number') rows.push({ name: 'Live heap', text: formatBytes(mem.liveHeapBytes) });
-    if (typeof mem.wasmMemoryBytes === 'number') rows.push({ name: 'WebAssembly memory', text: formatBytes(mem.wasmMemoryBytes) });
+    if (typeof mem.live_heap_bytes === 'number') rows.push({ name: 'Live heap', text: formatBytes(mem.live_heap_bytes) });
+    if (typeof mem.wasm_memory_bytes === 'number') rows.push({ name: 'WebAssembly memory', text: formatBytes(mem.wasm_memory_bytes) });
   }
   for (const m of process.models || []) {
     // `measured: false`: no tracking allocator counted the load, the size is the definition's estimate.
@@ -183,10 +183,10 @@ export function statisticsModel(raw) {
   for (const [key, value] of Object.entries(presets.options || {})) {
     limits.push({ key, text: formatLimit(key, value), source: 'preset' });
   }
-  if (presets.scriptTimeoutMs !== null && presets.scriptTimeoutMs !== undefined) {
-    limits.push({ key: 'script timeout', text: formatLimit('scriptTimeoutMs', presets.scriptTimeoutMs), source: 'preset' });
+  if (presets.script_timeout_ms !== null && presets.script_timeout_ms !== undefined) {
+    limits.push({ key: 'script timeout', text: formatLimit('script_timeout_ms', presets.script_timeout_ms), source: 'preset' });
   }
-  for (const [key, value] of Object.entries(presets.scriptLimits || {})) {
+  for (const [key, value] of Object.entries(presets.script_limits || {})) {
     limits.push({ key: `script.${key}`, text: formatLimit(key, value), source: 'script' });
   }
   for (const [key, value] of Object.entries(defaults)) {

@@ -11,35 +11,35 @@
 //! JSON forms:
 //!
 //! - an **entry** (`list_compressions`): `{name, element: "vertex"|"edge", label, path, codec:
-//!   "lz4"|"dedup", minBytes, dictionary, served, reason, stats: {compressedValues,
-//!   plainBytes, storedBytes, dictionaryBytes, distinctValues}}`; `path` is the canonical
-//!   jpath text (`$.details.career.cv`); for a `dedup` rule `compressedValues` counts the
-//!   shared values and `distinctValues` the distinct texts among them; `served` is false and
+//!   "lz4"|"dedup", min_bytes, dictionary, served, reason, stats: {compressed_values,
+//!   plain_bytes, stored_bytes, dictionary_bytes, distinct_values}}`; `path` is the canonical
+//!   jpath text (`$.details.career.cv`); for a `dedup` rule `compressed_values` counts the
+//!   shared values and `distinct_values` the distinct texts among them; `served` is false and
 //!   `stats` `null` when the rule is not applied, and `reason` (else `null`) says why: the
 //!   storage applies no compression rules, or the rule's `codec`, `element` or `path` is not
 //!   known to this version (a newer one wrote it, kept as read,
 //!   [`CompressionDefinition::unserved_reason`]; `codec`/`element`/`path` show the names as
 //!   read);
-//! - a **spec** (`define_compression`): `{name, label, path, element?, codec?, minBytes?,
-//!   dictionary?, replaces?}`; `codec` is `"lz4"` (default: minBytes 256, a dictionary) or
-//!   `"dedup"` (minBytes 0, no dictionary: `dictionary: true` is a field error); `replaces`
+//! - a **spec** (`define_compression`): `{name, label, path, element?, codec?, min_bytes?,
+//!   dictionary?, replaces?}`; `codec` is `"lz4"` (default: min_bytes 256, a dictionary) or
+//!   `"dedup"` (min_bytes 0, no dictionary: `dictionary: true` is a field error); `replaces`
 //!   names the rule an edit started from (a rename stores the new name and drops the old one
 //!   in one commit);
 //! - **field errors** (a refused define): `[{field, message, help?}]` with `field` one of
-//!   `name`, `element`, `label`, `path`, `codec`, `minBytes`, `dictionary` or `general`, the
+//!   `name`, `element`, `label`, `path`, `codec`, `min_bytes`, `dictionary` or `general`, the
 //!   same shape as the saved queries' editor.
 //! - an **estimate spec** (`estimate_compression`, read-only): `{label, path, element?, codec?,
-//!   minBytes?, dictionary?}`; each optional key given narrows the candidates (none: `lz4`
+//!   min_bytes?, dictionary?}`; each optional key given narrows the candidates (none: `lz4`
 //!   with and without a dictionary at 64, 128, 256, 512 and 1024 bytes, plus the current
 //!   rule's parameters); `codec` is a name or a list of names (`["lz4", "dedup"]` measures
 //!   both; `dedup` at 0, 25, 64, 128 and 256 bytes);
-//! - an **estimate** (`{ok: true, estimate}`): `{element, label, path, elements, valuesFound,
-//!   stringValues, stringBytes, sampled, measuredValues, histogram: [{minBytes, maxBytes,
-//!   values, bytes}], candidates: [{codec, minBytes, dictionary, compressedValues, plainBytes,
-//!   storedBytes, dictionaryBytes, distinctValues, savedBytes, ratio, current,
-//!   encodeBytesPerSec, decodeBytesPerSec}], best, current: {name, codec, minBytes, dictionary,
+//! - an **estimate** (`{ok: true, estimate}`): `{element, label, path, elements, values_found,
+//!   string_values, string_bytes, sampled, measured_values, histogram: [{min_bytes, max_bytes,
+//!   values, bytes}], candidates: [{codec, min_bytes, dictionary, compressed_values, plain_bytes,
+//!   stored_bytes, dictionary_bytes, distinct_values, saved_bytes, ratio, current,
+//!   encode_bytes_per_sec, decode_bytes_per_sec}], best, current: {name, codec, min_bytes, dictionary,
 //!   stats} | null,
-//!   warnings: [{code, message}], elapsedMs, graphChanged: false}`; `best` is the index of the
+//!   warnings: [{code, message}], elapsed_ms, graph_changed: false}`; `best` is the index of the
 //!   candidate that saves the most (`null`: none saves anything).
 
 use crate::error::SessionError;
@@ -62,7 +62,7 @@ const KEYS: [&str; 8] = [
     "path",
     "element",
     "codec",
-    "minBytes",
+    "min_bytes",
     "dictionary",
     "replaces",
 ];
@@ -76,11 +76,11 @@ const STORAGE_APPLIES_NONE: &str = "this storage keeps the rule in its catalog b
 fn entry(name: &str, rule: &CompressionDefinition, stats: Option<CompressionStats>) -> Value {
     let stats = stats.map(|stats| {
         json!({
-            "compressedValues": stats.compressed_values,
-            "plainBytes": stats.plain_bytes,
-            "storedBytes": stats.stored_bytes,
-            "dictionaryBytes": stats.dictionary_bytes,
-            "distinctValues": stats.distinct_values,
+            "compressed_values": stats.compressed_values,
+            "plain_bytes": stats.plain_bytes,
+            "stored_bytes": stats.stored_bytes,
+            "dictionary_bytes": stats.dictionary_bytes,
+            "distinct_values": stats.distinct_values,
         })
     });
     let served = stats.is_some();
@@ -94,7 +94,7 @@ fn entry(name: &str, rule: &CompressionDefinition, stats: Option<CompressionStat
         "label": rule.label(),
         "path": rule.path_text(),
         "codec": rule.codec_name(),
-        "minBytes": rule.min_bytes(),
+        "min_bytes": rule.min_bytes(),
         "dictionary": rule.dictionary(),
         "served": served,
         "reason": reason,
@@ -108,7 +108,7 @@ const ESTIMATE_KEYS: [&str; 6] = [
     "path",
     "element",
     "codec",
-    "minBytes",
+    "min_bytes",
     "dictionary",
 ];
 
@@ -120,18 +120,18 @@ pub fn estimate_json(estimate: &CompressionEstimate) -> Value {
         .map(|c| {
             json!({
                 "codec": c.candidate.codec.name(),
-                "minBytes": c.candidate.min_bytes,
+                "min_bytes": c.candidate.min_bytes,
                 "dictionary": c.candidate.dictionary,
-                "compressedValues": c.compressed_values,
-                "plainBytes": c.plain_bytes,
-                "storedBytes": c.stored_bytes,
-                "dictionaryBytes": c.dictionary_bytes,
-                "distinctValues": c.distinct_values,
-                "savedBytes": c.saved_bytes,
+                "compressed_values": c.compressed_values,
+                "plain_bytes": c.plain_bytes,
+                "stored_bytes": c.stored_bytes,
+                "dictionary_bytes": c.dictionary_bytes,
+                "distinct_values": c.distinct_values,
+                "saved_bytes": c.saved_bytes,
                 "ratio": c.ratio(),
                 "current": c.current,
-                "encodeBytesPerSec": c.encode_bytes_per_sec,
-                "decodeBytesPerSec": c.decode_bytes_per_sec,
+                "encode_bytes_per_sec": c.encode_bytes_per_sec,
+                "decode_bytes_per_sec": c.decode_bytes_per_sec,
             })
         })
         .collect();
@@ -140,8 +140,8 @@ pub fn estimate_json(estimate: &CompressionEstimate) -> Value {
         .iter()
         .map(|b| {
             json!({
-                "minBytes": b.min_bytes,
-                "maxBytes": b.max_bytes,
+                "min_bytes": b.min_bytes,
+                "max_bytes": b.max_bytes,
                 "values": b.values,
                 "bytes": b.bytes,
             })
@@ -151,14 +151,14 @@ pub fn estimate_json(estimate: &CompressionEstimate) -> Value {
         json!({
             "name": current.name,
             "codec": current.rule.codec().name(),
-            "minBytes": current.rule.min_bytes(),
+            "min_bytes": current.rule.min_bytes(),
             "dictionary": current.rule.dictionary(),
             "stats": {
-                "compressedValues": current.stats.compressed_values,
-                "plainBytes": current.stats.plain_bytes,
-                "storedBytes": current.stats.stored_bytes,
-                "dictionaryBytes": current.stats.dictionary_bytes,
-                "distinctValues": current.stats.distinct_values,
+                "compressed_values": current.stats.compressed_values,
+                "plain_bytes": current.stats.plain_bytes,
+                "stored_bytes": current.stats.stored_bytes,
+                "dictionary_bytes": current.stats.dictionary_bytes,
+                "distinct_values": current.stats.distinct_values,
             },
         })
     });
@@ -172,18 +172,18 @@ pub fn estimate_json(estimate: &CompressionEstimate) -> Value {
         "label": estimate.label,
         "path": estimate.path,
         "elements": estimate.elements,
-        "valuesFound": estimate.values_found,
-        "stringValues": estimate.string_values,
-        "stringBytes": estimate.string_bytes,
+        "values_found": estimate.values_found,
+        "string_values": estimate.string_values,
+        "string_bytes": estimate.string_bytes,
         "sampled": estimate.sampled,
-        "measuredValues": estimate.measured_values,
+        "measured_values": estimate.measured_values,
         "histogram": histogram,
         "candidates": candidates,
         "best": estimate.best,
         "current": current,
         "warnings": warnings,
-        "elapsedMs": estimate.elapsed_micros as f64 / 1000.0,
-        "graphChanged": false,
+        "elapsed_ms": estimate.elapsed_micros / 1000,
+        "graph_changed": false,
     })
 }
 
@@ -192,7 +192,7 @@ pub fn estimate_request(spec: &Value) -> Result<CompressionEstimateRequest, Vec<
     let Some(object) = spec.as_object() else {
         return Err(vec![FieldError::new(
             "general",
-            "the estimate is a JSON object {label, path, element?, codec?, minBytes?, \
+            "the estimate is a JSON object {label, path, element?, codec?, min_bytes?, \
              dictionary?}",
         )]);
     };
@@ -271,14 +271,14 @@ pub fn estimate_request(spec: &Value) -> Result<CompressionEstimateRequest, Vec<
             )),
         }
     }
-    let min_bytes = match spec.get("minBytes") {
+    let min_bytes = match spec.get("min_bytes") {
         None | Some(Value::Null) => None,
         Some(value) => match value.as_u64().and_then(|n| u32::try_from(n).ok()) {
             Some(n) => Some(n),
             None => {
                 errors.push(FieldError::new(
-                    "minBytes",
-                    "minBytes is a whole number of bytes (1 to 16777216; 0 allowed for dedup)",
+                    "min_bytes",
+                    "min_bytes is a whole number of bytes (1 to 16777216; 0 allowed for dedup)",
                 ));
                 None
             }
@@ -319,7 +319,7 @@ fn field_of(err: &DefinitionError) -> FieldError {
         DefinitionError::InvalidName { .. } => "name".to_string(),
         DefinitionError::InvalidField { field, .. } => match field.as_str() {
             "label" | "path" | "dictionary" | "codec" => field.clone(),
-            "min_bytes" => "minBytes".to_string(),
+            "min_bytes" => "min_bytes".to_string(),
             _ => "general".to_string(),
         },
         DefinitionError::Conflict { .. } => error.field.clone(),
@@ -366,7 +366,7 @@ impl Session {
         let Some(object) = spec.as_object() else {
             return Err(vec![FieldError::new(
                 "general",
-                "the rule is a JSON object {name, label, path, element?, codec?, minBytes?, \
+                "the rule is a JSON object {name, label, path, element?, codec?, min_bytes?, \
                  dictionary?, replaces?}",
             )]);
         };
@@ -435,14 +435,14 @@ impl Session {
                 Codec::Lz4
             }),
         };
-        let min_bytes = match spec.get("minBytes") {
+        let min_bytes = match spec.get("min_bytes") {
             None | Some(Value::Null) => None,
             Some(value) => match value.as_u64().and_then(|n| u32::try_from(n).ok()) {
                 Some(n) => Some(n),
                 None => {
                     errors.push(FieldError::new(
-                        "minBytes",
-                        "minBytes is a whole number of bytes (1 to 16777216; 0 allowed for dedup)",
+                        "min_bytes",
+                        "min_bytes is a whole number of bytes (1 to 16777216; 0 allowed for dedup)",
                     ));
                     None
                 }
@@ -671,11 +671,11 @@ mod tests {
     fn define_list_recompress_rename_and_drop() {
         let mut s = session_with_text();
         let defined = s.define_compression(&json!({
-            "name": "cv", "label": "customer", "path": "cv", "minBytes": 64
+            "name": "cv", "label": "customer", "path": "cv", "min_bytes": 64
         }));
         assert_eq!(defined["ok"], true, "{defined}");
         assert_eq!(defined["rule"]["path"], "$.cv");
-        assert_eq!(defined["rule"]["stats"]["compressedValues"], 1);
+        assert_eq!(defined["rule"]["stats"]["compressed_values"], 1);
         assert_eq!(s.list_compressions().unwrap().as_array().unwrap().len(), 1);
         assert_eq!(s.compression_count().unwrap(), 1);
         let again = s.define_compression(&json!({"name": "cv", "label": "customer", "path": "x"}));
@@ -686,7 +686,10 @@ mod tests {
         }));
         assert_eq!(edited["ok"], true, "{edited}");
         assert_eq!(s.list_compressions().unwrap()[0]["name"], "cv2");
-        assert_eq!(s.recompress("cv2").unwrap()["stats"]["compressedValues"], 1);
+        assert_eq!(
+            s.recompress("cv2").unwrap()["stats"]["compressed_values"],
+            1
+        );
         assert!(s.recompress("nope").is_err());
         assert!(s.drop_compression("cv2").unwrap());
         assert!(!s.drop_compression("cv2").unwrap());
@@ -699,7 +702,7 @@ mod tests {
         let mut s = session_with_text();
         let refused = s.define_compression(&json!({
             "name": "bad name", "label": "", "path": "a[0]", "element": "node",
-            "minBytes": -1, "codec": "zip", "dictionary": "yes"
+            "min_bytes": -1, "codec": "zip", "dictionary": "yes"
         }));
         assert_eq!(refused["ok"], false);
         let fields: Vec<&str> = refused["errors"]
@@ -708,7 +711,7 @@ mod tests {
             .iter()
             .map(|e| e["field"].as_str().unwrap())
             .collect();
-        for field in ["label", "element", "codec", "minBytes", "dictionary"] {
+        for field in ["label", "element", "codec", "min_bytes", "dictionary"] {
             assert!(fields.contains(&field), "{field}: {refused}");
         }
         let refused = s.define_compression(&json!({
@@ -741,36 +744,36 @@ mod tests {
         assert_eq!(answer["ok"], true, "{answer}");
         let estimate = &answer["estimate"];
         assert_eq!(estimate["path"], "$.cv");
-        assert_eq!(estimate["valuesFound"], 1);
-        assert_eq!(estimate["graphChanged"], false);
+        assert_eq!(estimate["values_found"], 1);
+        assert_eq!(estimate["graph_changed"], false);
         assert_eq!(estimate["candidates"].as_array().unwrap().len(), 10);
-        assert_eq!(estimate["histogram"][0]["minBytes"], 0);
+        assert_eq!(estimate["histogram"][0]["min_bytes"], 0);
         assert!(estimate["best"].is_u64(), "{estimate}");
         assert_eq!(estimate["current"], Value::Null);
         assert_eq!(s.statistics().unwrap(), info, "nothing changed");
         assert_eq!(s.compression_count().unwrap(), 0);
         // One candidate; defining it gives what it promised.
         let one = s.estimate_compression(&json!({
-            "label": "customer", "path": "cv", "minBytes": 64, "dictionary": false
+            "label": "customer", "path": "cv", "min_bytes": 64, "dictionary": false
         }));
         let candidates = one["estimate"]["candidates"].as_array().unwrap().clone();
         assert_eq!(candidates.len(), 1, "{one}");
         let defined = s.define_compression(&json!({
-            "name": "cv", "label": "customer", "path": "cv", "minBytes": 64, "dictionary": false
+            "name": "cv", "label": "customer", "path": "cv", "min_bytes": 64, "dictionary": false
         }));
         for key in [
-            "compressedValues",
-            "plainBytes",
-            "storedBytes",
-            "dictionaryBytes",
+            "compressed_values",
+            "plain_bytes",
+            "stored_bytes",
+            "dictionary_bytes",
         ] {
             assert_eq!(defined["rule"]["stats"][key], candidates[0][key], "{key}");
         }
         let again = s.estimate_compression(&json!({"label": "customer", "path": "cv"}));
         assert_eq!(again["estimate"]["current"]["name"], "cv", "{again}");
         assert_eq!(
-            again["estimate"]["current"]["stats"]["storedBytes"],
-            candidates[0]["storedBytes"]
+            again["estimate"]["current"]["stats"]["stored_bytes"],
+            candidates[0]["stored_bytes"]
         );
     }
 
@@ -793,8 +796,8 @@ mod tests {
             ["path"]
         );
         assert_eq!(
-            fields(json!({"label": "customer", "path": "cv", "minBytes": 0})),
-            ["minBytes"]
+            fields(json!({"label": "customer", "path": "cv", "min_bytes": 0})),
+            ["min_bytes"]
         );
         assert_eq!(
             fields(json!({
@@ -827,20 +830,20 @@ mod tests {
         assert_eq!(candidates.len(), 15, "{answer}");
         let best = &candidates[answer["estimate"]["best"].as_u64().unwrap() as usize];
         assert_eq!(best["codec"], "dedup", "{answer}");
-        assert_eq!(best["distinctValues"], 3);
+        assert_eq!(best["distinct_values"], 3);
         // The rule holds what the estimate said.
         let defined = s.define_compression(&json!({
             "name": "path", "label": "symbol", "path": "path", "codec": "dedup",
-            "minBytes": best["minBytes"]
+            "min_bytes": best["min_bytes"]
         }));
         assert_eq!(defined["ok"], true, "{defined}");
         assert_eq!(defined["rule"]["codec"], "dedup");
         assert_eq!(defined["rule"]["dictionary"], false);
         for key in [
-            "compressedValues",
-            "plainBytes",
-            "storedBytes",
-            "distinctValues",
+            "compressed_values",
+            "plain_bytes",
+            "stored_bytes",
+            "distinct_values",
         ] {
             assert_eq!(defined["rule"]["stats"][key], best[key], "{key}");
         }
@@ -904,7 +907,7 @@ mod tests {
         store_compression(&mut fw, rule(), false, None).unwrap();
         assert_eq!(compressions_in(&tg).unwrap(), compressions_in(&fw).unwrap());
         assert_eq!(
-            compression_in(&fw, "cv").unwrap()["stats"]["compressedValues"],
+            compression_in(&fw, "cv").unwrap()["stats"]["compressed_values"],
             1
         );
         assert_eq!(compression_in(&fw, "none").unwrap(), Value::Null);
