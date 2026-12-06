@@ -211,7 +211,9 @@ fn one_endpoint_serves_two_contexts() {
     assert_eq!(persons(&mcp, &registry, &session, Some("b")), "5");
     let (text, _) = tool(&mcp, &registry, &session, "list_graphs", json!({}));
     assert!(
-        text.contains("{\"name\":\"a\",\"kind\":\"plain\",\"state\":\"loaded\",\"readOnly\":true}"),
+        text.contains(
+            "{\"name\":\"a\",\"kind\":\"plain\",\"state\":\"loaded\",\"read_only\":true}"
+        ),
         "{text}"
     );
 

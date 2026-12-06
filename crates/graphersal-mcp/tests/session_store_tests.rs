@@ -279,7 +279,7 @@ fn a_restarted_directory_endpoint_keeps_the_sessions_of_its_store() {
     assert_eq!(note, "note: alias \"prod\" was renamed to \"live\"");
     let listing: Value = serde_json::from_str(listing).unwrap();
     assert_eq!(listing["selected"], "live");
-    assert_eq!(listing["selectedGraph"], "a");
+    assert_eq!(listing["selected_graph"], "a");
     // The note was told once, also across another restart.
     let third = Mcp::new(false, None, false)
         .with_session_store(store.clone())

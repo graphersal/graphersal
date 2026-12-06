@@ -518,7 +518,7 @@ snapshot now, optionally named) and **Mark** (name the current position), and th
   refused); **Back up from memory** writes the intact graph in memory into a new directory
   without touching the damaged store, then repair the store with `graphersal store repair`. A
   banner at the top says the same in every tab (through the change feed), and MCP's
-  `graph_info` carries it (`damageFound`), so an agent learns why writes fail.
+  `graph_info` carries it (`damage_found`), so an agent learns why writes fail.
 
 The server runs on a **single-file store** the same way (`graphersal --graph graph.gstore
 --server`, `--create-store` creates it); a fork of it becomes a `.gstore` file next to it
@@ -780,8 +780,8 @@ The list is the same on every `--graph` source; there are no persistence tools:
 | `validate_schema` `{schema, mode?}`, `validate_schema_patch` `{patch}`, `diff_schema` `{schema}` | Check a proposed schema or a JSON Merge Patch against the data, without applying |
 | `set_schema` `{schema, mode?}`, `patch_schema` `{patch}` | Store a schema, patch the stored one (validated against the data) |
 | `list_compressions` | The [compression rules](../users_guide/compressed_properties.md) with their stats (also in read-only mode) |
-| `estimate_compression` `{label, path, element?, codec?, minBytes?, dictionary?}` | [Estimates](../users_guide/compressed_properties.md#estimating-the-gain) what rules for that label and path would save on the current data, without changing the graph (also in read-only mode) |
-| `define_compression` `{name, label, path, element?, minBytes?, dictionary?, replaces?}`, `drop_compression` `{name}`, `recompress` `{name}` | Define, drop or re-run a compression rule (refused in read-only mode); a refused rule answers its field errors |
+| `estimate_compression` `{label, path, element?, codec?, min_bytes?, dictionary?}` | [Estimates](../users_guide/compressed_properties.md#estimating-the-gain) what rules for that label and path would save on the current data, without changing the graph (also in read-only mode) |
+| `define_compression` `{name, label, path, element?, min_bytes?, dictionary?, replaces?}`, `drop_compression` `{name}`, `recompress` `{name}` | Define, drop or re-run a compression rule (refused in read-only mode); a refused rule answers its field errors |
 | `list_indexes` | The [property indexes](../users_guide/property_indexes.md) with their `type` and stats (`entries`, `distinctValues`, `bytes`; `served: false` with a `reason` when the storage serves none or the index type is unknown to this version) (also in read-only mode) |
 | `create_index` `{label, key, element?, name?, type?}`, `drop_index` `{name}` | Create (built from the data in the same commit) or drop a property index; `type` is an enum of the known [index types](../users_guide/property_indexes.md#index-types) (`memory-ordered`, the default); refused in read-only mode, where `query` also refuses `g.create_index`/`g.drop_index`; a refused index answers its field errors (an unknown type, a key the schema declares as a vector, a list or a map) |
 | `list_saved_queries` `{folder?, search?}` | The [saved queries](../users_guide/saved_queries.md) stored in the graph: name, folder, description, parameters (JSON Schema, default, required, description), status (`error` with the reason when it cannot run), `writes` and `effects` (`true` and what it changes, for a query that writes); `folder` keeps a folder and those below it, `search` a text in the name or description (case-insensitive). With `--mcp-read-only` the queries that write are left out |
@@ -791,7 +791,7 @@ The list is the same on every `--graph` source; there are no persistence tools:
 | `advise` `{everything?}` | The [storage advisor](optimize.md)'s recommendations, each with its command, and their `groups` (`dedup: 74 keys, total -400.1 MiB` with the ids); changes nothing (also in read-only mode) |
 | `apply_recommendations` `{ids, everything?}` | Applies the recommendations the user picked (ids from `advise`) in ONE commit, all new compression rules in one pass over the data; all or nothing (an id no longer advised or a refused change applies nothing); refused in read-only mode |
 | `usage_statistics` `{max_rows?}` | Opt-in (only when `tools.include` of the [configuration](#the-mcp-configuration-file---mcp-config) names it): the endpoint's [usage statistics](#mcp-usage-statistics) since the server started (memory only) |
-| `statistics`, `graph_info` | Counts per label, memory and limits; what the server serves (name, counts, schema mode, source file or Store directory, `view` and a `note` while a read-only view is open, `damageFound`, `mcpReadOnly`, `answerLimitChars`, and on a layered graph `layer`: base name and `baseRef`, `added`/`modified`/`removed` counts, `ownBytes`, `sharedBytes`) |
+| `statistics`, `graph_info` | Counts per label, memory and limits; what the server serves (name, counts, schema mode, source file or Store directory, `view` and a `note` while a read-only view is open, `damage_found`, `mcp_read_only`, `answer_limit_chars`, and on a layered graph `layer`: base name and `baseRef`, `added`/`modified`/`removed` counts, `ownBytes`, `sharedBytes`) |
 
 ### Answer size and paging
 
@@ -806,7 +806,7 @@ of a saved query, `ok: 443 results (2.1 ms)`), followed by notes. `query`, `gql`
   item `"… N more"`, a cut map with the key `"…"`, and a note says so.
 
 On top of that the whole answer stays within the server's answer limit (`--mcp-max-chars`, default
-60000 characters; `graph_info` shows it as `answerLimitChars`). The limit never cuts inside a
+60000 characters; `graph_info` shows it as `answer_limit_chars`). The limit never cuts inside a
 result, so the JSON stays valid:
 
 - A list of results keeps its leading **whole** results that fit, and the note names what is
@@ -883,14 +883,14 @@ thing (per query plan, kept in the Store; off in read-only mode).
 
 | Key | What it counts |
 |---|---|
-| `startedAtMs`, `uptimeS` | When the counting started (milliseconds since the Unix epoch) and for how long |
-| `requests` | `total` JSON-RPC messages of a known (or no) session, `withoutSession`, `busy503` (answered `503` because the pool was busy) |
+| `started_at`, `uptime_ms` | When the counting started (RFC 3339, UTC) and for how long (milliseconds) |
+| `requests` | `total` JSON-RPC messages of a known (or no) session, `without_session`, `busy503` (answered `503` because the pool was busy) |
 | `methods` | Requests per JSON-RPC method (`initialize`, `tools/call`, ...; `(notification)`, `(other)`) |
-| `sessions` | `initialized`, and `activeLast5Min`: the distinct session ids seen in about the last five minutes (an estimate, `activeIsEstimate: true`; within a few percent) |
-| `refusals` | `queueFull`, `queueTimeout`, `clientLimit` (the [pool's limits](#read-only-serving-mode) for MCP requests), `tooManyConnections` (`--max-connections`, requests to `/mcp`), `stopping`, `unknownSession` (`404`), `unauthorized` (`--mcp-token`), `invalidRequest` (a wrong `Accept`, `Content-Type`, protocol version, size or JSON) |
-| `tools`, `savedQueries` | One row per tool and per saved query (run by `run_saved_query` or by its own tool): `calls`, `errors` (tool errors and refused calls), `totalMs`, `meanMs`, `maxMs`, `histogram` (calls below each bound of `latencyBucketsMs`, 1 ms to 10 s, the last entry the slower ones) and `answerChars`; most calls first. At most 1024 names each, further ones count as `(other)`; an unknown tool counts as `(unknown)` |
-| `clients` | One row per client name and version (the `clientInfo` of `initialize`): `initialized`, `requests`, `toolCalls`; the 4096 most recently initialized names are kept (`clientsKept`, `clientsMax`) |
-| `readOnly`, `statelessSessions` | The endpoint's mode |
+| `sessions` | `initialized`, and `active_last_5_min`: the distinct session ids seen in about the last five minutes (an estimate, `active_is_estimate: true`; within a few percent) |
+| `refusals` | `queue_full`, `queue_timeout`, `client_limit` (the [pool's limits](#read-only-serving-mode) for MCP requests), `too_many_connections` (`--max-connections`, requests to `/mcp`), `stopping`, `unknown_session` (`404`), `unauthorized` (`--mcp-token`), `invalid_request` (a wrong `Accept`, `Content-Type`, protocol version, size or JSON) |
+| `tools`, `saved_queries` | One row per tool and per saved query (run by `run_saved_query` or by its own tool): `calls`, `errors` (tool errors and refused calls), `total_us`, `mean_us`, `max_us` (integer microseconds), `histogram` (calls below each bound of `latency_buckets_ms`, 1 ms to 10 s, the last entry the slower ones) and `answerChars`; most calls first. At most 1024 names each, further ones count as `(other)`; an unknown tool counts as `(unknown)` |
+| `clients` | One row per client name and version (the `clientInfo` of `initialize`): `initialized`, `requests`, `tool_calls`; the 4096 most recently initialized names are kept (`clients_kept`, `clients_max`) |
+| `read_only`, `stateless_sessions` | The endpoint's mode |
 
 The playground shows the same in a dialog: click the **MCP** badge in the top bar (Refresh
 reads it again).
@@ -1274,19 +1274,19 @@ workspace (which reads the whole graph) is shown as an error.
 | `GET /api/v1/export?format=graphson\|graphml` | `saveGraph(format)` (download) |
 | `GET /api/v1/export?format=gsnap[&models=without]` | `saveGraph('snapshot', {withModels})`: the current state as a packed snapshot (binary download), with the embedding models of the store unless `models=without` |
 | `POST /api/v1/save` | Save to file: `{path, format, bytes, warnings}`, plus `schemaPath` when the schema was written to the `--schema` file, or `warning` when a stored schema could not be saved (GraphML/GraphSON without `--schema`) |
-| `GET /api/v1/store` | `storeInfo()`: `{store: null}` without a Store, else position, snapshots, marks, WAL, the creation parameters (`storeId`, `damagePolicy`, `createdText`, `chunkBytes`), `damageFound` (`[{foundBy, atText, problems}]`), `frozenByDamage`, `damageText`, `backupFromMemory`, `models` (the [embedding models](store_models.md) with their licences and `usedBySchema`) and `missingModels` |
-| `GET /api/v1/store/summary`, `GET /api/v1/store/details` | `storeSummary()`, `storeDetails()`: the Store menu's two calls. The summary is `GET /api/v1/store` with `compaction`, `compactionError`, `storeBytes(Text)` and `graphBytes(Text)` `null` and `detailsPending: true`: it reads only names, lengths and the store's small metadata files, never the WAL, an attic entry's WAL, a model blob or the graph's elements, so the menu opens at once however long the history is. The details `{details: {commitSeq, compaction, compactionError, storeBytes, storeBytesText, graphBytes, graphBytesText}}` follow (the graph's size is walked once per commit; the advice's prune estimate reads an attic entry's WAL only for a blob nothing else references, once per open store) |
+| `GET /api/v1/store` | `storeInfo()`: `{store: null}` without a Store, else position, snapshots, marks, WAL, the creation parameters (`store_id`, `damage_policy`, `created_text`, `chunk_bytes`), `damage_found` (`[{found_by, at_text, problems}]`), `frozen_by_damage`, `damage_text`, `backup_from_memory`, `models` (the [embedding models](store_models.md) with their licences and `used_by_schema`) and `missing_models` |
+| `GET /api/v1/store/summary`, `GET /api/v1/store/details` | `storeSummary()`, `storeDetails()`: the Store menu's two calls. The summary is `GET /api/v1/store` with `compaction`, `compaction_error`, `store_bytes(Text)` and `graph_bytes(Text)` `null` and `details_pending: true`: it reads only names, lengths and the store's small metadata files, never the WAL, an attic entry's WAL, a model blob or the graph's elements, so the menu opens at once however long the history is. The details `{details: {commit_seq, compaction, compaction_error, store_bytes, store_bytes_text, graph_bytes, graph_bytes_text}}` follow (the graph's size is walked once per commit; the advice's prune estimate reads an attic entry's WAL only for a blob nothing else references, once per open store) |
 | `POST /api/v1/store/checkpoint` `{name}`, `POST /api/v1/store/mark` `{name}` | `checkpoint(name)`, `mark(name)` (422 with the diagnostic on failure; 409 without a Store) |
 | `GET /api/v1/store/snapshot?commit=N[&models=without]` | a stored snapshot as `.gsnap` (no `commit`: the latest), with the store's [embedding models](store_models.md) unless `models=without` |
-| `POST /api/v1/store/view` `{target}` | `openView(target)`: serve the state at the target read-only: `{view: {commitSeq, label, timeText, target}, graph}`; `GET /api/v1/info` and `GET /api/v1/store` report `view` |
+| `POST /api/v1/store/view` `{target}` | `openView(target)`: serve the state at the target read-only: `{view: {commit_seq, label, time_text, target}, graph}`; `GET /api/v1/info` and `GET /api/v1/store` report `view` |
 | `POST /api/v1/store/live` | `closeView()`: back to the live graph |
-| `POST /api/v1/store/fork` `{target, dir}` | `fork(target, dir)`: `{fork: {dir, commitSeq, graphId, open, undo}}` (409: the directory exists) |
-| `POST /api/v1/store/rollback` `{target, delete}` | `rollback(target, delete)`: `{rollback: {target, previousCommitSeq, attic, undo, ...}, graph, store}` |
-| `GET /api/v1/store/attic/changes?id=&offset=&limit=` | `atticChanges(id, offset, limit)`: one page of commits (`limit` default 100, at most 500) and the totals over all of them: `{commitCount, mutationCount, totals, offset, limit, commits: [{commitSeq, timeText, principal, counts, samples}], hasMore}` |
-| `POST /api/v1/store/verify` | `verifyStore()`: `{verify: {ok, problems, notes, snapshotsChecked, segmentsChecked, recordsChecked}}` |
-| `POST /api/v1/store/backup` `{dir, full, from_memory}` | `backupStore(body)`: a backup into `dir` (default `<store>-backup` next to the store; a relative path is next to it; an existing backup of the store takes an increment): `{backup: {dir, incremental, fromMemory, commitSeq, bytesText, warnings, restore}, store}`; 422 with the report on damage (nothing kept; the store's damage policy applies) and for a refused backup; `from_memory` only after damage was found |
-| `GET /api/v1/store/compaction` | `compactionAdvice()`: `{compaction: {recommended, reason, decidedBy, compactable, totalBytes, liveBytes, garbageBytes, pruneBytes, pruneFirst, reclaimableBytes, spaceNeeded, freeSpace, policy, ...}}` (also in `GET /api/v1/store` as `compaction`, with `kind` and `space`) |
-| `POST /api/v1/store/compact` | `compactStore({dropMarks})`, optional body `{"dropMarks": true}` (an empty body is `{}`): `{compact: {keptFrom, snapshotsRemoved, segmentsRemoved, marksUnreachable, compacted, bytesBefore, bytesAfter, bytesFreed}, compaction}`; 409 in a read-only view; 409 (code `7000`) with `details.marksUnreachable: [...]` and nothing changed when the prune would make marks unreachable and `dropMarks` is not `true` (the playground sends it after the user confirmed) |
+| `POST /api/v1/store/fork` `{target, dir}` | `fork(target, dir)`: `{fork: {dir, commit_seq, graph_id, open, undo}}` (409: the directory exists) |
+| `POST /api/v1/store/rollback` `{target, delete}` | `rollback(target, delete)`: `{rollback: {target, previous_commit_seq, attic, undo, ...}, graph, store}` |
+| `GET /api/v1/store/attic/changes?id=&offset=&limit=` | `atticChanges(id, offset, limit)`: one page of commits (`limit` default 100, at most 500) and the totals over all of them: `{commit_count, mutation_count, totals, offset, limit, commits: [{commit_seq, time_text, principal, counts, samples}], has_more}` |
+| `POST /api/v1/store/verify` | `verifyStore()`: `{verify: {ok, problems, notes, snapshots_checked, segments_checked, records_checked}}` |
+| `POST /api/v1/store/backup` `{dir, full, from_memory}` | `backupStore(body)`: a backup into `dir` (default `<store>-backup` next to the store; a relative path is next to it; an existing backup of the store takes an increment): `{backup: {dir, incremental, from_memory, commit_seq, bytes_text, warnings, restore}, store}`; 422 with the report on damage (nothing kept; the store's damage policy applies) and for a refused backup; `from_memory` only after damage was found |
+| `GET /api/v1/store/compaction` | `compactionAdvice()`: `{compaction: {recommended, reason, decided_by, compactable, total_bytes, live_bytes, garbage_bytes, prune_bytes, prune_first, reclaimable_bytes, space_needed, free_space, policy, ...}}` (also in `GET /api/v1/store` as `compaction`, with `kind` and `space`) |
+| `POST /api/v1/store/compact` | `compactStore({drop_marks})`, optional body `{"drop_marks": true}` (an empty body is `{}`): `{compact: {kept_from, snapshots_removed, segments_removed, marks_unreachable, compacted, bytes_before, bytes_after, bytes_freed}, compaction}`; 409 in a read-only view; 409 (code `7000`) with `details.marks_unreachable: [...]` and nothing changed when the prune would make marks unreachable and `drop_marks` is not `true` (the playground sends it after the user confirmed) |
 | `POST /api/v1/store/attic/restore`, `/fork` (`{id, dir}`), `/remove` (`{id}`) | `atticRestore(id)`, `atticFork(id, dir)`, `atticRemove(id)` |
 | `GET /api/v1/queries?folder=` | `listQueries(folder)`: the saved queries `[{name, folder, description, params, status, error?, writes, effects, denied_writes}]` (an effect `{action, element, label, text}`) |
 | `GET /api/v1/queries/get?name=` | `getQuery(name)`: one with its `body`, `dialect`, `meta`; `null` when there is none |
@@ -1412,3 +1412,13 @@ curl -s -X POST localhost:8080/api/v1/gremlin -H 'Content-Type: application/json
 `X-Graphersal-Client` is optional (1 to 64 characters of letters, digits, `-` and `_`; anything else is `400`). A request without it (curl) is anonymous: its runs cannot be cancelled by id, and nothing else is lost. A library sends one UUID-like header per instance and an increasing integer run id (0 to 2^53-1; a string is `400`/`1041`) per client: `run_id` in the body of the query endpoints, `runId` in those of `POST /api/ui/execute` and `POST /api/v1/cancel`; the answer of a run echoes it as `run_id`, and a failed run's problem names it in `instance`. A second in-flight run of the same client with the same `runId` is `409` (`7009`). `POST /api/v1/cancel` needs the header; without a `runId` it cancels every run of that client.
 
 A host that sees its client leave (graphersal-server on hyper) sets a `graphersal_serve::Disconnect` on the request (`Request::with_disconnect`) and fires `Disconnect::signal`: every run of that request, queued or running, is cancelled and rolls back (`6001`). The dev server (tiny_http) cannot see a disconnect and does not use it.
+
+## Revisions: `ETag`, `If-Match`, `If-None-Match`
+
+The stored schema and every saved query have a **revision**: the first 32 hex characters of the SHA-256 of the document's canonical JSON (`GraphSchema::revision()`, `Definition::revision()`). Nothing is stored; the same document has the same revision after a restart, and a change and its undo give the same revision again (the content is the same). A graph without a stored schema has the revision of the empty schema.
+
+`GET /api/v1/schema/stored` and `GET /api/v1/queries/get` answer with `ETag: "<revision>"`; the answer of `queries/get` and of `queries/define` carries `revision` too, and the answer of `schema/set` as well (the schema document itself has no `revision` key, so a GET followed by a POST of the same body stays valid). `schema/patch` answers its new revision as `ETag` only.
+
+The writes `schema/set`, `schema/patch`, `queries/define` and `queries/drop` take an optional `If-Match: "<revision>"` (a weak `W/"..."` tag works too; `*` means "exists"). When the document has another revision, nothing is written and the answer is `412` with the problem code `5009` and `details.revision` = the current revision (absent when the document does not exist). `queries/define` also takes `If-None-Match: *` ("create only"): `412` with `5010` when the query exists. The check runs in the same session job as the write, so nothing can change in between. For `queries/define` the condition applies to the query written (`replaces` when it names one). Without a header the last write wins, as before.
+
+`schema/patch` documents `application/merge-patch+json` (RFC 7396) and still accepts `application/json`; every JSON body also accepts any `application/<name>+json` type.

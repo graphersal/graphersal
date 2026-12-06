@@ -125,8 +125,8 @@ export const state = reactive({
   layoutsRunning: 0, // engine layouts of the drawings in progress (layoutJobs): Stop cancels them
   saving: false,
   // The store (the dev server's Store directory, or the browser's store in memory): the
-  // read-only view of a past state served instead of the live graph ({commitSeq, label,
-  // timeText, target}), or null.
+  // read-only view of a past state served instead of the live graph ({commit_seq, label,
+  // time_text, target}), or null.
   storeView: null,
   storeVersion: 0, // bumped when the store changed (rollback, restore): the Store menu reloads
   storeBusy: false, // a store action (view, rollback, ...) is in progress

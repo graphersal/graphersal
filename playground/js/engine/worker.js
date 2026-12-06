@@ -71,7 +71,7 @@ const JSON_METHODS = {
   atticRemove: (id) => playground.atticRemove(id),
   verifyStore: () => playground.verifyStore(),
   compactionAdvice: () => playground.compactionAdvice(),
-  compactStore: (dropMarks) => playground.compactStore(!!dropMarks),
+  compactStore: (drop_marks) => playground.compactStore(!!drop_marks),
   switchDatabase: (id) => playground.switchDatabase(id),
   closeDatabase: (id) => playground.closeDatabase(id),
   // Saved queries (the catalog of the graph).

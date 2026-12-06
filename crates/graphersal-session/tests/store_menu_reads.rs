@@ -244,10 +244,10 @@ fn menu_reads_on_short_and_long_histories(orphan: bool) {
         assert_eq!(info["attic"].as_array().unwrap().len(), 2, "{info}");
         assert_eq!(info["models"].as_array().unwrap().len(), 1, "{info}");
         assert_eq!(
-            info["storeBytes"], info["compaction"]["totalBytes"],
+            info["store_bytes"], info["compaction"]["total_bytes"],
             "{info}"
         );
-        let wal = info["walBytes"].as_u64().unwrap();
+        let wal = info["wal_bytes"].as_u64().unwrap();
         reads.push((summary, details, whole, wal, first_details));
     }
     let (short, long) = (reads[0], reads[1]);
@@ -278,16 +278,16 @@ fn the_summary_and_the_details_together_are_the_store_info() {
     let info = session.store_info().unwrap();
     let summary = session.store_summary().unwrap();
     let details = session.store_details().unwrap();
-    assert_eq!(summary["detailsPending"], true);
-    assert_eq!(details["commitSeq"], info["commitSeq"]);
+    assert_eq!(summary["details_pending"], true);
+    assert_eq!(details["commit_seq"], info["commit_seq"]);
     for key in STORE_DETAIL_KEYS {
         assert_eq!(summary[*key], Value::Null, "{key}: {summary}");
         assert_eq!(details[*key], info[*key], "{key}");
     }
     assert!(info["compaction"].is_object(), "{info}");
-    assert!(info["graphBytes"].as_u64().unwrap() > 0, "{info}");
+    assert!(info["graph_bytes"].as_u64().unwrap() > 0, "{info}");
     assert_eq!(
-        info["storeBytes"], info["compaction"]["totalBytes"],
+        info["store_bytes"], info["compaction"]["total_bytes"],
         "{info}"
     );
     let Value::Object(fields) = &info else {

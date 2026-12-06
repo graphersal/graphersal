@@ -194,12 +194,12 @@ test('ready gate: an action started before the engine exists waits for it', asyn
 });
 
 test('a Store directory: store info, checkpoint, mark, snapshot downloads', async () => {
-  const store = { dir: '/tmp/data', commitSeq: 4, snapshots: [{ commitSeq: 2, name: 'm' }], marks: [] };
+  const store = { dir: '/tmp/data', commit_seq: 4, snapshots: [{ commit_seq: 2, name: 'm' }], marks: [] };
   const gsnap = new Uint8Array([71, 82, 83, 76]);
   const routes = {
     'GET /api/v1/store': [200, { store }],
-    'POST /api/v1/store/checkpoint': (init) => [200, { snapshot: { commitSeq: 4, name: JSON.parse(init.body).name } }],
-    'POST /api/v1/store/mark': (init) => [200, { mark: { name: JSON.parse(init.body).name, commitSeq: 4 } }],
+    'POST /api/v1/store/checkpoint': (init) => [200, { snapshot: { commit_seq: 4, name: JSON.parse(init.body).name } }],
+    'POST /api/v1/store/mark': (init) => [200, { mark: { name: JSON.parse(init.body).name, commit_seq: 4 } }],
   };
   const { fetch: jsonFetch, calls } = fakeFetch(routes);
   const fetch = async (url, init = {}) => {
@@ -212,8 +212,8 @@ test('a Store directory: store info, checkpoint, mark, snapshot downloads', asyn
   const engine = new HttpEngine({ ...INFO, store: '/tmp/data' }, { base: BASE, fetch });
   assert.equal((await engine.info()).store, '/tmp/data');
   assert.deepEqual(await engine.storeInfo(), store);
-  assert.deepEqual(await engine.checkpoint('nightly'), { commitSeq: 4, name: 'nightly' });
-  assert.deepEqual(await engine.mark('m2'), { name: 'm2', commitSeq: 4 });
+  assert.deepEqual(await engine.checkpoint('nightly'), { commit_seq: 4, name: 'nightly' });
+  assert.deepEqual(await engine.mark('m2'), { name: 'm2', commit_seq: 4 });
   assert.equal(calls[1].init.headers['Content-Type'], 'application/json');
   assert.equal(engine.snapshotUrl(2), `${BASE}api/v1/store/snapshot?commit=2`);
   const saved = await engine.saveGraph('snapshot');
@@ -234,7 +234,7 @@ test('a damaged store: info() carries the maintenance report for the banner', as
 });
 
 test('a backup directory: info() carries its marker for the read-only banner', async () => {
-  const backup = { commitSeq: 7, takenText: '2026-10-08T04:57:01Z', restore: 'graphersal store restore /tmp/bk' };
+  const backup = { commit_seq: 7, taken_text: '2026-10-08T04:57:01Z', restore: 'graphersal store restore /tmp/bk' };
   const engine = new HttpEngine({ ...INFO, store: '/tmp/bk', backup }, { base: BASE, fetch: fakeFetch({}).fetch });
   const info = await engine.info();
   assert.deepEqual(info.backup, backup);
@@ -243,19 +243,19 @@ test('a backup directory: info() carries its marker for the read-only banner', a
 });
 
 test('time travel on a Store: view, back to live, fork, rollback and the attic', async () => {
-  const view = { commitSeq: 2, label: 'Read-only view of commit 2', timeText: '2026-10-08T02:43:00Z' };
+  const view = { commit_seq: 2, label: 'Read-only view of commit 2', time_text: '2026-10-08T02:43:00Z' };
   const body = (init) => JSON.parse(init.body);
   const { fetch, calls } = fakeFetch({
     'POST /api/v1/store/view': (init) => [200, { view: { ...view, target: body(init).target }, graph: { name: view.label, vertexCount: 2 } }],
     'POST /api/v1/store/live': [200, { view: null, graph: { name: '/tmp/data', vertexCount: 5 } }],
-    'POST /api/v1/store/fork': (init) => [200, { fork: { dir: body(init).dir || '/tmp/data-fork-commit-2', commitSeq: 2, open: 'graphersal --graph /tmp/data-fork-commit-2 --server --port 0' } }],
-    'POST /api/v1/store/rollback': (init) => [200, { rollback: { target: 2, previousCommitSeq: 5, attic: body(init).delete ? null : 'a1' }, graph: { vertexCount: 2 }, store: { commitSeq: 2 } }],
-    'GET /api/v1/store/attic/changes': (init, u) => [200, { id: u.searchParams.get('id'), commitCount: 3, commits: [] }],
+    'POST /api/v1/store/fork': (init) => [200, { fork: { dir: body(init).dir || '/tmp/data-fork-commit-2', commit_seq: 2, open: 'graphersal --graph /tmp/data-fork-commit-2 --server --port 0' } }],
+    'POST /api/v1/store/rollback': (init) => [200, { rollback: { target: 2, previous_commit_seq: 5, attic: body(init).delete ? null : 'a1' }, graph: { vertexCount: 2 }, store: { commit_seq: 2 } }],
+    'GET /api/v1/store/attic/changes': (init, u) => [200, { id: u.searchParams.get('id'), commit_count: 3, commits: [] }],
     'POST /api/v1/store/verify': [200, { verify: { ok: true, problems: [], notes: [] } }],
     'GET /api/v1/store/compaction': [200, { compaction: { recommended: false, reason: 'small' } }],
-    'POST /api/v1/store/compact': [200, { compact: { bytesFreed: 10 }, compaction: { recommended: false } }],
-    'POST /api/v1/store/attic/restore': [200, { restored: { commitSeq: 5 }, graph: { vertexCount: 5 }, store: { commitSeq: 5 } }],
-    'POST /api/v1/store/attic/fork': (init) => [200, { fork: { dir: '/tmp/x', commitSeq: 5, id: body(init).id } }],
+    'POST /api/v1/store/compact': [200, { compact: { bytes_freed: 10 }, compaction: { recommended: false } }],
+    'POST /api/v1/store/attic/restore': [200, { restored: { commit_seq: 5 }, graph: { vertexCount: 5 }, store: { commit_seq: 5 } }],
+    'POST /api/v1/store/attic/fork': (init) => [200, { fork: { dir: '/tmp/x', commit_seq: 5, id: body(init).id } }],
     'POST /api/v1/store/attic/remove': (init) => [200, { removed: body(init).id }],
   });
   const engine = new HttpEngine({ ...INFO, store: '/tmp/data', view: null }, { base: BASE, fetch });
@@ -263,7 +263,7 @@ test('time travel on a Store: view, back to live, fork, rollback and the attic',
 
   const opened = await engine.openView({ mark: 'm1' });
   assert.deepEqual(opened.view.target, { mark: 'm1' });
-  assert.equal((await engine.info()).view.commitSeq, 2, 'info() follows the view');
+  assert.equal((await engine.info()).view.commit_seq, 2, 'info() follows the view');
   assert.equal(engine.graph.vertexCount, 2);
   await engine.closeView();
   assert.equal((await engine.info()).view, null);
@@ -294,12 +294,12 @@ test('time travel on a Store: view, back to live, fork, rollback and the attic',
   assert.equal((await engine.compactionAdvice()).compaction.recommended, false);
   assert.equal(calls.at(-1).path, '/api/v1/store/compaction');
   assert.equal(calls.at(-1).method, 'GET');
-  assert.equal((await engine.compactStore()).compact.bytesFreed, 10);
+  assert.equal((await engine.compactStore()).compact.bytes_freed, 10);
   assert.equal(calls.at(-1).path, '/api/v1/store/compact');
-  assert.equal(body(calls.at(-1).init).dropMarks, false);
-  await engine.compactStore({ dropMarks: true });
-  assert.equal(body(calls.at(-1).init).dropMarks, true);
-  assert.equal((await engine.atticRestore('a1')).restored.commitSeq, 5);
+  assert.equal(body(calls.at(-1).init).drop_marks, false);
+  await engine.compactStore({ drop_marks: true });
+  assert.equal(body(calls.at(-1).init).drop_marks, true);
+  assert.equal((await engine.atticRestore('a1')).restored.commit_seq, 5);
   assert.equal(engine.graph.vertexCount, 5);
   assert.equal((await engine.atticFork('a1')).fork.id, 'a1');
   assert.equal((await engine.atticRemove('a1')).removed, 'a1');
@@ -379,8 +379,8 @@ test('the snapshot download URL leaves the models out on request', async () => {
 });
 
 test('the Store menu loads in two calls: the summary at once, the sizes and the advice after', async () => {
-  const store = { dir: '/tmp/data', commitSeq: 4, compaction: null, storeBytes: null, detailsPending: true };
-  const details = { commitSeq: 4, compaction: { recommended: false }, storeBytes: 10, storeBytesText: '10 B' };
+  const store = { dir: '/tmp/data', commit_seq: 4, compaction: null, store_bytes: null, details_pending: true };
+  const details = { commit_seq: 4, compaction: { recommended: false }, store_bytes: 10, store_bytes_text: '10 B' };
   const { fetch, calls } = fakeFetch({
     'GET /api/v1/store/summary': [200, { store }],
     'GET /api/v1/store/details': [200, { details }],

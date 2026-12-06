@@ -48,7 +48,7 @@ pub struct StoreError {
     pub message: String,
     /// Structured fields a front end acts on, beside the message (an object; the dev server
     /// answers them as the problem's `details`): for a Compact that would make marks
-    /// unreachable, `{"marksUnreachable": [...]}`. `None` for most errors.
+    /// unreachable, `{"marks_unreachable": [...]}`. `None` for most errors.
     pub data: Option<Value>,
     /// The error's class (the problem code of the HTTP answer).
     pub code: graphersal::error::ErrorCode,
@@ -294,7 +294,7 @@ impl Session {
         if let Some(store) = self.active_store()
             && let Err(err) = store.run_due_checkpoint()
         {
-            // Reported by the Store menu (`lastAutoCheckpointError`); the commits are safe.
+            // Reported by the Store menu (`last_auto_checkpoint_error`); the commits are safe.
             let _ = err;
         }
     }
@@ -351,7 +351,7 @@ impl Session {
     /// `GET /api/v1/store`: identity, position, snapshots, marks, attic (with whether each entry
     /// can be restored now), the maintenance report, the open view, the sizes, and the
     /// databases of the session: [`Self::store_summary`] with the figures of
-    /// [`Self::store_details`] filled in (without `detailsPending`).
+    /// [`Self::store_details`] filled in (without `details_pending`).
     pub fn store_info(&self) -> Result<Value, StoreError> {
         let mut answer = self.summary_value()?;
         let details = self.store_details()?;
@@ -363,7 +363,7 @@ impl Session {
 
     /// `GET /api/v1/store/summary`, the Store menu's first call: [`Self::store_info`] without the
     /// figures that weigh the store or walk the graph ([`STORE_DETAIL_KEYS`] are `null`,
-    /// `detailsPending: true`). It reads only names, lengths and the store's small metadata
+    /// `details_pending: true`). It reads only names, lengths and the store's small metadata
     /// files ([`graphersal::persist::Store::quick_info`], the attic entries' restorability),
     /// never the WAL, an attic entry's WAL, a blob or the graph's elements: its cost does not
     /// grow with the history or the data, so the menu opens at once.
@@ -372,12 +372,12 @@ impl Session {
         for key in STORE_DETAIL_KEYS {
             answer[*key] = Value::Null;
         }
-        answer["detailsPending"] = json!(true);
+        answer["details_pending"] = json!(true);
         Ok(answer)
     }
 
-    /// `GET /api/v1/store/details`, the Store menu's second call: `{commitSeq, compaction,
-    /// compactionError, storeBytes, storeBytesText, graphBytes, graphBytesText}` (the keys of
+    /// `GET /api/v1/store/details`, the Store menu's second call: `{commit_seq, compaction,
+    /// compaction_error, store_bytes, store_bytes_text, graph_bytes, graph_bytes_text}` (the keys of
     /// [`STORE_DETAIL_KEYS`] as [`Self::store_info`] answers them, and the commit they belong
     /// to). The compaction advice sizes the store's files by their lengths (a prune's estimate
     /// reads the kept snapshots' manifests, and an attic entry's WAL only for a blob nothing
@@ -393,7 +393,7 @@ impl Session {
         // advice works with. Snapshots + WAL + attic alone (without the small files) would be
         // a second, smaller "store size"; it is only the fallback without an advice.
         // An advice that cannot be computed (an unreadable file of a damaged store) does not
-        // hide the rest of the info: it is `compactionError`, beside `compaction: null`.
+        // hide the rest of the info: it is `compaction_error`, beside `compaction: null`.
         let (advice, advice_error) = match store.compaction_advice() {
             Ok(advice) => (Some(advice), None),
             Err(err) => (None, Some(graphersal::error::format_diagnostic(&err))),
@@ -411,13 +411,13 @@ impl Session {
         };
         let graph_bytes = graph.memory_footprint_bytes()?;
         Ok(json!({
-            "commitSeq": commit_seq,
+            "commit_seq": commit_seq,
             "compaction": advice.as_ref().map_or(Value::Null, advice_value),
-            "compactionError": advice_error,
-            "storeBytes": store_bytes,
-            "storeBytesText": bytes_text(store_bytes),
-            "graphBytes": graph_bytes,
-            "graphBytesText": graph_bytes.map(bytes_text),
+            "compaction_error": advice_error,
+            "store_bytes": store_bytes,
+            "store_bytes_text": bytes_text(store_bytes),
+            "graph_bytes": graph_bytes,
+            "graph_bytes_text": graph_bytes.map(bytes_text),
         }))
     }
 
@@ -434,7 +434,7 @@ impl Session {
                 let id = entry["id"].as_str().unwrap_or_default().to_string();
                 let check = store.attic_can_restore(&id);
                 entry["restorable"] = json!(check.is_ok());
-                entry["restoreBlocked"] = match check {
+                entry["restore_blocked"] = match check {
                     Ok(()) => Value::Null,
                     Err(PersistError::Maintenance { .. }) => {
                         json!("the store is in maintenance mode (read-only)")
@@ -453,21 +453,21 @@ impl Session {
         });
         answer["space"] = info.space.map_or(Value::Null, |space| {
             json!({
-                "totalBytes": space.total_bytes,
-                "totalBytesText": bytes_text(space.total_bytes),
-                "liveBytes": space.live_bytes,
-                "garbageBytes": space.garbage_bytes(),
-                "garbageBytesText": bytes_text(space.garbage_bytes()),
+                "total_bytes": space.total_bytes,
+                "total_bytes_text": bytes_text(space.total_bytes),
+                "live_bytes": space.live_bytes,
+                "garbage_bytes": space.garbage_bytes(),
+                "garbage_bytes_text": bytes_text(space.garbage_bytes()),
             })
         });
-        answer["walSinceCheckpoint"] = json!(store.wal_bytes_since_checkpoint());
-        answer["lastAutoCheckpointError"] = json!(
+        answer["wal_since_checkpoint"] = json!(store.wal_bytes_since_checkpoint());
+        answer["last_auto_checkpoint_error"] = json!(
             store
                 .last_auto_checkpoint_error()?
                 .map(|err| err.to_string())
         );
         answer["maintenance"] = store.maintenance().map(damage_value).unwrap_or(Value::Null);
-        answer["backupFromMemory"] =
+        answer["backup_from_memory"] =
             json!(!info.damage_found.is_empty() && store.maintenance().is_none());
         answer["view"] = stores.view.clone().unwrap_or(Value::Null);
         answer["active"] = json!(stores.active().map(|db| db.id.clone()));
@@ -481,7 +481,7 @@ impl Session {
                         "id": db.id,
                         "label": db.label,
                         "active": i == stores.active,
-                        "commitSeq": db.store.session_graph().last_commit_seq()?,
+                        "commit_seq": db.store.session_graph().last_commit_seq()?,
                         "location": db.store.location(),
                     }))
                 })
@@ -526,9 +526,9 @@ impl Session {
         let mark = store.mark(name).map_err(StoreError::refused)?;
         Ok(json!({ "mark": {
             "name": mark.name(),
-            "commitSeq": mark.commit_seq(),
-            "time": mark.time(),
-            "timeText": format_time(mark.time()),
+            "commit_seq": mark.commit_seq(),
+            "time": instant(mark.time()),
+            "time_text": format_time(mark.time()),
         }}))
     }
 
@@ -630,11 +630,11 @@ impl Session {
             .map_err(|err| StoreError::internal(err.to_string()))?;
         let graph = self.load_shared(graph, &label, "store-view")?;
         let view = json!({
-            "commitSeq": commit,
+            "commit_seq": commit,
             "target": target.to_string(),
             "label": label,
-            "time": committed_at,
-            "timeText": format_time(committed_at),
+            "time": instant(committed_at),
+            "time_text": format_time(committed_at),
         });
         self.set_view(Some(view.clone()));
         Ok(json!({ "view": view, "graph": graph }))
@@ -703,10 +703,10 @@ impl Session {
             "fork": {
                 "database": id,
                 "label": label,
-                "commitSeq": info.commit_seq,
-                "graphId": uuid_text(info.graph_id),
-                "parentGraphId": uuid_text(info.parent_graph_id),
-                "marksNotCarried": marks_value(&report.marks_not_carried),
+                "commit_seq": info.commit_seq,
+                "graph_id": uuid_text(info.graph_id),
+                "parent_graph_id": uuid_text(info.parent_graph_id),
+                "marks_not_carried": marks_value(&report.marks_not_carried),
                 "open": "Store menu > Databases > Switch to",
                 "undo": "Store menu > Databases > Close (the store you forked from is unchanged)",
             },
@@ -746,10 +746,10 @@ impl Session {
         Ok(json!({
             "rollback": {
                 "target": report.target,
-                "previousCommitSeq": report.previous_commit_seq,
-                "graphId": uuid_text(report.graph_id),
-                "snapshotsMoved": report.snapshots_moved,
-                "segmentsMoved": report.segments_moved,
+                "previous_commit_seq": report.previous_commit_seq,
+                "graph_id": uuid_text(report.graph_id),
+                "snapshots_moved": report.snapshots_moved,
+                "segments_moved": report.segments_moved,
                 "attic": report.attic,
                 "undo": undo,
             },
@@ -774,7 +774,7 @@ impl Session {
     }
 
     /// Undoes the rollback of attic entry `id`; the session serves the live graph.
-    /// `{restored: {commitSeq}, graph, store}`.
+    /// `{restored: {commit_seq}, graph, store}`.
     pub fn store_attic_restore(&mut self, id: &str) -> Result<Value, StoreError> {
         let store = self.store_or_409()?;
         self.refuse_while_job_runs("restore the attic entry")?;
@@ -784,7 +784,7 @@ impl Session {
         let commit = restored.map_err(StoreError::refused)?;
         let graph = graph?;
         Ok(json!({
-            "restored": { "commitSeq": commit },
+            "restored": { "commit_seq": commit },
             "graph": graph,
             "store": self.store_info()?,
         }))
@@ -829,12 +829,12 @@ impl Session {
     /// file is rewritten; a directory or a store in memory is only pruned). Refused in a view.
     ///
     /// A mark is never lost without a question: when the prune would make marks unreachable
-    /// (the advice's `pruneMarksUnreachable`) and `drop_marks` is false, nothing is changed and
-    /// the answer is a 409 whose `data` is `{"marksUnreachable": [...]}` (the dev server's
+    /// (the advice's `prune_marks_unreachable`) and `drop_marks` is false, nothing is changed and
+    /// the answer is a 409 whose `data` is `{"marks_unreachable": [...]}` (the dev server's
     /// `POST /api/v1/store/compact` answers with that list; the playground asks the user and then
-    /// sends `{"dropMarks": true}`). The library's `Store::compact` itself never asks.
+    /// sends `{"drop_marks": true}`). The library's `Store::compact` itself never asks.
     ///
-    /// `{compact: {snapshotsRemoved, segmentsRemoved, marksUnreachable, bytesBefore, bytesAfter, bytesFreed},
+    /// `{compact: {snapshots_removed, segments_removed, marks_unreachable, bytes_before, bytes_after, bytes_freed},
     /// compaction}` (the advice afterwards).
     pub fn store_compact(&mut self, drop_marks: bool) -> Result<Value, StoreError> {
         let store = self.store_or_409()?;
@@ -845,22 +845,22 @@ impl Session {
             let lost = advice.prune.marks_unreachable;
             if !lost.is_empty() {
                 return Err(StoreError::conflict(marks_unreachable_refusal(&lost))
-                    .with_data(json!({ "marksUnreachable": lost })));
+                    .with_data(json!({ "marks_unreachable": lost })));
             }
         }
         let report = store.compact().map_err(StoreError::refused)?;
         let advice = store.compaction_advice().map_err(StoreError::refused)?;
         Ok(json!({
             "compact": {
-                "keptFrom": report.prune.kept_from,
-                "snapshotsRemoved": report.prune.snapshots_removed,
-                "segmentsRemoved": report.prune.segments_removed,
-                "marksUnreachable": report.prune.marks_unreachable,
+                "kept_from": report.prune.kept_from,
+                "snapshots_removed": report.prune.snapshots_removed,
+                "segments_removed": report.prune.segments_removed,
+                "marks_unreachable": report.prune.marks_unreachable,
                 "compacted": report.compaction.is_some(),
-                "bytesBefore": report.compaction.map(|c| c.bytes_before),
-                "bytesAfter": report.compaction.map(|c| c.bytes_after),
-                "bytesFreed": report.bytes_freed(),
-                "bytesFreedText": bytes_text(report.bytes_freed()),
+                "bytes_before": report.compaction.map(|c| c.bytes_before),
+                "bytes_after": report.compaction.map(|c| c.bytes_after),
+                "bytes_freed": report.bytes_freed(),
+                "bytes_freed_text": bytes_text(report.bytes_freed()),
             },
             "compaction": advice_value(&advice),
         }))
@@ -897,18 +897,18 @@ impl Session {
             "backup": {
                 "dir": location,
                 "incremental": report.incremental,
-                "fromMemory": report.from_memory,
-                "commitSeq": report.commit_seq,
-                "previousCommitSeq": report.previous_commit_seq,
-                "snapshotCommitSeq": report.snapshot_commit_seq,
-                "snapshotsCopied": report.snapshots_copied,
-                "segmentsCopied": report.segments_copied,
+                "from_memory": report.from_memory,
+                "commit_seq": report.commit_seq,
+                "previous_commit_seq": report.previous_commit_seq,
+                "snapshot_commit_seq": report.snapshot_commit_seq,
+                "snapshots_copied": report.snapshots_copied,
+                "segments_copied": report.segments_copied,
                 "bytes": report.bytes,
-                "bytesText": bytes_text(report.bytes),
+                "bytes_text": bytes_text(report.bytes),
                 "files": report.files.len(),
                 "warnings": report.warnings,
-                "takenAt": report.taken_at,
-                "takenText": format_time(report.taken_at),
+                "taken_at": instant(report.taken_at),
+                "taken_text": format_time(report.taken_at),
                 "restore": format!("graphersal store restore {location}"),
             },
             "store": self.store_info()?,
@@ -921,11 +921,11 @@ impl Session {
         let report = store.verify().map_err(StoreError::refused)?;
         Ok(json!({ "verify": {
             "ok": report.is_ok(),
-            "snapshotsChecked": report.snapshots_checked,
-            "segmentsChecked": report.segments_checked,
-            "recordsChecked": report.records_checked,
-            "firstCommit": report.first_commit,
-            "lastCommit": report.last_commit,
+            "snapshots_checked": report.snapshots_checked,
+            "segments_checked": report.segments_checked,
+            "records_checked": report.records_checked,
+            "first_commit": report.first_commit,
+            "last_commit": report.last_commit,
             "problems": report.problems.iter().map(|p| json!({
                 "path": p.path, "offset": p.offset, "reason": p.reason,
             })).collect::<Vec<_>>(),
@@ -1040,20 +1040,20 @@ fn dir_fork_value(dir: &str, report: &ForkReport, from: &str) -> Value {
     let info = &report.snapshot;
     json!({
         "dir": dir,
-        "commitSeq": info.commit_seq,
-        "graphId": uuid_text(info.graph_id),
-        "parentGraphId": uuid_text(info.parent_graph_id),
-        "marksNotCarried": marks_value(&report.marks_not_carried),
+        "commit_seq": info.commit_seq,
+        "graph_id": uuid_text(info.graph_id),
+        "parent_graph_id": uuid_text(info.parent_graph_id),
+        "marks_not_carried": marks_value(&report.marks_not_carried),
         "open": format!("graphersal --graph {dir} --server --port 0"),
         "undo": format!("delete the directory {dir} ({from} is unchanged)"),
     })
 }
 
-/// Marks a fork or repair did not carry: `[{name, commitSeq}]` in order.
+/// Marks a fork or repair did not carry: `[{name, commit_seq}]` in order.
 fn marks_value(marks: &[graphersal::changes::Mark]) -> Value {
     marks
         .iter()
-        .map(|m| json!({ "name": m.name(), "commitSeq": m.commit_seq() }))
+        .map(|m| json!({ "name": m.name(), "commit_seq": m.commit_seq() }))
         .collect()
 }
 
@@ -1061,10 +1061,10 @@ fn marks_value(marks: &[graphersal::changes::Mark]) -> Value {
 pub fn damage_value(report: &DamageReport) -> Value {
     json!({
         "recoverable": report.is_recoverable(),
-        "commitSeq": report.commit_seq,
-        "baseSnapshot": report.base_snapshot,
-        "lineageApproximateBefore": report.lineage_approximate_before,
-        "lineageNote": report.lineage_note(),
+        "commit_seq": report.commit_seq,
+        "base_snapshot": report.base_snapshot,
+        "lineage_approximate_before": report.lineage_approximate_before,
+        "lineage_note": report.lineage_note(),
         "damage": report.damage.iter().map(|d| json!({
             "kind": d.kind.name(),
             "path": d.path,
@@ -1083,9 +1083,9 @@ pub fn damage_value(report: &DamageReport) -> Value {
 /// when it was taken, and how to make it the live store.
 pub fn backup_value(marker: &BackupMarker, location: &str) -> Value {
     json!({
-        "commitSeq": marker.commit_seq,
-        "takenAt": marker.taken_at,
-        "takenText": format_time(marker.taken_at),
+        "commit_seq": marker.commit_seq,
+        "taken_at": instant(marker.taken_at),
+        "taken_text": format_time(marker.taken_at),
         "restore": format!("graphersal store restore {location}"),
         "fork": format!("graphersal store fork {location} <new_dir>"),
     })
@@ -1094,15 +1094,15 @@ pub fn backup_value(marker: &BackupMarker, location: &str) -> Value {
 /// A snapshot's listing fields as the UI reads them.
 pub fn snapshot_value(s: &SnapshotInfo) -> Value {
     json!({
-        "commitSeq": s.commit_seq,
+        "commit_seq": s.commit_seq,
         "name": s.name,
-        "createdAt": s.created_at,
-        "createdText": format_time(s.created_at),
-        "lastCommitAt": s.last_commit_at,
-        "lastCommitText": format_time(s.last_commit_at),
-        "vertexCount": s.vertex_count,
-        "edgeCount": s.edge_count,
-        "graphId": uuid_text(s.graph_id),
+        "created_at": instant(s.created_at),
+        "created_text": format_time(s.created_at),
+        "last_commit_at": instant(s.last_commit_at),
+        "last_commit_text": format_time(s.last_commit_at),
+        "vertex_count": s.vertex_count,
+        "edge_count": s.edge_count,
+        "graph_id": uuid_text(s.graph_id),
     })
 }
 
@@ -1117,41 +1117,41 @@ fn marks_unreachable_refusal(marks: &[String]) -> String {
         "Compact would make the mark(s) {names} unreachable: the prune removes the history they \
          need, so they cannot be opened, forked or rolled back to afterwards (only from a backup \
          that holds older snapshots). Nothing was changed. Help: confirm with \
-         {{\"dropMarks\": true}} to compact anyway, or back the store up first."
+         {{\"drop_marks\": true}} to compact anyway, or back the store up first."
     )
 }
 
-/// A compaction advice as JSON (`recommended`, `reason`, `decidedBy`, the numbers).
+/// A compaction advice as JSON (`recommended`, `reason`, `decided_by`, the numbers).
 pub fn advice_value(advice: &CompactionAdvice) -> Value {
     json!({
         "recommended": advice.recommended,
         "reason": advice.reason,
-        "decidedBy": advice.decided_by.name(),
+        "decided_by": advice.decided_by.name(),
         "compactable": advice.compactable,
-        "totalBytes": advice.total_bytes,
-        "totalBytesText": bytes_text(advice.total_bytes),
-        "liveBytes": advice.live_bytes,
-        "liveBytesText": bytes_text(advice.live_bytes),
-        "garbageBytes": advice.garbage_bytes,
-        "garbageBytesText": bytes_text(advice.garbage_bytes),
-        "garbageRatio": advice.garbage_ratio,
-        "pruneBytes": advice.prune_bytes,
-        "pruneBytesText": bytes_text(advice.prune_bytes),
-        "pruneFirst": advice.prune_first,
-        "pruneSnapshots": advice.prune.snapshots_removed,
-        "pruneSegments": advice.prune.segments_removed.len(),
-        "pruneMarksUnreachable": advice.prune.marks_unreachable,
-        "reclaimableBytes": advice.reclaimable_bytes,
-        "reclaimableBytesText": bytes_text(advice.reclaimable_bytes),
-        "reclaimableRatio": advice.reclaimable_ratio,
-        "spaceNeeded": advice.space_needed,
-        "spaceNeededText": bytes_text(advice.space_needed),
-        "freeSpace": advice.free_space,
-        "freeSpaceText": advice.free_space.map(bytes_text),
+        "total_bytes": advice.total_bytes,
+        "total_bytes_text": bytes_text(advice.total_bytes),
+        "live_bytes": advice.live_bytes,
+        "live_bytes_text": bytes_text(advice.live_bytes),
+        "garbage_bytes": advice.garbage_bytes,
+        "garbage_bytes_text": bytes_text(advice.garbage_bytes),
+        "garbage_ratio": advice.garbage_ratio,
+        "prune_bytes": advice.prune_bytes,
+        "prune_bytes_text": bytes_text(advice.prune_bytes),
+        "prune_first": advice.prune_first,
+        "prune_snapshots": advice.prune.snapshots_removed,
+        "prune_segments": advice.prune.segments_removed.len(),
+        "prune_marks_unreachable": advice.prune.marks_unreachable,
+        "reclaimable_bytes": advice.reclaimable_bytes,
+        "reclaimable_bytes_text": bytes_text(advice.reclaimable_bytes),
+        "reclaimable_ratio": advice.reclaimable_ratio,
+        "space_needed": advice.space_needed,
+        "space_needed_text": bytes_text(advice.space_needed),
+        "free_space": advice.free_space,
+        "free_space_text": advice.free_space.map(bytes_text),
         "policy": {
-            "minGarbageRatio": advice.policy.min_garbage_ratio,
-            "minReclaimableBytes": advice.policy.min_reclaimable_bytes,
-            "minTotalBytes": advice.policy.min_total_bytes,
+            "min_garbage_ratio": advice.policy.min_garbage_ratio,
+            "min_reclaimable_bytes": advice.policy.min_reclaimable_bytes,
+            "min_total_bytes": advice.policy.min_total_bytes,
         },
     })
 }
@@ -1160,80 +1160,80 @@ pub fn advice_value(advice: &CompactionAdvice) -> Value {
 /// [`Session::store_details`] answers: the compaction advice, the store's size and the graph's.
 pub const STORE_DETAIL_KEYS: &[&str] = &[
     "compaction",
-    "compactionError",
-    "storeBytes",
-    "storeBytesText",
-    "graphBytes",
-    "graphBytesText",
+    "compaction_error",
+    "store_bytes",
+    "store_bytes_text",
+    "graph_bytes",
+    "graph_bytes_text",
 ];
 
 /// Identity, position, snapshots, marks and attic.
 pub fn store_value(info: &StoreInfo) -> Value {
     json!({
         "dir": info.location,
-        "formatVersion": info.format_version,
-        "graphId": uuid_text(info.graph_id),
+        "format_version": info.format_version,
+        "graph_id": uuid_text(info.graph_id),
         "lineage": info.lineage.iter().map(|e| json!({
-            "graphId": uuid_text(e.graph_id),
-            "branchedAt": e.branched_at,
+            "graph_id": uuid_text(e.graph_id),
+            "branched_at": instant(i64::try_from(e.branched_at).unwrap_or(0)),
         })).collect::<Vec<_>>(),
-        "createdAt": info.created_at,
-        "commitSeq": info.commit_seq,
-        "lastCommitAt": info.last_commit_at,
-        "lastCommitText": format_time(info.last_commit_at),
+        "created_at": instant(info.created_at),
+        "commit_seq": info.commit_seq,
+        "last_commit_at": instant(info.last_commit_at),
+        "last_commit_text": format_time(info.last_commit_at),
         "durable": info.durable.map(|d| json!({
-            "segment": d.segment, "offset": d.offset, "commitSeq": d.commit_seq,
+            "segment": d.segment, "offset": d.offset, "commit_seq": d.commit_seq,
         })),
         "snapshots": info.snapshots.iter().map(snapshot_value).collect::<Vec<_>>(),
-        "snapshotBytes": info.snapshot_bytes,
+        "snapshot_bytes": info.snapshot_bytes,
         "marks": info.marks.iter().map(|m| json!({
             "name": m.name(),
-            "commitSeq": m.commit_seq(),
-            "time": m.time(),
-            "timeText": format_time(m.time()),
+            "commit_seq": m.commit_seq(),
+            "time": instant(m.time()),
+            "time_text": format_time(m.time()),
         })).collect::<Vec<_>>(),
         "backup": info.backup.as_ref().map(|m| backup_value(m, &info.location)),
-        "walSegments": info.wal_segments,
-        "walBytes": info.wal_bytes,
-        "chunkBytes": info.chunk_bytes,
+        "wal_segments": info.wal_segments,
+        "wal_bytes": info.wal_bytes,
+        "chunk_bytes": info.chunk_bytes,
         // The catalog's definitions (saved queries and any other kind).
         "definitions": info.definitions,
         // Per kind (`query`, `compression`, `kind <n>`), for the Store menu.
-        "definitionsByKind": info.definitions_by_kind,
+        "definitions_by_kind": info.definitions_by_kind,
         // Fixed when the store was created (book: Persistence, Creation parameters).
-        "damagePolicy": info.damage_policy.name(),
-        "storeId": uuid_text(info.store_id),
-        "createdText": format_time(info.created_at),
+        "damage_policy": info.damage_policy.name(),
+        "store_id": uuid_text(info.store_id),
+        "created_text": format_time(info.created_at),
         // Damage found on disk while the store is open (by a backup, a checkpoint, verify).
-        "damageFound": info.damage_found.iter().map(|found| json!({
-            "foundBy": found.found_by,
-            "at": found.at,
-            "atText": format_time(found.at),
+        "damage_found": info.damage_found.iter().map(|found| json!({
+            "found_by": found.found_by,
+            "at": instant(found.at),
+            "at_text": format_time(found.at),
             "problems": found.problems.iter().map(|p| json!({
                 "path": p.path, "offset": p.offset, "reason": p.reason,
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "frozenByDamage": info.frozen_by_damage,
+        "frozen_by_damage": info.frozen_by_damage,
         // Why the store stopped after a failed in-place rollback or restore (`null`: not).
         "stopped": info.stopped,
-        "damageText": found_damage_text(&info.location, &info.damage_found, info.frozen_by_damage),
+        "damage_text": found_damage_text(&info.location, &info.damage_found, info.frozen_by_damage),
         // The embedding models the store keeps, with their licences (format spec 4.5), and the
         // identities the schema names that it does not keep.
         "models": models_value(info),
-        "missingModels": missing_models(info),
+        "missing_models": missing_models(info),
         // The store holds models but none is the default (`null` otherwise).
-        "modelsNote": models_note(info),
+        "models_note": models_note(info),
         "attic": info.attic.iter().map(|a| json!({
             "id": a.id,
             "target": a.target,
-            "firstCommitSeq": a.target + 1,
-            "lastCommitSeq": a.last_commit_seq,
-            "time": a.time,
-            "timeText": format_time(a.time),
+            "first_commit_seq": a.target + 1,
+            "last_commit_seq": a.last_commit_seq,
+            "time": instant(a.time),
+            "time_text": format_time(a.time),
             "reason": a.reason,
             "snapshots": a.snapshots,
             "bytes": a.bytes,
-            "bytesText": bytes_text(a.bytes),
+            "bytes_text": bytes_text(a.bytes),
         })).collect::<Vec<_>>(),
     })
 }
@@ -1248,25 +1248,25 @@ pub fn model_value(model: &ModelInfo, used: bool) -> Value {
         "commit": model.commit,
         "dimension": model.dimension,
         "license": model.license,
-        "licenseText": model.license_text,
-        "baseModels": model.base_models.iter().map(|b| json!({
+        "license_text": model.license_text,
+        "base_models": model.base_models.iter().map(|b| json!({
             "repo": b.repo, "license": b.license,
         })).collect::<Vec<_>>(),
         "gated": model.gated,
         "default": model.default,
         "bytes": model.bytes,
-        "bytesText": bytes_text(model.bytes),
+        "bytes_text": bytes_text(model.bytes),
         // The blob's content address (its file name under `blobs/`), so a verify problem on a
         // blob names its model.
-        "blobHash": model.blob_hash,
-        "loadBytes": model.load_bytes,
+        "blob_hash": model.blob_hash,
+        "load_bytes": model.load_bytes,
         // The size shown (user decision 2026-11-04): in memory when loaded, else on disk.
-        "memoryBytes": model.memory_bytes,
-        "sizeText": model_size_text(model),
+        "memory_bytes": model.memory_bytes,
+        "size_text": model_size_text(model),
         "state": model.state.name(),
-        "stateReason": model.state.reason(),
-        "neededBy": model.needed_by,
-        "usedBySchema": used,
+        "state_reason": model.state.reason(),
+        "needed_by": model.needed_by,
+        "used_by_schema": used,
         "problem": match &model.state {
             graphersal::persist::ModelState::Missing => Some("its blob is missing"),
             state => state.reason(),
@@ -1336,7 +1336,7 @@ fn missing_models(info: &StoreInfo) -> Vec<String> {
 }
 
 /// The damage found on disk while `store` is open, as the UI's banner reads it (cheap: no file
-/// is read): `{text, frozen, foundBy, policy, problems}`, or `null` while none was found.
+/// is read): `{text, frozen, found_by, policy, problems}`, or `null` while none was found.
 /// Fails when the store's lock of that list is poisoned.
 pub fn found_damage_value(store: &dyn SessionStore) -> Result<Value, PersistError> {
     let found = store.damage_found()?;
@@ -1347,7 +1347,7 @@ pub fn found_damage_value(store: &dyn SessionStore) -> Result<Value, PersistErro
     Ok(json!({
         "text": found_damage_text(&store.location(), &found, frozen),
         "frozen": frozen,
-        "foundBy": first.found_by,
+        "found_by": first.found_by,
         "policy": store.damage_policy()?.name(),
         "problems": found.iter().map(|f| f.problems.len()).sum::<usize>(),
     }))
@@ -1398,14 +1398,14 @@ fn mutation_text(mutation: &Mutation) -> (&'static str, String) {
     };
     match mutation {
         Mutation::AddVertex { id, labels, .. } => (
-            "addVertex",
+            "add_vertex",
             if labels.is_empty() {
                 format!("add vertex {id}")
             } else {
                 format!("add vertex {id} ({})", labels.join(", "))
             },
         ),
-        Mutation::DropVertex { id, .. } => ("dropVertex", format!("drop vertex {id}")),
+        Mutation::DropVertex { id, .. } => ("drop_vertex", format!("drop vertex {id}")),
         Mutation::AddEdge {
             id,
             label,
@@ -1413,42 +1413,43 @@ fn mutation_text(mutation: &Mutation) -> (&'static str, String) {
             in_id,
             ..
         } => (
-            "addEdge",
+            "add_edge",
             format!(
                 "add edge {id} {out_id} -{}-> {in_id}",
                 label.as_deref().unwrap_or("")
             ),
         ),
-        Mutation::DropEdge { id, .. } => ("dropEdge", format!("drop edge {id}")),
+        Mutation::DropEdge { id, .. } => ("drop_edge", format!("drop edge {id}")),
         Mutation::SetProperty {
             element: e, key, ..
         } => (
-            "setProperty",
+            "set_property",
             format!("set {key:?} on {}", element(&e.kind, &e.id)),
         ),
         Mutation::RemoveProperty {
             element: e, key, ..
         } => (
-            "removeProperty",
+            "remove_property",
             format!("remove {key:?} from {}", element(&e.kind, &e.id)),
         ),
         Mutation::AddLabel { id, label, .. } => {
-            ("addLabel", format!("add label {label:?} to vertex {id}"))
+            ("add_label", format!("add label {label:?} to vertex {id}"))
         }
         Mutation::RemoveLabel { id, label, .. } => (
-            "removeLabel",
+            "remove_label",
             format!("remove label {label:?} from vertex {id}"),
         ),
-        Mutation::SetEdgeLabel { id, after, .. } => {
-            ("setEdgeLabel", format!("set label {after:?} on edge {id}"))
-        }
-        Mutation::SetSchema { .. } => ("setSchema", "replace the schema".to_string()),
+        Mutation::SetEdgeLabel { id, after, .. } => (
+            "set_edge_label",
+            format!("set label {after:?} on edge {id}"),
+        ),
+        Mutation::SetSchema { .. } => ("set_schema", "replace the schema".to_string()),
         _ => ("other", "another change".to_string()),
     }
 }
 
-/// One page of change sets: `commits` `offset..offset + limit`, `commitCount`,
-/// `mutationCount` and `totals` over all of them (streamed).
+/// One page of change sets: `commits` `offset..offset + limit`, `commit_count`,
+/// `mutation_count` and `totals` over all of them (streamed).
 pub fn changes_page(
     id: &str,
     changes: impl Iterator<Item = Result<ChangeSet, PersistError>>,
@@ -1484,9 +1485,9 @@ pub fn changes_page(
         }
         if listed {
             commits.push(json!({
-                "commitSeq": change.commit_seq(),
-                "time": change.committed_at(),
-                "timeText": format_time(change.committed_at()),
+                "commit_seq": change.commit_seq(),
+                "time": instant(change.committed_at()),
+                "time_text": format_time(change.committed_at()),
                 "principal": change.metadata().principal(),
                 "mutations": change.mutations().len(),
                 "counts": counts,
@@ -1496,13 +1497,13 @@ pub fn changes_page(
     }
     Ok(json!({
         "id": id,
-        "commitCount": count,
-        "mutationCount": mutations,
+        "commit_count": count,
+        "mutation_count": mutations,
         "totals": totals,
         "offset": offset,
         "limit": limit,
         "commits": commits,
-        "hasMore": offset.saturating_add(commits.len()) < count,
+        "has_more": offset.saturating_add(commits.len()) < count,
     }))
 }
 
@@ -1665,7 +1666,23 @@ pub fn format_time(micros: i64) -> String {
     if micros <= 0 {
         return "-".to_string();
     }
+    rfc3339(micros, false)
+}
+
+/// An instant of the Store JSON: microseconds since the Unix epoch as an RFC 3339 UTC string
+/// ending in `Z` (a fraction of up to six digits only when it is not zero), `null` for none
+/// (`<= 0`). The one place the Store answers turn a time into JSON.
+pub fn instant(micros: i64) -> serde_json::Value {
+    if micros <= 0 {
+        serde_json::Value::Null
+    } else {
+        serde_json::Value::String(rfc3339(micros, true))
+    }
+}
+
+fn rfc3339(micros: i64, fraction: bool) -> String {
     let secs = micros.div_euclid(1_000_000);
+    let sub = micros.rem_euclid(1_000_000);
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
@@ -1678,8 +1695,13 @@ pub fn format_time(micros: i64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
+    let frac = if fraction && sub != 0 {
+        format!(".{sub:06}").trim_end_matches('0').to_string()
+    } else {
+        String::new()
+    };
     format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}{frac}Z",
         rem / 3600,
         rem / 60 % 60,
         rem % 60
@@ -1777,7 +1799,7 @@ mod tests {
         (bytes, model)
     }
 
-    /// A model of the Store menu names its blob's content address (`blobHash`), the file name
+    /// A model of the Store menu names its blob's content address (`blob_hash`), the file name
     /// under `blobs/` a verify problem gives.
     #[test]
     fn a_listed_model_names_its_blob_hash() {
@@ -1787,7 +1809,7 @@ mod tests {
         s.load_snapshot(&packed, "with-model.gsnap").unwrap();
         let models = s.store_models().unwrap();
         assert_eq!(
-            models["models"][0]["blobHash"],
+            models["models"][0]["blob_hash"],
             model.blob_hash.as_str(),
             "{models}"
         );
@@ -1805,13 +1827,13 @@ mod tests {
             "{info}"
         );
         assert_eq!(info["models"][0]["license"], "mit");
-        assert_eq!(info["models"][0]["licenseText"], "template");
-        assert_eq!(info["models"][0]["usedBySchema"], false);
-        assert_eq!(info["missingModels"], json!([]));
+        assert_eq!(info["models"][0]["license_text"], "template");
+        assert_eq!(info["models"][0]["used_by_schema"], false);
+        assert_eq!(info["missing_models"], json!([]));
         let models = s.store_models().unwrap();
         assert_eq!(models["models"][0]["identity"], model.identity.as_str());
 
-        let commit = info["snapshots"][0]["commitSeq"].as_u64();
+        let commit = info["snapshots"][0]["commit_seq"].as_u64();
         let (with, _) = s.store_snapshot(commit).unwrap();
         let (without, _) = s.store_snapshot_with(commit, ModelCopy::Exclude).unwrap();
         assert!(without.len() + 4000 < with.len());
@@ -1833,7 +1855,7 @@ mod tests {
         let (packed, model) = packed_with_a_model();
         let mut s = memory_session();
         s.load_snapshot(&packed, "with-model.gsnap").unwrap();
-        let commit = s.store_info().unwrap()["commitSeq"].as_u64().unwrap();
+        let commit = s.store_info().unwrap()["commit_seq"].as_u64().unwrap();
         s.execute(r#"g.add_v("later").to_list()"#, &RunOptions::default());
 
         let with = s.save_snapshot().unwrap();
@@ -1872,11 +1894,11 @@ mod tests {
     fn a_store_with_models_but_no_default_carries_the_note() {
         let (packed, model) = packed_with_a_model();
         let mut s = memory_session();
-        assert_eq!(s.store_info().unwrap()["modelsNote"], Value::Null);
+        assert_eq!(s.store_info().unwrap()["models_note"], Value::Null);
         s.load_snapshot(&packed, "with-model.gsnap").unwrap();
         let info = s.store_info().unwrap();
         assert_eq!(info["models"][0]["default"], false, "{info}");
-        let note = info["modelsNote"].as_str().unwrap_or_default().to_string();
+        let note = info["models_note"].as_str().unwrap_or_default().to_string();
         assert!(note.contains("none is the default"), "{info}");
         assert!(note.contains(&model.repo), "{note}");
         assert_eq!(s.store_models().unwrap()["note"], json!(note));
@@ -1897,20 +1919,20 @@ mod tests {
         let mut s = memory_session();
         let info = s.store_info().unwrap();
         assert_eq!(info["memory"], true);
-        assert_eq!(info["commitSeq"], 0);
+        assert_eq!(info["commit_seq"], 0);
         assert_eq!(info["databases"][0]["label"], "Modern (TinkerPop)");
-        assert!(info["storeBytes"].as_u64().unwrap() > 0);
+        assert!(info["store_bytes"].as_u64().unwrap() > 0);
         // One store size: the same figure the Disk space block's advice works with.
         assert_eq!(
-            info["storeBytes"], info["compaction"]["totalBytes"],
+            info["store_bytes"], info["compaction"]["total_bytes"],
             "{info}"
         );
-        assert!(info["graphBytes"].as_u64().unwrap() > 0);
+        assert!(info["graph_bytes"].as_u64().unwrap() > 0);
 
         add(&mut s, "ann");
         s.store_mark("after-ann").unwrap();
         let snapshot = s.store_checkpoint("one").unwrap();
-        assert_eq!(snapshot["snapshot"]["commitSeq"], 1);
+        assert_eq!(snapshot["snapshot"]["commit_seq"], 1);
         add(&mut s, "bob");
         let (bytes, commit) = s.store_snapshot(Some(1)).unwrap();
         assert_eq!(commit, 1);
@@ -1920,7 +1942,7 @@ mod tests {
         let view = s
             .store_open_view(&json!({"target": {"mark": "after-ann"}}))
             .unwrap();
-        assert_eq!(view["view"]["commitSeq"], 1);
+        assert_eq!(view["view"]["commit_seq"], 1);
         assert_eq!(s.info().unwrap()["vertexCount"], 7);
         let refused: Value =
             serde_json::from_str(&s.execute("g.add_v(\"x\").next()", &RunOptions::default()))
@@ -1951,9 +1973,9 @@ mod tests {
         assert_eq!(rolled["graph"]["vertexCount"], 7);
         let id = rolled["rollback"]["attic"].as_str().unwrap().to_string();
         let page = s.store_attic_changes(&id, 0, None).unwrap();
-        assert_eq!(page["commitCount"], 1);
+        assert_eq!(page["commit_count"], 1);
         let restored = s.store_attic_restore(&id).unwrap();
-        assert_eq!(restored["restored"]["commitSeq"], 2);
+        assert_eq!(restored["restored"]["commit_seq"], 2);
         assert_eq!(s.store_verify().unwrap()["verify"]["ok"], true);
         assert_eq!(s.store_rollback(&json!({})).unwrap_err().status, 400);
     }
@@ -1976,7 +1998,7 @@ mod tests {
         let switched = s.store_switch(&id).unwrap();
         assert_eq!(switched["graph"]["vertexCount"], 6);
         add(&mut s, "bob");
-        assert_eq!(s.store_info().unwrap()["commitSeq"], 1);
+        assert_eq!(s.store_info().unwrap()["commit_seq"], 1);
         assert_eq!(s.store_close(&id).unwrap_err().status, 409);
         s.store_switch("main").unwrap();
         assert_eq!(s.info().unwrap()["vertexCount"], 7);
@@ -1986,7 +2008,7 @@ mod tests {
         // Loading another graph starts over with a new store.
         s.load_sample("tree").unwrap();
         let info = s.store_info().unwrap();
-        assert_eq!(info["commitSeq"], 0);
+        assert_eq!(info["commit_seq"], 0);
         assert_eq!(info["databases"].as_array().unwrap().len(), 1);
     }
 
@@ -1999,15 +2021,15 @@ mod tests {
         let rolled = s.store_rollback(&json!({"target": {"commit": 0}})).unwrap();
         let id = rolled["rollback"]["attic"].as_str().unwrap().to_string();
         let first = s.store_attic_changes(&id, 0, Some(3)).unwrap();
-        assert_eq!(first["commitCount"], 7);
-        assert_eq!(first["totals"]["addVertex"], 7);
+        assert_eq!(first["commit_count"], 7);
+        assert_eq!(first["totals"]["add_vertex"], 7);
         assert_eq!(first["commits"].as_array().unwrap().len(), 3);
-        assert_eq!(first["commits"][0]["commitSeq"], 1);
-        assert_eq!(first["hasMore"], true);
+        assert_eq!(first["commits"][0]["commit_seq"], 1);
+        assert_eq!(first["has_more"], true);
         let last = s.store_attic_changes(&id, 6, Some(3)).unwrap();
         assert_eq!(last["commits"].as_array().unwrap().len(), 1);
-        assert_eq!(last["commits"][0]["commitSeq"], 7);
-        assert_eq!(last["hasMore"], false);
+        assert_eq!(last["commits"][0]["commit_seq"], 7);
+        assert_eq!(last["has_more"], false);
         // The page size is capped; past the end is an empty page.
         let capped = s.store_attic_changes(&id, 0, Some(100_000)).unwrap();
         assert_eq!(capped["limit"], MAX_CHANGES_PAGE);
@@ -2044,7 +2066,7 @@ mod tests {
         assert_eq!(refused.status, 409);
         assert_eq!(
             refused.data,
-            Some(json!({"marksUnreachable": ["m1", "m2"]}))
+            Some(json!({"marks_unreachable": ["m1", "m2"]}))
         );
         assert!(
             refused
@@ -2053,7 +2075,11 @@ mod tests {
             "{}",
             refused.message
         );
-        assert!(refused.message.contains("dropMarks"), "{}", refused.message);
+        assert!(
+            refused.message.contains("drop_marks"),
+            "{}",
+            refused.message
+        );
         assert_eq!(marks(&s), 2);
         assert_eq!(
             s.store_info().unwrap()["snapshots"]
@@ -2064,7 +2090,7 @@ mod tests {
         );
         // Confirmed: the prune runs and names them.
         let done = s.store_compact(true).unwrap();
-        assert_eq!(done["compact"]["marksUnreachable"], json!(["m1", "m2"]));
+        assert_eq!(done["compact"]["marks_unreachable"], json!(["m1", "m2"]));
         assert_eq!(marks(&s), 0);
         // No mark affected: no confirmation needed.
         add(&mut s, "late");
@@ -2237,5 +2263,94 @@ mod tests {
         assert_eq!(parse_time("1970-01-01T00:00:01Z").unwrap(), 1_999_999);
         assert_eq!(bytes_text(2048), "2.0 KiB");
         assert_eq!(uuid_text(1), "00000000-0000-0000-0000-000000000001");
+        assert_eq!(instant(1_500_000), json!("1970-01-01T00:00:01.5Z"));
+        assert_eq!(instant(0), Value::Null);
+    }
+    /// The casing lint over the Store answers: every key is snake_case, an instant key
+    /// (`time`, `at`, `*_at`) is an RFC 3339 UTC string ending in `Z` or `null`, a duration key
+    /// (`*_ms`, `*_us`) is an integer.
+    fn lint(path: &str, value: &Value) {
+        match value {
+            Value::Object(map) => {
+                for (key, child) in map {
+                    let here = format!("{path}.{key}");
+                    // The graph info of an answer is the session's own (not the Store's).
+                    if key == "graph" {
+                        continue;
+                    }
+                    // Keys that are user data (a mark's name) or ids sit in values, not keys;
+                    // the only keyed maps are the mutation totals (snake_case kinds).
+                    assert!(
+                        !key.chars().any(|c| c.is_ascii_uppercase()),
+                        "camelCase key {here}"
+                    );
+                    if key == "time" || key == "at" || key.ends_with("_at") {
+                        match child {
+                            Value::Null => {}
+                            Value::String(text) => assert!(
+                                text.ends_with('Z') && text.len() >= 20 && text.contains('T'),
+                                "{here} is not an RFC 3339 UTC instant: {text}"
+                            ),
+                            other => panic!("{here} must be an RFC 3339 string: {other}"),
+                        }
+                    }
+                    if key.ends_with("_ms") || key.ends_with("_us") {
+                        assert!(
+                            child.is_i64() || child.is_u64() || child.is_null(),
+                            "{here} must be an integer"
+                        );
+                    }
+                    lint(&here, child);
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| lint(path, item)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn every_store_answer_is_snake_case_with_rfc_3339_instants() {
+        let mut s = memory_session();
+        add(&mut s, "ann");
+        lint("info", &s.store_info().unwrap());
+        lint("summary", &s.store_summary().unwrap());
+        lint("details", &s.store_details().unwrap());
+        lint("mark", &s.store_mark("m").unwrap());
+        let checkpoint = s.store_checkpoint("one").unwrap();
+        lint("checkpoint", &checkpoint);
+        assert!(
+            checkpoint["snapshot"]["created_at"]
+                .as_str()
+                .unwrap()
+                .ends_with('Z')
+        );
+        add(&mut s, "bob");
+        lint("models", &s.store_models().unwrap());
+        lint("compaction", &s.store_compaction_advice().unwrap());
+        lint("compact", &s.store_compact(false).unwrap());
+        lint("verify", &s.store_verify().unwrap());
+        lint(
+            "view",
+            &s.store_open_view(&json!({"target": {"mark": "m"}}))
+                .unwrap(),
+        );
+        lint("closed", &s.store_close_view().unwrap());
+        lint(
+            "fork",
+            &s.store_fork(&json!({"target": {"commit": 1}}), ForkInto::Memory)
+                .unwrap(),
+        );
+        let rolled = s.store_rollback(&json!({"target": {"commit": 1}})).unwrap();
+        lint("rollback", &rolled);
+        let id = rolled["rollback"]["attic"].as_str().unwrap().to_string();
+        lint("attic", &s.store_info().unwrap());
+        lint(
+            "attic_changes",
+            &s.store_attic_changes(&id, 0, None).unwrap(),
+        );
+        lint("attic_restore", &s.store_attic_restore(&id).unwrap());
+        let dir: std::sync::Arc<dyn graphersal::persist::StoreDir> =
+            std::sync::Arc::new(MemDir::named("memory:lint-backup"));
+        lint("backup", &s.store_backup(dir, false, false).unwrap());
     }
 }

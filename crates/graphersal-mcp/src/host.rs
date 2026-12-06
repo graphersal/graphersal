@@ -102,7 +102,7 @@ pub trait Executor: Send + Sync {
 /// host's own state; none of them runs a query.
 pub trait Host: Executor {
     /// The read-only view of a past state the host serves instead of the live graph (an object
-    /// with `commitSeq` and `target`), or `Value::Null` on the live graph. While a view is open,
+    /// with `commit_seq` and `target`), or `Value::Null` on the live graph. While a view is open,
     /// tool errors and `graph_info` carry a note saying so.
     fn view(&self) -> Value;
 

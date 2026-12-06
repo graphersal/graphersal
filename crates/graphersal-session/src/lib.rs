@@ -84,8 +84,8 @@ pub(crate) fn skip_on_ci(what: &str) -> bool {
 pub use envelope::{ApiAnswer, QueryOptions, QueryRequest, SavedQueryRequest};
 pub use error::SessionError;
 pub use session::{
-    RunOptions, Session, SessionPresets, SessionTemplate, authorizer_for, playground_authorizer,
-    read_only_authorizer,
+    Precondition, RunOptions, Session, SessionPresets, SessionTemplate, authorizer_for,
+    playground_authorizer, read_only_authorizer,
 };
 pub use storage::{
     GraphFactory, IntoSessionGraph, SessionGraph, SessionStore, StorageKind, StoreView,

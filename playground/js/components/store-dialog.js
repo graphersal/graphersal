@@ -126,8 +126,8 @@ export const StoreDialog = {
           : state.engine.fork(d.target, d.dir.trim())));
         d.result = { kind: res.fork.database ? 'database' : 'fork', ...res.fork };
         toast(res.fork.database
-          ? `Forked at commit ${res.fork.commitSeq} into the database "${res.fork.label}".`
-          : `Forked at commit ${res.fork.commitSeq} into ${res.fork.dir}.`, 'info', 7000);
+          ? `Forked at commit ${res.fork.commit_seq} into the database "${res.fork.label}".`
+          : `Forked at commit ${res.fork.commit_seq} into ${res.fork.dir}.`, 'info', 7000);
         state.storeVersion++;
         emit('changed');
       });
@@ -225,7 +225,7 @@ export const StoreDialog = {
 
       <template v-else-if="d.mode === 'rollback' && !d.result">
         <p v-for="(line, i) in plan.lines" :key="i" :class="{ 'store-warn': i === 0 && d.deleteHistory }">{{ line }}</p>
-        <p v-if="plan.nothingToDo" class="store-warn">The store is at commit {{ store && store.commitSeq }}: there is nothing after commit {{ plan.commit }}.</p>
+        <p v-if="plan.nothingToDo" class="store-warn">The store is at commit {{ store && store.commit_seq }}: there is nothing after commit {{ plan.commit }}.</p>
         <label class="store-check"><input type="checkbox" v-model="d.deleteHistory"> Delete instead of keeping in the attic (cannot be undone)</label>
         <div class="store-dialog-buttons">
           <span class="spacer"></span>
@@ -236,18 +236,18 @@ export const StoreDialog = {
       </template>
 
       <template v-else-if="d.result && d.result.kind === 'fork'">
-        <p><b>Forked</b> at commit {{ d.result.commitSeq }} into <code>{{ d.result.dir }}</code>.</p>
+        <p><b>Forked</b> at commit {{ d.result.commit_seq }} into <code>{{ d.result.dir }}</code>.</p>
         <p>Open it in another dev server (this one keeps serving this store):</p>
         <pre class="store-code">{{ d.result.open }}</pre>
         <p class="muted">To undo: {{ d.result.undo }}.</p>
-        <p v-if="d.result.marksNotCarried && d.result.marksNotCarried.length" class="muted">Marks not carried (a fork starts without marks): {{ d.result.marksNotCarried.map(m => m.name + ' @ ' + m.commitSeq).join(', ') }}.</p>
+        <p v-if="d.result.marks_not_carried && d.result.marks_not_carried.length" class="muted">Marks not carried (a fork starts without marks): {{ d.result.marks_not_carried.map(m => m.name + ' @ ' + m.commit_seq).join(', ') }}.</p>
         <div class="store-dialog-buttons"><span class="spacer"></span><button type="button" class="btn primary" @click="close">Close</button></div>
       </template>
 
       <template v-else-if="d.result && d.result.kind === 'database'">
-        <p><b>Forked</b> at commit {{ d.result.commitSeq }} into the database "{{ d.result.label }}" (in memory).</p>
+        <p><b>Forked</b> at commit {{ d.result.commit_seq }} into the database "{{ d.result.label }}" (in memory).</p>
         <p class="muted">It is listed under Databases in the Store menu. To undo: {{ d.result.undo }}.</p>
-        <p v-if="d.result.marksNotCarried && d.result.marksNotCarried.length" class="muted">Marks not carried (a fork starts without marks): {{ d.result.marksNotCarried.map(m => m.name + ' @ ' + m.commitSeq).join(', ') }}.</p>
+        <p v-if="d.result.marks_not_carried && d.result.marks_not_carried.length" class="muted">Marks not carried (a fork starts without marks): {{ d.result.marks_not_carried.map(m => m.name + ' @ ' + m.commit_seq).join(', ') }}.</p>
         <div class="store-dialog-buttons">
           <span class="spacer"></span>
           <button type="button" class="btn" @click="close">Stay here</button>
@@ -256,7 +256,7 @@ export const StoreDialog = {
       </template>
 
       <template v-else-if="d.result && d.result.kind === 'rollback'">
-        <p><b>Rolled back</b> from commit {{ d.result.previousCommitSeq }} to commit {{ d.result.target }}. The live graph shows that state now.</p>
+        <p><b>Rolled back</b> from commit {{ d.result.previous_commit_seq }} to commit {{ d.result.target }}. The live graph shows that state now.</p>
         <p v-if="d.result.attic">The history after it is in the attic ({{ d.result.attic }}). Undo: {{ d.result.undo }}.</p>
         <p v-else class="store-warn">The history after it was deleted.</p>
         <div class="store-dialog-buttons"><span class="spacer"></span><button type="button" class="btn primary" @click="close">Close</button></div>

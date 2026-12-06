@@ -507,7 +507,7 @@ mod mcp {
         let (_, answer) = exchange(&server, &write, Some(&session));
         assert_eq!(answer["result"]["isError"], false, "{answer}");
         let info = |server: &Server| body_json(&server.handle(get("/api/info")));
-        assert_eq!(info(&server)["mcp"]["readOnly"], false);
+        assert_eq!(info(&server)["mcp"]["read_only"], false);
 
         context.set_read_only(true).expect("read-only turns on");
         // The same MCP session: its write is refused with the one diagnostic, its read answers.
@@ -525,15 +525,15 @@ mod mcp {
         assert_eq!(vertices(&context), 7);
         // What the endpoint reports follows the toggle (the profile stays as it is).
         assert_eq!(info(&server)["readOnly"], true);
-        assert_eq!(info(&server)["mcp"]["readOnly"], true);
+        assert_eq!(info(&server)["mcp"]["read_only"], true);
         let changes = body_json(&server.handle(get("/api/v1/changes")));
-        assert_eq!(changes["mcp"]["readOnly"], true, "{changes}");
+        assert_eq!(changes["mcp"]["read_only"], true, "{changes}");
         let stats = body_json(&server.handle(get("/api/v1/mcp/stats")));
-        assert_eq!(stats["readOnly"], true, "{stats}");
+        assert_eq!(stats["read_only"], true, "{stats}");
         let (_, graph_info) =
             exchange(&server, &tool_call("graph_info", json!({})), Some(&session));
         assert!(
-            tool_text(&graph_info).contains("\"mcpReadOnly\":true"),
+            tool_text(&graph_info).contains("\"mcp_read_only\":true"),
             "{graph_info}"
         );
 
@@ -541,6 +541,6 @@ mod mcp {
         let (_, answer) = exchange(&server, &write, Some(&session));
         assert_eq!(answer["result"]["isError"], false, "{answer}");
         assert_eq!(vertices(&context), 8);
-        assert_eq!(info(&server)["mcp"]["readOnly"], false);
+        assert_eq!(info(&server)["mcp"]["read_only"], false);
     }
 }

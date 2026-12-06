@@ -841,6 +841,13 @@ impl Definition {
         json_text(&self.to_value())
     }
 
+    /// The definition's revision: the first 32 hex characters of the SHA-256 of its canonical
+    /// [`Self::to_json`] text. The same definition always has the same revision (no storage; it
+    /// survives a restart). The HTTP API sends it as the `ETag` of a saved query.
+    pub fn revision(&self) -> String {
+        crate::value::vector::embed::sha256::revision_of(self.to_json().as_bytes())
+    }
+
     /// Reads the JSON text of [`Self::to_json`] (see [`Self::from_value`]).
     pub fn from_json(text: &str) -> Result<Definition, DefinitionError> {
         Definition::from_value(&parse_json(text)?)

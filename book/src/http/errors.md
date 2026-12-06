@@ -93,7 +93,7 @@ Codes are grouped by their thousands: `0001`-`0999` general and protocol, `1000`
 | <a id="5006"></a>`5006` | `derived_property` | Derived property | 422 | no | A write of a property a vector rule computes. |
 | <a id="5007"></a>`5007` | `invalid_property_value` | Invalid property value | 422 | no | An invalid property value, property path or label. |
 | <a id="5008"></a>`5008` | `commit_rejected` | Commit rejected | 409 | no | A commit hook vetoed the commit. |
-| <a id="5009"></a>`5009` | `revision_mismatch` | Revision mismatch | 412 | no | `If-Match` names another revision than the current one. `details.current_revision`. |
+| <a id="5009"></a>`5009` | `revision_mismatch` | Revision mismatch | 412 | no | `If-Match` names another revision than the current one. `details.revision`. |
 | <a id="5010"></a>`5010` | `already_exists` | Already exists | 412 | no | `If-None-Match: *` and the document exists already. |
 | <a id="5011"></a>`5011` | `definition_conflict` | Definition conflict | 409 | no | A definition conflicts with another one (or with the data, for a unique index). |
 | <a id="5012"></a>`5012` | `vector_rule_failed` | Vector rule failed | 422 | no | A vector rule could not fill its property. |

@@ -179,7 +179,7 @@ export const OptimizePanel = {
           toast('Not written: a query or another store action is running.', 'error', 6000);
           return;
         }
-        toast(`Snapshot written at commit ${res.value.commitSeq}: the next start loads the rules from it.`, 'info', 7000);
+        toast(`Snapshot written at commit ${res.value.commit_seq}: the next start loads the rules from it.`, 'info', 7000);
         await checkCheckpointDue();
       } catch (err) {
         toast(`Checkpoint failed: ${message(err)}`, 'error', 12000);

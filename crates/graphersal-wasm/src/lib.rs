@@ -785,7 +785,7 @@ impl Playground {
         store_text(self.session.store_summary())
     }
 
-    /// The Store menu's second call: `{commitSeq, compaction, storeBytes, graphBytes, ...}`.
+    /// The Store menu's second call: `{commit_seq, compaction, store_bytes, graph_bytes, ...}`.
     #[wasm_bindgen(js_name = storeDetails)]
     pub fn store_details(&self) -> Result<String, JsError> {
         store_text(self.session.store_details())
@@ -1139,11 +1139,11 @@ mod tests {
         p.load_sample("modern").unwrap();
         let info = json(p.store_info().unwrap());
         assert_eq!(info["memory"], true);
-        assert_eq!(info["commitSeq"], 0);
+        assert_eq!(info["commit_seq"], 0);
         let r = json(p.execute("g.add_v(\"person\").next()", "{}").unwrap());
         assert_eq!(r["ok"], true);
         p.mark("m1").unwrap();
-        assert_eq!(json(p.checkpoint("").unwrap())["snapshot"]["commitSeq"], 1);
+        assert_eq!(json(p.checkpoint("").unwrap())["snapshot"]["commit_seq"], 1);
         assert!(!p.store_snapshot(None).unwrap().is_empty());
         let view = json(p.open_view(r#"{"target": {"commit": 0}}"#).unwrap());
         assert_eq!(view["graph"]["vertexCount"], 6);

@@ -133,6 +133,50 @@ impl Default for SessionPresets {
     }
 }
 
+/// A condition on the current revision of a document a write replaces (HTTP `If-Match` /
+/// `If-None-Match`), checked by the `*_if` write methods inside the same session job as the
+/// write, so nothing can change in between.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum Precondition {
+    /// No condition: the last write wins.
+    #[default]
+    None,
+    /// The document must exist and have this revision (`If-Match`).
+    Match(String),
+    /// The document must not exist (`If-None-Match: *`).
+    NoneMatchAny,
+    /// The document must exist, whatever its revision (`If-Match: *`).
+    Exists,
+}
+
+impl Precondition {
+    /// Checks the condition against the document's `current` revision (`None`: it does not
+    /// exist); `what` names the document in the message.
+    pub fn check(&self, current: Option<&str>, what: &str) -> Result<(), SessionError> {
+        match self {
+            Precondition::None => Ok(()),
+            Precondition::Match(wanted) if current == Some(wanted.as_str()) => Ok(()),
+            Precondition::Match(wanted) => Err(SessionError::RevisionMismatch {
+                current: current.map(str::to_string),
+                text: format!(
+                    "{what} has another revision than the requested {wanted}: read it again \
+                     and retry"
+                ),
+            }),
+            Precondition::Exists if current.is_some() => Ok(()),
+            Precondition::Exists => Err(SessionError::RevisionMismatch {
+                current: None,
+                text: format!("{what} does not exist"),
+            }),
+            Precondition::NoneMatchAny if current.is_none() => Ok(()),
+            Precondition::NoneMatchAny => Err(SessionError::AlreadyExists(format!(
+                "{what} exists already"
+            ))),
+        }
+    }
+}
+
 impl SessionPresets {
     /// No limits (the default): [`ScriptLimits::unlimited`], no options, no script budget.
     pub fn new() -> Self {
@@ -795,6 +839,49 @@ impl Session {
             .set_schema(schema)
             .map_err(|err| crate::error::diagnostic(&*err))?;
         self.info()
+    }
+
+    /// The revision of the stored schema ([`GraphSchema::revision`]); a graph without a stored
+    /// schema has the revision of the empty schema. Fails when the graph cannot be read.
+    pub fn schema_revision(&self) -> Result<String, SessionError> {
+        Ok(match self.graph.get_schema()? {
+            Some(schema) => schema.revision(),
+            None => GraphSchema::new().revision(),
+        })
+    }
+
+    /// [`Self::set_schema`] under a [`Precondition`] on the stored schema's revision, checked
+    /// in the same session job as the write. Returns the graph info and the new revision.
+    pub fn set_schema_if(
+        &mut self,
+        json: &str,
+        mode: Option<&str>,
+        precondition: &Precondition,
+    ) -> Result<(Value, String), SessionError> {
+        self.check_schema_precondition(precondition)?;
+        let info = self.set_schema(json, mode)?;
+        Ok((info, self.schema_revision()?))
+    }
+
+    /// [`Self::patch_schema_text`] under a [`Precondition`] on the stored schema's revision,
+    /// checked in the same session job as the write. Returns the new schema text and its
+    /// revision.
+    pub fn patch_schema_if(
+        &mut self,
+        patch: &str,
+        precondition: &Precondition,
+    ) -> Result<(String, String), SessionError> {
+        self.check_schema_precondition(precondition)?;
+        let text = self.patch_schema_text(patch)?;
+        Ok((text, self.schema_revision()?))
+    }
+
+    fn check_schema_precondition(&self, precondition: &Precondition) -> Result<(), SessionError> {
+        if matches!(precondition, Precondition::None) {
+            return Ok(());
+        }
+        let current = self.schema_revision()?;
+        precondition.check(Some(&current), "the stored schema")
     }
 
     /// `get_schema`: the stored schema (the schema format), or `null` without one. Never
