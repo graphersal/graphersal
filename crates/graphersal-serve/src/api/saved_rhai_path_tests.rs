@@ -104,9 +104,22 @@ fn unchanged() -> Value {
     json!({"data": false, "schema": false, "definitions": false})
 }
 
+/// The `counters` of an answer that committed nothing.
+fn zero_counters() -> Value {
+    json!({"vertices_created": 0, "vertices_deleted": 0, "edges_created": 0,
+           "edges_deleted": 0, "properties_set": 0, "labels_changed": 0})
+}
+
+/// The `counters` of an answer that created one vertex.
+fn one_vertex_created() -> Value {
+    json!({"vertices_created": 1, "vertices_deleted": 0, "edges_created": 0,
+           "edges_deleted": 0, "properties_set": 0, "labels_changed": 0})
+}
+
 /// The answer of a read that succeeded with `results`.
 fn read(results: Value) -> Value {
-    json!({"ok": true, "results": results, "mutated": false, "changes": unchanged()})
+    json!({"ok": true, "results": results, "mutated": false, "changes": unchanged(),
+           "counters": zero_counters(), "commit_seq": null})
 }
 
 #[test]
@@ -269,10 +282,12 @@ fn a_writing_query_commits_feeds_the_changes_and_is_refused_when_read_only() {
         &context,
         &json!({"name": "add", "params": {"name": "Rome"}}),
     ));
+    assert!(added["commit_seq"].is_u64(), "{added}");
     assert_eq!(
         added,
         json!({"ok": true, "results": ["Rome"], "mutated": true,
-               "changes": {"data": true, "schema": false, "definitions": false}})
+               "changes": {"data": true, "schema": false, "definitions": false},
+               "counters": one_vertex_created(), "commit_seq": added["commit_seq"]})
     );
     assert!(version(&context) > before);
     // A request the host marked read-only: the write is denied in band, nothing changes.

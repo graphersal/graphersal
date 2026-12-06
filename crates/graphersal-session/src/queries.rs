@@ -838,9 +838,9 @@ impl Session {
     /// call behind the playground profile API's `query(name, params)`, `POST /api/query` of the
     /// dev server and the WebAssembly engine's `runSavedQuery`. One run like
     /// [`Self::execute_with_cancel`] (a unit, journaled, in the change feed), without the
-    /// display and the drawn subgraph. Answers `{ok: true, results, mutated, changes}`
+    /// display and the drawn subgraph. Answers `{ok: true, results, mutated, changes, counters, commit_seq}`
     /// (`results`: every result as JSON, never cut; `changes`: `{data, schema, definitions}`)
-    /// or `{ok: false, error: {message, help?, ...}, mutated, changes}` (the error JSON of a
+    /// or `{ok: false, error: {message, help?, ...}, mutated, changes, counters, commit_seq}` (the error JSON of a
     /// run: an unknown query, a parameter the schema refuses, a write the authorizer denies).
     pub fn run_saved_query(
         &mut self,
@@ -951,8 +951,8 @@ impl Session {
     /// without the display and the drawn subgraph.
     ///
     /// Of `options` only `profile`, `profile_types` and `spelling` matter (the display limits
-    /// do not: every result is answered). Answers `{ok: true, results, mutated, changes}` or
-    /// `{ok: false, error: {message, help?, ...}, mutated, changes}` like
+    /// do not: every result is answered). Answers `{ok: true, results, mutated, changes, counters, commit_seq}` or
+    /// `{ok: false, error: {message, help?, ...}, mutated, changes, counters, commit_seq}` like
     /// [`Self::run_saved_query`] (a syntax error, a parameter the query reads but `params`
     /// lacks, a write the authorizer denies); with `options.profile` both also carry `profile`
     /// (the traversal metrics, `execution.profile` of [`Self::execute`]; on a failure the
@@ -1008,8 +1008,8 @@ impl Session {
     /// ONE run like [`Self::execute_with_cancel`] on the client path (`client.rs`): every write of
     /// the text commits when the run succeeds and is rolled back completely when it fails;
     /// journaled, in the change feed. The answer is that of [`Self::run_gql`], `{ok: true,
-    /// results, mutated, changes}` or `{ok: false, error: {message, help?, ...}, mutated,
-    /// changes}`, plus `profile` with `options.profile`: a text whose value is a traversal not run
+    /// results, mutated, changes, counters, commit_seq}` or `{ok: false, error: {message, help?, ...}, mutated,
+    /// changes, counters, commit_seq}`, plus `profile` with `options.profile`: a text whose value is a traversal not run
     /// yet (`g.V().has("name", who).values("age")`) runs it, its rows written once straight from
     /// the execution (and profiled when asked); a value the text computed (`.to_list()`, a map,
     /// a number) is written as it is (`profile` null). Of `options` only `profile`,
@@ -1042,7 +1042,8 @@ impl Session {
     /// [`Self::run_gql`] took before the client path (`client.rs`), kept as the oracle of its
     /// differential tests (`client_tests.rs`):
     /// [`Self::execute_with_cancel`] without the display (`options`' display limits replaced)
-    /// and the drawn subgraph, its answer reshaped to `{ok, results | error, mutated, changes}`
+    /// and the drawn subgraph, its answer reshaped to `{ok, results | error, mutated, changes}` (no `counters`, no
+    /// `commit_seq`: `without_commit_fields` takes them out of the client path's answer)
     /// plus `profile` when `options.profile` is set. `failed` names the failure when the engine
     /// answers no error object.
     #[cfg(test)]
@@ -1150,11 +1151,12 @@ fn answer_value(text: &str) -> Value {
 }
 
 /// The answer of an API run ([`Session::run_saved_query`], [`Session::run_gql`]) refused before
-/// it ran: `{ok: false, error: {message, diagnostic}, mutated: false, changes}` with nothing
-/// changed.
+/// it ran: `{ok: false, error: {message, diagnostic}, mutated: false, changes, counters: null,
+/// commit_seq: null}` with nothing changed.
 fn api_failure(message: String, code: graphersal::error::ErrorCode) -> Value {
     json!({"ok": false, "error": {"message": message, "code": code.get(), "diagnostic": message},
-           "mutated": false, "changes": {"data": false, "schema": false, "definitions": false}})
+           "mutated": false, "changes": {"data": false, "schema": false, "definitions": false},
+           "counters": null, "commit_seq": null})
 }
 
 /// The saved queries of `g` in `folder` and below it (segment-wise like `g.queries(folder)`;
@@ -1329,6 +1331,46 @@ pub(crate) fn carry_catalog<S: GraphStorage>(
     .map_err(SessionError::from)
 }
 
+/// A client-path answer without `counters` and `commit_seq`, which the former path (the call
+/// text through `run_for_api`, the oracle of the differential tests) has no counterpart for;
+/// asserts first that they agree with the answer: `commit_seq` is a number exactly when the run
+/// `mutated`, `counters` is an object of six counts (all zero when nothing was committed) or
+/// `null`, and `null` on a failure.
+#[cfg(test)]
+fn without_commit_fields(mut value: Value) -> Value {
+    let Some(map) = value.as_object_mut() else {
+        return value;
+    };
+    let mutated = map.get("mutated").and_then(Value::as_bool);
+    let ok = map.get("ok").and_then(Value::as_bool);
+    if let Some(seq) = map.remove("commit_seq") {
+        assert_eq!(
+            seq.is_u64(),
+            mutated == Some(true),
+            "commit_seq {seq} vs mutated {mutated:?}"
+        );
+        assert!(seq.is_u64() || seq.is_null(), "commit_seq {seq}");
+    }
+    if let Some(counters) = map.remove("counters") {
+        if ok == Some(false) {
+            assert!(counters.is_null(), "a failure counts nothing: {counters}");
+        }
+        if let Some(counts) = counters.as_object() {
+            assert_eq!(counts.len(), 6, "{counters}");
+            assert!(counts.values().all(Value::is_u64), "{counters}");
+            if mutated == Some(false) {
+                assert!(
+                    counts.values().all(|n| n.as_u64() == Some(0)),
+                    "nothing committed, nothing counted: {counters}"
+                );
+            }
+        } else {
+            assert!(counters.is_null(), "counters {counters}");
+        }
+    }
+    value
+}
+
 /// The client path's answers carry the typed value encoding; the differential tests compare
 /// them, untyped, with the call text's plain answers.
 #[cfg(test)]
@@ -1351,12 +1393,22 @@ mod client_gremlin_tests;
 mod client_reader_tests;
 
 #[cfg(test)]
+#[path = "client_counters_tests.rs"]
+mod client_counters_tests;
+
+#[cfg(test)]
 #[path = "client_typed_tests.rs"]
 mod client_typed_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The `counters` of an answer that committed nothing.
+    fn zero_counters() -> Value {
+        json!({"vertices_created": 0, "vertices_deleted": 0, "edges_created": 0,
+               "edges_deleted": 0, "properties_set": 0, "labels_changed": 0})
+    }
 
     #[test]
     fn call_texts_are_rhai_literals() {
@@ -1456,7 +1508,8 @@ mod tests {
         assert_eq!(
             read,
             json!({"ok": true, "results": ["josh", "marko", "peter", "vadas"], "mutated": false,
-                   "changes": {"data": false, "schema": false, "definitions": false}})
+                   "changes": {"data": false, "schema": false, "definitions": false},
+                   "counters": zero_counters(), "commit_seq": null})
         );
         let added = s.run_saved_query(
             "add_person",
@@ -1468,6 +1521,8 @@ mod tests {
         assert_eq!(added["results"], json!(["ann"]));
         assert_eq!(added["mutated"], true);
         assert_eq!(added["changes"]["data"], true);
+        assert_eq!(added["counters"]["vertices_created"], 1, "{added}");
+        assert!(added["commit_seq"].is_u64(), "{added}");
 
         // The authorizer decides: a policy without writes refuses the call before it runs.
         let reading = crate::authorizer_for(false, Some(&AccessPolicy::read_only()));
@@ -1547,7 +1602,8 @@ mod tests {
         assert_eq!(
             read,
             json!({"ok": true, "results": [{"name": "josh"}, {"name": "marko"}, {"name": "peter"}],
-                   "mutated": false, "changes": unchanged})
+                   "mutated": false, "changes": unchanged, "counters": zero_counters(),
+                   "commit_seq": null})
         );
 
         // A write commits.
@@ -1561,6 +1617,9 @@ mod tests {
         assert_eq!(added["ok"], true, "{added}");
         assert_eq!(added["mutated"], true, "{added}");
         assert_eq!(added["changes"]["data"], true, "{added}");
+        assert_eq!(added["counters"]["vertices_created"], 1, "{added}");
+        assert_eq!(added["counters"]["properties_set"], 0, "{added}");
+        assert!(added["commit_seq"].is_u64(), "{added}");
         assert_eq!(
             run(&mut s, "g.v().count().next()")["execution"]["results"][0],
             7

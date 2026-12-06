@@ -26,8 +26,9 @@ use graphersal::storage::{
     CompressionEstimateRequest, CompressionStats, Definition, DefinitionKind, ElementKind,
     ExecutionPolicy, GraphError, GraphNodeType, GraphSchema, GraphStatistics, GraphStorage,
     JsonPath, LayerDiff, LayerDiffRequest, LayerOrigin, LayerSummary, Mark, MemoryStats,
-    PropertyIndexInfo, PropertyIndexRange, PropertyIndexTransform, PropertyMap, PropertySchema,
-    RollbackReason, StorageCapabilities, UniqueIndexDuplicates, UnitChanges, UnitMark,
+    MutationCounts, PropertyIndexInfo, PropertyIndexRange, PropertyIndexTransform, PropertyMap,
+    PropertySchema, RollbackReason, StorageCapabilities, UniqueIndexDuplicates, UnitChanges,
+    UnitMark,
 };
 
 /// The fault switches of a [`Failing`] storage: while a switch is on, the methods of its group
@@ -622,6 +623,10 @@ impl GraphStorage for Failing {
 
     fn unit_changes(&self, mark: UnitMark) -> Result<UnitChanges, GraphError> {
         GraphStorage::unit_changes(&self.inner, mark)
+    }
+
+    fn unit_mutation_counts(&self, mark: UnitMark) -> Result<Option<MutationCounts>, GraphError> {
+        GraphStorage::unit_mutation_counts(&self.inner, mark)
     }
 
     fn set_unit_metadata(&mut self, metadata: CommitMetadata) -> Result<(), GraphError> {

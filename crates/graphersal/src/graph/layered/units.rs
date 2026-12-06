@@ -54,7 +54,7 @@ use crate::graph::hooks::{CommitHooks, RollbackReason};
 use crate::graph::schema::GraphSchema;
 use crate::graph::storage::{UNWOUND, UnitMark, close_on_unwind};
 use crate::graph::undo::{COMMIT_OPERATION, HOOK_PANICKED, mark_position, now_nanos};
-use crate::graph::{EdgeHandle, UnitChanges, VertexHandle};
+use crate::graph::{EdgeHandle, MutationCounts, UnitChanges, VertexHandle};
 use crate::traversal::memory_budget::MemoryBudget;
 
 /// A log grown beyond this many entries is freed, not kept, when its outermost unit ends (as
@@ -595,6 +595,52 @@ impl LayeredGraph {
             }
         }
         changes
+    }
+
+    /// The data mutations the open unit `mark` holds that are still in effect, counted as
+    /// `TraversalGraph` counts them (`graph/undo.rs` `undo_mutation_counts`): one walk of the
+    /// layer's entries since `mark`. A vertex drop logs its cascaded edges as entries of their
+    /// own, so each counts by itself; a removed base element made visible again counts as
+    /// created (what a `TraversalGraph` records when the element is created again); a property
+    /// write that stored an identical value counts, as `TraversalGraph` records it.
+    pub(super) fn layer_mutation_counts(&self, mark: UnitMark) -> MutationCounts {
+        let mut counts = MutationCounts::NONE;
+        if self.units.depth == 0 {
+            return counts;
+        }
+        let entries = self
+            .units
+            .entries
+            .get(mark_position(mark)..)
+            .unwrap_or_default();
+        for entry in entries {
+            match entry {
+                LayerUndo::AddedVertex { .. } | LayerUndo::RestoredBaseVertex { .. } => {
+                    counts.vertices_created += 1;
+                }
+                LayerUndo::AddedEdge { .. } | LayerUndo::RestoredBaseEdge { .. } => {
+                    counts.edges_created += 1;
+                }
+                LayerUndo::RemovedVertex(_) | LayerUndo::RemovedBaseVertex { .. } => {
+                    counts.vertices_deleted += 1;
+                }
+                LayerUndo::RemovedEdge(_) | LayerUndo::RemovedBaseEdge { .. } => {
+                    counts.edges_deleted += 1;
+                }
+                LayerUndo::VertexProperty { .. }
+                | LayerUndo::EdgeProperty { .. }
+                | LayerUndo::BaseVertexProperty { .. }
+                | LayerUndo::BaseEdgeProperty { .. }
+                | LayerUndo::UnchangedBaseVertexProperty { .. }
+                | LayerUndo::UnchangedBaseEdgeProperty { .. } => counts.properties_set += 1,
+                LayerUndo::VertexLabels { .. }
+                | LayerUndo::EdgeLabel { .. }
+                | LayerUndo::BaseVertexLabels { .. }
+                | LayerUndo::BaseEdgeLabel { .. } => counts.labels_changed += 1,
+                LayerUndo::Schema(_) | LayerUndo::Definition { .. } => {}
+            }
+        }
+        counts
     }
 
     /// Runs `change` (a schema or catalog write) as a unit of its own when no unit is open, as

@@ -10,8 +10,8 @@ use graphersal::storage::{
     ChangeSet, CommitHook, CommitMetadata, CompactString, CompressionStats, Definition,
     DefinitionKind, ElementKind, ExecutionPolicy, GraphError, GraphStatistics, GraphStorage,
     JsonPath, LayerDiff, LayerDiffRequest, LayerOrigin, LayerSummary, Mark, MemoryStats,
-    PropertyIndexInfo, PropertyIndexRange, PropertyIndexTransform, PropertyMap, RollbackReason,
-    StorageCapabilities, UniqueIndexDuplicates, UnitChanges, UnitMark,
+    MutationCounts, PropertyIndexInfo, PropertyIndexRange, PropertyIndexTransform, PropertyMap,
+    RollbackReason, StorageCapabilities, UniqueIndexDuplicates, UnitChanges, UnitMark,
 };
 use graphersal_storage_tests::conformance;
 
@@ -303,6 +303,10 @@ impl<G: GraphStorage> GraphStorage for NoSchema<G> {
 
     fn unit_changes(&self, mark: UnitMark) -> Result<UnitChanges, GraphError> {
         self.0.unit_changes(mark)
+    }
+
+    fn unit_mutation_counts(&self, mark: UnitMark) -> Result<Option<MutationCounts>, GraphError> {
+        self.0.unit_mutation_counts(mark)
     }
 
     fn set_unit_metadata(&mut self, metadata: CommitMetadata) -> Result<(), GraphError> {

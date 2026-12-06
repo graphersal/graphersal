@@ -21,9 +21,9 @@ use graphersal::storage::{
     CompressionEstimateRequest, CompressionStats, Definition, DefinitionKind, EdgeHandle,
     ElementKind, ExecutionPolicy, GraphError, GraphNodeType, GraphSchema, GraphStatistics,
     GraphStorage, JsonPath, LayerDiff, LayerDiffRequest, LayerOrigin, LayerSummary, Mark,
-    MemoryStats, PropertyIndexInfo, PropertyIndexRange, PropertyIndexTransform, PropertyMap,
-    PropertySchema, RollbackReason, StorageCapabilities, UniqueIndexDuplicates, UnitChanges,
-    UnitMark, VertexHandle,
+    MemoryStats, MutationCounts, PropertyIndexInfo, PropertyIndexRange, PropertyIndexTransform,
+    PropertyMap, PropertySchema, RollbackReason, StorageCapabilities, UniqueIndexDuplicates,
+    UnitChanges, UnitMark, VertexHandle,
 };
 
 /// The vertex handle of [`Forwarding`]: a newtype around the wrapped graph's [`VertexHandle`],
@@ -476,6 +476,9 @@ impl GraphStorage for Forwarding {
     }
     fn unit_changes(&self, mark: UnitMark) -> Result<UnitChanges, GraphError> {
         GraphStorage::unit_changes(&self.0, mark)
+    }
+    fn unit_mutation_counts(&self, mark: UnitMark) -> Result<Option<MutationCounts>, GraphError> {
+        GraphStorage::unit_mutation_counts(&self.0, mark)
     }
     fn set_unit_metadata(&mut self, metadata: CommitMetadata) -> Result<(), GraphError> {
         GraphStorage::set_unit_metadata(&mut self.0, metadata)

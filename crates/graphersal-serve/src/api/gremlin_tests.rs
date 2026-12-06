@@ -114,6 +114,18 @@ fn unchanged() -> Value {
     json!({"data": false, "schema": false, "definitions": false})
 }
 
+/// The `counters` of an answer that committed nothing.
+fn zero_counters() -> Value {
+    json!({"vertices_created": 0, "vertices_deleted": 0, "edges_created": 0,
+           "edges_deleted": 0, "properties_set": 0, "labels_changed": 0})
+}
+
+/// The `counters` of an answer that created one vertex.
+fn one_vertex_created() -> Value {
+    json!({"vertices_created": 1, "vertices_deleted": 0, "edges_created": 0,
+           "edges_deleted": 0, "properties_set": 0, "labels_changed": 0})
+}
+
 #[test]
 fn a_read_with_parameters_answers_every_row_as_json() {
     let context = context();
@@ -126,7 +138,8 @@ fn a_read_with_parameters_answers_every_row_as_json() {
     );
     assert_eq!(
         answer,
-        json!({"ok": true, "results": [29], "mutated": false, "changes": unchanged()})
+        json!({"ok": true, "results": [29], "mutated": false, "changes": unchanged(),
+               "counters": zero_counters(), "commit_seq": null})
     );
     // Rows of elements, maps and a computed value; no parameters (absent or null).
     let people = gremlin(
@@ -220,7 +233,7 @@ fn a_value_written_as_code_stays_data() {
         assert_eq!(
             answer,
             json!({"ok": true, "results": [attempt, 0], "mutated": false,
-                   "changes": unchanged()}),
+                   "changes": unchanged(), "counters": zero_counters(), "commit_seq": null}),
             "{attempt}"
         );
         let count = gremlin(&context, json!({ "query": "g.v().count()" }));
@@ -247,10 +260,12 @@ fn a_write_commits_feeds_the_changes_and_a_failure_rolls_back() {
             "params": { "n": "Rome" },
         }),
     );
+    assert!(answer["commit_seq"].is_u64(), "{answer}");
     assert_eq!(
         answer,
         json!({"ok": true, "results": ["Rome"], "mutated": true,
-               "changes": {"data": true, "schema": false, "definitions": false}})
+               "changes": {"data": true, "schema": false, "definitions": false},
+               "counters": one_vertex_created(), "commit_seq": answer["commit_seq"]})
     );
     assert!(version(&context) > before);
     assert_eq!(cities(&context), 1);

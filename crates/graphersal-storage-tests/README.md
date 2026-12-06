@@ -48,7 +48,10 @@ check_label, normalize_vertex_labels, write_path, ...}`).
   `savepoint_rollback_keeps_the_outer_unit`, `unit_changes_never_claims_an_undone_change` (all three when
   `capabilities().atomic`; `unit_changes` is part of the atomic contract: it must report a change of an open unit,
   never an absent or rolled-back one, and count savepoints correctly, so an atomic storage keeping the default `false`
-  fails), `commit_hooks_follow_the_capability`
+  fails), `unit_mutation_counts_follow_the_unit` (with `atomic`, and only when `unit_mutation_counts` answers
+  `Some`: the trait default `None` skips it; one count per operation since the mark, creation properties not
+  counted, a removal counted, a vertex drop counting its cascaded edges, add then drop counting both, a
+  rolled-back savepoint counting nothing), `commit_hooks_follow_the_capability`
   (with `change_capture`: one change set per changing unit, monotonic `last_commit_seq`, empty units emit nothing,
   a veto rolls back and reaches `after_rollback`; without it: the registration is refused) and
   `applied_change_set_reproduces_the_unit` (with `change_capture`), `applied_change_set_raises_the_id_sequences`
