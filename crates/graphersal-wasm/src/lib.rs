@@ -982,23 +982,26 @@ impl Playground {
     }
 
     /// The profile API's `query(name, params)`: one run of the saved query `name` with the
-    /// named arguments `params` (JSON text of an object), under the playground's authorizer:
-    /// `{ok, results, mutated, changes}` or `{ok: false, error, mutated, changes}`
-    /// (`graphersal_session::Session::run_saved_query`, the dev server's `POST /api/query`).
+    /// named arguments `params` (JSON text of an object, values in the typed encoding; an
+    /// integer literal beyond the `i64` range is refused), under the playground's authorizer:
+    /// `{ok, results, mutated, changes}` or `{ok: false, error, mutated, changes}`, the results
+    /// in the typed value encoding (`graphersal_session::Session::run_saved_query_text`, the
+    /// dev server's `POST /api/v1/query`).
     #[wasm_bindgen(js_name = runSavedQuery)]
     pub fn run_saved_query(&mut self, name: &str, params: &str) -> Result<String, JsError> {
         let params: Value = if params.trim().is_empty() {
             Value::Null
         } else {
+            graphersal_session::queries::check_integer_literals(params)
+                .map_err(|e| JsError::new(&e.to_string()))?;
             body_json(params)?
         };
-        let answer = self.session.run_saved_query(
+        Ok(self.session.run_saved_query_text(
             name,
             &params,
             graphersal_session::playground_authorizer(),
             &graphersal::exec::CancelToken::new(),
-        );
-        Ok(to_text(&answer))
+        ))
     }
 
     /// "Catalog ▸ Save catalog": the whole catalog (saved queries, compression rules, every

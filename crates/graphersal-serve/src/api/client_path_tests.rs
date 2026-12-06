@@ -128,10 +128,16 @@ fn every_json_parameter_type_comes_back_as_it_was_sent() {
     assert_eq!(got["ok"], true, "{got}");
     let row = &got["results"][0];
     for key in [
-        "yes", "no", "int", "big", "float", "whole", "text", "list", "empty", "map", "nested",
+        "yes", "no", "int", "float", "whole", "text", "list", "empty", "map", "nested",
     ] {
         assert_eq!(row[key], params[key], "{key}: {got}");
     }
+    // An integer beyond 2^53 - 1 comes back exact, in the typed encoding's `g:Int64`.
+    assert_eq!(
+        row["big"],
+        json!({"@type": "g:Int64", "@value": i64::MAX.to_string()}),
+        "{got}"
+    );
     assert_eq!(row["null_"], Value::Null, "{got}");
     assert_eq!(got["mutated"], false);
     assert_eq!(got["changes"], unchanged());
@@ -150,10 +156,24 @@ fn rows_carry_elements_paths_and_maps() {
     assert_eq!(got["ok"], true, "{got}");
     let rows = got["results"].as_array().expect("rows");
     assert_eq!(rows.len(), 2, "{got}");
-    assert_eq!(rows[0]["a"]["label"], "person", "{got}");
-    assert_eq!(rows[0]["a"]["properties"]["name"], "marko", "{got}");
-    assert_eq!(rows[0]["e"]["label"], "knows", "{got}");
-    assert!(rows[0]["p"].is_array(), "{got}");
+    // Elements and paths in the typed encoding.
+    assert_eq!(rows[0]["a"]["@type"], "g:Vertex", "{got}");
+    assert_eq!(rows[0]["a"]["@value"]["label"], "person", "{got}");
+    assert_eq!(rows[0]["a"]["@value"]["labels"], json!(["person"]), "{got}");
+    assert_eq!(
+        rows[0]["a"]["@value"]["properties"]["name"], "marko",
+        "{got}"
+    );
+    assert_eq!(rows[0]["e"]["@type"], "g:Edge", "{got}");
+    assert_eq!(rows[0]["e"]["@value"]["label"], "knows", "{got}");
+    assert_eq!(rows[0]["e"]["@value"]["out_v_label"], "person", "{got}");
+    assert_eq!(rows[0]["e"]["@value"]["in_v_label"], "person", "{got}");
+    assert_eq!(rows[0]["p"]["@type"], "g:Path", "{got}");
+    assert_eq!(
+        rows[0]["p"]["@value"]["objects"].as_array().map(Vec::len),
+        Some(3),
+        "{got}"
+    );
     assert_eq!(rows[0]["m"], json!({"who": "josh"}), "{got}");
     // A non-finite float is a typed double, never invalid JSON.
     let got = answer(&post(
@@ -204,7 +224,7 @@ fn a_saved_gql_query_takes_its_arguments_by_name_and_writes() {
         .as_array()
         .expect("rows")
         .iter()
-        .map(|row| &row["p"]["properties"]["name"])
+        .map(|row| &row["p"]["@value"]["properties"]["name"])
         .collect();
     assert_eq!(names, [&json!("josh"), &json!("peter")], "{read}");
     // The default fills an omitted parameter; a wrong type is the call's error.
@@ -284,4 +304,78 @@ fn the_allow_list_mode_keeps_its_rules_for_a_saved_gql_query() {
     let full = builder().build();
     let denied = answer(&handle(&full, marked));
     assert_eq!(denied["ok"], false, "{denied}");
+}
+
+/// A raw JSON text posted to `url`.
+fn post_text(context: &Arc<Context>, url: &str, body: &str) -> Response {
+    let request = Request::new(Method::Post, url, Cursor::new(body.as_bytes().to_vec()))
+        .with_header("Host", HOST)
+        .with_header("Content-Type", "application/json")
+        .with_body_length(Some(body.len()));
+    handle(context, request)
+}
+
+#[test]
+fn an_integer_literal_beyond_int64_is_a_400_on_every_query_endpoint() {
+    let context = builder().build();
+    for (url, body) in [
+        (
+            "/api/v1/gql",
+            r#"{"query": "RETURN $x AS x", "params": {"x": 100000000000000000000}}"#,
+        ),
+        (
+            "/api/v1/gremlin",
+            r#"{"query": "x", "params": {"x": 9223372036854775808}}"#,
+        ),
+        (
+            "/api/v1/query",
+            r#"{"name": "older", "params": {"min": -9223372036854775809}}"#,
+        ),
+    ] {
+        let response = post_text(&context, url, body);
+        let text = String::from_utf8_lossy(response.body()).into_owned();
+        assert_eq!(response.status(), 400, "{url}: {text}");
+        assert!(text.contains("outside the int64 range"), "{url}: {text}");
+    }
+    // The same number as a float, or as a tagged int64 within range, is accepted.
+    let got = answer(&post_text(
+        &context,
+        "/api/v1/gql",
+        r#"{"query": "RETURN $x AS x, $y AS y", "params": {"x": 1e20,
+            "y": {"@type": "g:Int64", "@value": "-9223372036854775808"}}}"#,
+    ));
+    assert_eq!(got["ok"], true, "{got}");
+    assert_eq!(got["results"][0]["x"], json!(1e20), "{got}");
+    assert_eq!(
+        got["results"][0]["y"],
+        json!({"@type": "g:Int64", "@value": "-9223372036854775808"}),
+        "{got}"
+    );
+}
+
+#[test]
+fn typed_parameters_come_back_in_the_same_encoding() {
+    let context = builder().build();
+    let params = json!({
+        "id": {"@type": "g:UUID", "@value": "4b6f3c1e-8a0b-4b5c-9d4e-1f2a3b4c5d6e"},
+        "day": {"@type": "gx:LocalDate", "@value": "2024-03-02"},
+        "obj": {"@type": "graphersal:Object", "@value": {"@type": "mine"}},
+    });
+    let got = answer(&post(
+        &context,
+        "/api/v1/gql",
+        &json!({"query": "RETURN $id AS id, $day AS day, $obj AS obj", "params": params}),
+    ));
+    assert_eq!(got["ok"], true, "{got}");
+    for key in ["id", "day", "obj"] {
+        assert_eq!(got["results"][0][key], params[key], "{key}: {got}");
+    }
+    // A vertex is no parameter.
+    let refused = post(
+        &context,
+        "/api/v1/gremlin",
+        &json!({"query": "x", "params": {"x": {"@type": "g:Vertex", "@value": {}}}}),
+    );
+    let text = String::from_utf8_lossy(refused.body()).into_owned();
+    assert!(text.contains("not a data value"), "{text}");
 }

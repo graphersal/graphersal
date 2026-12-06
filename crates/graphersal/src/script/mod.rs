@@ -32,6 +32,8 @@
 // - `dynamic.rs`: `Dynamic` conversions and the shared argument diagnostics.
 // - `render.rs`: `render_value`/`try_render_value`/`debug_value`, display limits, `RenderedText`.
 // - `execution.rs`, `limits.rs`: `ScriptExecution`/metrics, `ScriptLimits`.
+// - `api_json.rs`: `ValueEncoding` (plain value JSON or the typed API encoding of the public
+//   query endpoints), `write_value_json`, `TypedValue` (the typed reader, feature `serde`).
 // - `surface_tests.rs`: the snapshot of the registered surface
 //   (`tests/snapshots/script_surface.txt`).
 //
@@ -51,6 +53,7 @@ use rhai::{Dynamic, Engine, FuncRegistration, LexError, Module, Scope, Token};
 pub use rhai;
 
 mod access;
+mod api_json;
 mod ast_cache;
 mod compression;
 mod connective;
@@ -86,8 +89,13 @@ mod tests;
 mod tokens;
 mod vector_writes;
 pub use access::{pin_now, set_engine_graph};
+#[cfg(feature = "serde")]
+pub use api_json::TypedValue;
+pub use api_json::{ValueEncoding, write_value_json};
 use dynamic::*;
-pub use dynamic::{script_value_to_property, write_script_results_json};
+pub use dynamic::{
+    script_value_to_property, write_script_results_json, write_script_results_json_with,
+};
 pub use engine::{
     engine, engine_with_ceilings, engine_with_limits, engine_with_options, registered_step_names,
 };

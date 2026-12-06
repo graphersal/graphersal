@@ -190,8 +190,12 @@ fn every_json_parameter_type_comes_back_as_it_was_sent() {
         "nothing", "yes", "no", "int", "lo", "hi", "float", "whole", "text", "date", "uuid",
         "list", "empty", "map", "nested",
     ];
-    let mut expected: Vec<Value> = order.iter().map(|name| params[name].clone()).collect();
-    expected.push(params.clone());
+    // The int64 bounds come back exact, in the typed encoding's `g:Int64`.
+    let mut sent = params.clone();
+    sent["lo"] = json!({"@type": "g:Int64", "@value": i64::MIN.to_string()});
+    sent["hi"] = json!({"@type": "g:Int64", "@value": i64::MAX.to_string()});
+    let mut expected: Vec<Value> = order.iter().map(|name| sent[name].clone()).collect();
+    expected.push(sent);
     assert_eq!(answer["results"], Value::Array(expected), "{answer}");
     // The script types: an integer, a float, a string that looks like a date stays a string.
     let typed = gremlin(

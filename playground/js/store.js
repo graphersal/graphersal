@@ -30,6 +30,7 @@ import {
   GQL_TAB_TEMPLATE, gqlCallText, gqlErrorSpan, switchTabLanguage, withQueryParams, tabLanguage,
 } from './gql-tab.js';
 import { mapPosition } from './editor/run-selection.js';
+import { untypedValue } from './typed-values.js';
 import { keysBySchema } from './editor/gql-complete.js';
 import { normalizeSizeBy } from './graph/size-by.js';
 import {
@@ -1450,7 +1451,9 @@ export async function profileQuery(name, params) {
     const error = res.error || {};
     return { ok: false, error: { message: error.message || `The saved query "${name}" failed.`, help: error.help || '' } };
   }
-  return { ok: true, results: Array.isArray(res.results) ? res.results : [] };
+  // The answer carries the typed value encoding; profile modules get plain value JSON, as
+  // they always have (js/typed-values.js).
+  return { ok: true, results: Array.isArray(res.results) ? res.results.map(untypedValue) : [] };
 }
 
 /**

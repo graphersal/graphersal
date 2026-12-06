@@ -36,7 +36,7 @@ fn playground() -> Arc<dyn Authorizer> {
     crate::playground_authorizer()
 }
 
-/// The client path's answer as a JSON value.
+/// The client path's answer as a JSON value, its results plain value JSON (`untyped_answer`).
 fn gremlin(
     s: &mut Session,
     query: &str,
@@ -45,7 +45,9 @@ fn gremlin(
     authorizer: Arc<dyn Authorizer>,
     cancel: &CancelToken,
 ) -> Value {
-    answer_value(&s.run_gremlin_text(query, params, options, authorizer, cancel))
+    untyped_answer(answer_value(
+        &s.run_gremlin_text(query, params, options, authorizer, cancel),
+    ))
 }
 
 /// The oracle: `let name = <literal>;` per parameter and `let params = #{..};` before the text,
@@ -182,7 +184,6 @@ fn every_json_parameter_type_is_bound_as_its_typed_value() {
         json!(-7),
         json!(i64::MAX),
         json!(i64::MIN + 1),
-        json!(u64::MAX),
         json!(2.5),
         json!(-0.0),
         json!(2.0),
@@ -214,6 +215,23 @@ fn every_json_parameter_type_is_bound_as_its_typed_value() {
         );
         assert_eq!(answer["ok"], true, "{value}: {answer}");
     }
+    // An integer beyond the int64 range is refused (typed encoding: never turned into a float;
+    // the script made it a float).
+    let refused = gremlin(
+        &mut modern(),
+        "x",
+        &json!({ "x": u64::MAX }),
+        &RunOptions::default(),
+        playground(),
+        &CancelToken::new(),
+    );
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("outside the int64 range")),
+        "{refused}"
+    );
     // The types as the client sees them: an integer stays an integer, a float a float, a string
     // that looks like a date, a uuid or an address stays a string.
     let mut s = modern();
@@ -222,7 +240,7 @@ fn every_json_parameter_type_is_bound_as_its_typed_value() {
         "[type_of(i), type_of(f), type_of(d), type_of(u), type_of(l), type_of(m), type_of(n), \
           type_of(big)]",
         &json!({"i": 5, "f": 2.5, "d": "2024-03-02", "u": "4b6f3c1e-8a0b-4b5c-9d4e-1f2a3b4c5d6e",
-                "l": [1], "m": {"a": 1}, "n": null, "big": u64::MAX}),
+                "l": [1], "m": {"a": 1}, "n": null, "big": u64::MAX as f64}),
         &RunOptions::default(),
         playground(),
         &CancelToken::new(),

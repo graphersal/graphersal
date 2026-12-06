@@ -140,17 +140,30 @@ fn every_kind_of_returned_value_is_answered_as_results() {
     let people = ask("people");
     let people = people["results"].as_array().expect("rows");
     assert_eq!(people.len(), 4);
-    assert_eq!(people[0]["label"], "person");
-    assert_eq!(people[0]["properties"]["name"], "josh");
+    // Elements and paths in the typed encoding.
+    assert_eq!(people[0]["@type"], "g:Vertex");
+    assert_eq!(people[0]["@value"]["label"], "person");
+    assert_eq!(people[0]["@value"]["properties"]["name"], "josh");
     let paths = ask("paths");
     let paths = paths["results"].as_array().expect("paths");
     assert_eq!(paths.len(), 2, "{paths:?}");
-    assert_eq!(paths[0].as_array().map(Vec::len), Some(2), "{paths:?}");
-    assert_eq!(paths[0][0]["properties"]["name"], "marko", "{paths:?}");
+    assert_eq!(paths[0]["@type"], "g:Path", "{paths:?}");
+    assert_eq!(paths[0]["@value"]["labels"], json!([[], []]), "{paths:?}");
+    let objects = &paths[0]["@value"]["objects"];
+    assert_eq!(objects.as_array().map(Vec::len), Some(2), "{paths:?}");
+    assert_eq!(
+        objects[0]["@value"]["properties"]["name"], "marko",
+        "{paths:?}"
+    );
     let elements = ask("elements");
-    assert_eq!(elements["results"][0]["id"], "1", "{elements}");
-    assert_eq!(elements["results"][1]["label"], "knows", "{elements}");
-    assert_eq!(elements["results"][1]["outV"], "1", "{elements}");
+    assert_eq!(elements["results"][0]["@type"], "g:Vertex", "{elements}");
+    assert_eq!(elements["results"][0]["@value"]["id"], "1", "{elements}");
+    assert_eq!(elements["results"][1]["@type"], "g:Edge", "{elements}");
+    assert_eq!(
+        elements["results"][1]["@value"]["label"], "knows",
+        "{elements}"
+    );
+    assert_eq!(elements["results"][1]["@value"]["out_v"], "1", "{elements}");
 }
 
 #[test]
@@ -166,7 +179,6 @@ fn typed_arguments_of_every_json_type_and_dates_reach_the_body() {
         (json!(null), "()"),
         (json!(true), "bool"),
         (json!(-42), "i64"),
-        (json!(i64::MAX), "i64"),
         (json!(2.5), "f64"),
         (json!(2.0), "f64"),
         (json!("2024-03-02"), "string"),
@@ -176,17 +188,35 @@ fn typed_arguments_of_every_json_type_and_dates_reach_the_body() {
     ] {
         assert_eq!(echo(value.clone()), read(json!([value, ty])), "{value}");
     }
+    // An integer beyond 2^53 - 1 comes back exact, in the typed encoding's `g:Int64`.
+    assert_eq!(
+        echo(json!(i64::MAX)),
+        read(json!([{"@type": "g:Int64", "@value": i64::MAX.to_string()}, "i64"]))
+    );
     // A date parameter takes the ISO text and the body gets a date.
     let day = answer(&call(
         &context,
         &json!({"name": "on_day", "params": {"day": "2024-02-28"}}),
     ));
-    assert_eq!(day, read(json!(["2024-02-28", "date", "2024-02-29"])));
+    assert_eq!(
+        day,
+        read(json!([
+            {"@type": "gx:LocalDate", "@value": "2024-02-28"},
+            "date",
+            {"@type": "gx:LocalDate", "@value": "2024-02-29"}
+        ]))
+    );
     let at = answer(&call(
         &context,
         &json!({"name": "at", "params": {"t": "2024-05-01T09:30:00+02:00"}}),
     ));
-    assert_eq!(at, read(json!(["2024-05-01T09:30:00+02:00", "datetime"])));
+    assert_eq!(
+        at,
+        read(json!([
+            {"@type": "gx:OffsetDateTime", "@value": "2024-05-01T09:30:00+02:00"},
+            "datetime"
+        ]))
+    );
     // Not a date: the call's error, in band.
     for bad in [
         json!("yesterday"),
