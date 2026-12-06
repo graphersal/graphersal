@@ -224,7 +224,7 @@ impl<'g, S: GraphStorage + 'g> StepMergeE<'g, S> {
         if let TraverserValue::Vertex(node) = value {
             return Ok(Some(Endpoint::Vertex(node)));
         }
-        let value = value.into_stream_property(context.storage)?;
+        let value = value.to_stream_property(context.storage)?;
         let id = match &value {
             ElementProperty::Vertex(vertex) => Some(CompactString::new(vertex.id())),
             other => id_text(other),

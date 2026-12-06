@@ -1814,12 +1814,12 @@ impl<S: GraphStorage> TraverserValue<S> {
     /// every path did before paths kept their labels. A step therefore never sees an
     /// [`ElementProperty::Path`], so its behaviour does not change, and a property write never
     /// receives one from a traversal.
-    pub(crate) fn into_stream_property(&self, storage: &S) -> TraverserResult<ElementProperty> {
+    pub(crate) fn to_stream_property(&self, storage: &S) -> TraverserResult<ElementProperty> {
         self.materialize::<false>(storage)
     }
 
     /// The materialization behind [`Self::into_node_property`] (`LABELS`: a path keeps its
-    /// labels) and [`Self::into_stream_property`] (a path is a plain list).
+    /// labels) and [`Self::to_stream_property`] (a path is a plain list).
     fn materialize<const LABELS: bool>(&self, storage: &S) -> TraverserResult<ElementProperty> {
         match self {
             TraverserValue::Computed(value, _) => {
@@ -2533,7 +2533,7 @@ impl<S: GraphStorage> TraverserValue<S> {
             }
             TraverserValue::Record { keys, values } => {
                 if let Some(idx) = keys.iter().position(|k| k == prop) {
-                    values[idx].into_stream_property(context.storage).map(Some)
+                    values[idx].to_stream_property(context.storage).map(Some)
                 } else {
                     Ok(None)
                 }
@@ -2577,7 +2577,7 @@ impl<S: GraphStorage> TraverserValue<S> {
                     None,
                 );
                 match obj.get(&key) {
-                    Some(v) => v.into_stream_property(context.storage).map(Some),
+                    Some(v) => v.to_stream_property(context.storage).map(Some),
                     None => Ok(None),
                 }
             }
@@ -2653,7 +2653,7 @@ impl<S: GraphStorage> TraverserValue<S> {
                             Some(Cow::Borrowed(id.as_str()))
                         }
                         v => v
-                            .into_stream_property(context.storage)
+                            .to_stream_property(context.storage)
                             .ok()
                             .and_then(|ep| match ep {
                                 ElementProperty::String(s) => Some(Cow::Owned(s.into_string())),
@@ -2716,14 +2716,13 @@ impl<S: GraphStorage> TraverserValue<S> {
                     Some(TraverserValue::Computed(ElementProperty::String(label), _)) => {
                         Some(Cow::Borrowed(label.as_str()))
                     }
-                    Some(v) => {
-                        v.into_stream_property(context.storage)
-                            .ok()
-                            .and_then(|ep| match ep {
-                                ElementProperty::String(s) => Some(Cow::Owned(s.into_string())),
-                                _ => None,
-                            })
-                    }
+                    Some(v) => v
+                        .to_stream_property(context.storage)
+                        .ok()
+                        .and_then(|ep| match ep {
+                            ElementProperty::String(s) => Some(Cow::Owned(s.into_string())),
+                            _ => None,
+                        }),
                     None => None,
                 }
             }
@@ -2734,7 +2733,7 @@ impl<S: GraphStorage> TraverserValue<S> {
                             Some(Cow::Borrowed(label.as_str()))
                         }
                         v => v
-                            .into_stream_property(context.storage)
+                            .to_stream_property(context.storage)
                             .ok()
                             .and_then(|ep| match ep {
                                 ElementProperty::String(s) => Some(Cow::Owned(s.into_string())),

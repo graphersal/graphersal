@@ -76,7 +76,7 @@ pub(super) fn element_string<S: GraphStorage>(
     if let Some(ElementProperty::String(text)) = element_text(context, item)? {
         return Ok(text.to_string());
     }
-    let value = item.into_stream_property(context.storage)?;
+    let value = item.to_stream_property(context.storage)?;
     match value.cast(&ValueType::String)? {
         ElementProperty::String(text) => Ok(text.to_string()),
         other => Err(Box::new(TraverserError::cast_exception_target(

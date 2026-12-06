@@ -63,7 +63,7 @@ pub(crate) fn held_value<'a, S: GraphStorage>(
         TraverserValue::VertexProperty(_, _, kind) | TraverserValue::EdgeProperty(_, _, kind)
             if !kind.reads_property() =>
         {
-            Cow::Owned(value.into_stream_property(context.storage)?)
+            Cow::Owned(value.to_stream_property(context.storage)?)
         }
         TraverserValue::VertexProperty(..) | TraverserValue::EdgeProperty(..) => {
             match stored_value(context, value)? {

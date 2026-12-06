@@ -127,7 +127,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatMap<'g, S> for StepSackValue<'g, S> 
             return Ok(());
         };
         let storage: &S = context.storage;
-        let operand = resolved.into_stream_property(storage)?;
+        let operand = resolved.to_stream_property(storage)?;
         let current = context.sacks.get(source.sack).clone();
         let updated = self.operator.apply_owned(current, operand)?;
         source.sack = context.sacks.intern(updated)?;

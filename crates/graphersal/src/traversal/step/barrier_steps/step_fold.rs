@@ -110,7 +110,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepFold {
         for value in tmp {
             crate::traversal::context::tick_deadline(&mut context.deadline)?;
             let storage: &S = context.storage;
-            acc = operator.apply_owned(acc, value.into_stream_property(storage)?)?;
+            acc = operator.apply_owned(acc, value.to_stream_property(storage)?)?;
         }
         Ok(Some(Traverser::start(context, TraverserValue::from(acc))))
     }

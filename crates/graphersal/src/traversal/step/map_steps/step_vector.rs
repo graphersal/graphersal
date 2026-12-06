@@ -16,9 +16,7 @@ fn incoming<'a, S: GraphStorage>(
     value: &'a TraverserValue<S>,
 ) -> TraverserResult<Result<Cow<'a, ElementProperty>, &'static str>> {
     match value {
-        TraverserValue::Array(_) => {
-            Ok(Ok(Cow::Owned(value.into_stream_property(context.storage)?)))
-        }
+        TraverserValue::Array(_) => Ok(Ok(Cow::Owned(value.to_stream_property(context.storage)?))),
         _ => held_value(context, value),
     }
 }

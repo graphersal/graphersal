@@ -17,6 +17,8 @@
 //! failure's code with its problem document (RFC 9457, `application/problem+json`;
 //! [`crate::problem`]), whose extension `profile` holds the partial profile when it was asked
 //! for. There is no `ok` key: the status says it.
+// `Problem` is the public error of the whole API; boxing it would change its signatures.
+#![allow(clippy::result_large_err)]
 
 use serde::Deserialize;
 use serde_json::{Map, Value};

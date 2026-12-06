@@ -1537,6 +1537,11 @@ mod client_typed_tests;
 #[path = "client_envelope_tests.rs"]
 mod client_envelope_tests;
 
+/// The revision of the saved query `name` with the definition `query`.
+fn query_revision(name: &str, query: &QueryDefinition) -> String {
+    Definition::query(name, query.clone()).revision()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2275,9 +2280,4 @@ mod tests {
             store_query(self, definition, is_edit, replaces)
         }
     }
-}
-
-/// The revision of the saved query `name` with the definition `query`.
-fn query_revision(name: &str, query: &QueryDefinition) -> String {
-    Definition::query(name, query.clone()).revision()
 }

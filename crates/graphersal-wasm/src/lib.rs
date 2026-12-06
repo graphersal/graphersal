@@ -9,6 +9,8 @@
 //! Build: `playground/build.sh` (wasm-bindgen CLI, target `web`, output `playground/pkg/`).
 
 #![deny(missing_docs)]
+// `Problem` is the public error of the session API; boxing it would change its signatures.
+#![allow(clippy::result_large_err)]
 
 use graphersal_session::views;
 use serde_json::Value;

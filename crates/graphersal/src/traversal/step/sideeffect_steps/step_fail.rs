@@ -87,7 +87,7 @@ fn render_value<S: GraphStorage>(
         }
         other => {
             let text = other
-                .into_stream_property(context.storage)
+                .to_stream_property(context.storage)
                 .ok()
                 .and_then(|property| crate::value::physical::to_json_text(&property).ok())
                 .unwrap_or_else(|| other.type_name().to_string());

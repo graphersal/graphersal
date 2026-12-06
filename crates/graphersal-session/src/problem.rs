@@ -144,7 +144,7 @@ impl ProblemCode {
     /// the table has no generic code for keeps its status under the general name and title
     /// (`internal_error`): a host defines a code of its own for it.
     pub fn for_status(status: u16) -> ProblemCode {
-        let generic = match status {
+        match status {
             400 => codes::INVALID_REQUEST,
             403 => codes::FORBIDDEN,
             404 => codes::NOT_FOUND,
@@ -160,10 +160,9 @@ impl ProblemCode {
             _ => {
                 let mut code = codes::INTERNAL_ERROR;
                 code.status = status;
-                return code;
+                code
             }
-        };
-        generic
+        }
     }
 
     /// The four-digit form of the number (`0001`).

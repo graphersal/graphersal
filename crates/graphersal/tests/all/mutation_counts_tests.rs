@@ -147,8 +147,8 @@ fn a_layer_counts_like_a_traversal_graph() {
         let from = modern.vertex_id(from).unwrap().unwrap();
         let to = modern.vertex_id(to).unwrap().unwrap();
         let (from, to) = (
-            delta.get_vertex_by_id(&from).unwrap().unwrap(),
-            delta.get_vertex_by_id(&to).unwrap().unwrap(),
+            delta.get_vertex_by_id(from).unwrap().unwrap(),
+            delta.get_vertex_by_id(to).unwrap().unwrap(),
         );
         delta
             .insert_edge(

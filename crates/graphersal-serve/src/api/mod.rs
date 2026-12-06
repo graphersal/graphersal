@@ -1605,10 +1605,10 @@ fn strip_ok(body: &mut Value) {
     for member in map.values_mut() {
         if let Value::Array(items) = member {
             for item in items {
-                if let Value::Object(entry) = item {
-                    if entry.get("ok") == Some(&Value::Bool(true)) {
-                        entry.remove("ok");
-                    }
+                if let Value::Object(entry) = item
+                    && entry.get("ok") == Some(&Value::Bool(true))
+                {
+                    entry.remove("ok");
                 }
             }
         }
