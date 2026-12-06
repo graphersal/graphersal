@@ -302,9 +302,10 @@ fn literal_matches<S: GraphStorage>(
         | ElementProperty::Map(_)
         | ElementProperty::Blob(_)
         | ElementProperty::Array(_)
+        | ElementProperty::Path(_)
         | ElementProperty::Vertex(_)
         | ElementProperty::Edge(_) => {
-            return Ok(&value.into_node_property(context.storage)? == literal);
+            return Ok(&value.into_stream_property(context.storage)? == literal);
         }
     };
     P::Eq(operand).test_literal(context, value)

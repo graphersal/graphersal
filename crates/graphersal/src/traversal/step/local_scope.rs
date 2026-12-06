@@ -74,6 +74,13 @@ fn classify_property<S: GraphStorage>(
         ElementProperty::Array(items) => {
             LocalShape::List(items.into_iter().map(TraverserValue::from).collect())
         }
+        // A path value is the list of its objects.
+        ElementProperty::Path(path) => LocalShape::List(
+            path.into_objects()
+                .into_iter()
+                .map(TraverserValue::from)
+                .collect(),
+        ),
         ElementProperty::Object(entries) => LocalShape::Map(
             entries
                 .into_iter()
@@ -164,6 +171,7 @@ pub(crate) fn local_len<S: GraphStorage>(
     fn property_len(property: &ElementProperty) -> usize {
         match property {
             ElementProperty::Array(items) => items.len(),
+            ElementProperty::Path(path) => path.len(),
             ElementProperty::Object(entries) => entries.len(),
             ElementProperty::Map(entries) => entries.len(),
             ElementProperty::Null
@@ -217,7 +225,9 @@ fn slice_stored<S: GraphStorage>(
     bounds: impl FnOnce(usize) -> (usize, usize),
 ) -> Option<TraverserValue<S>> {
     match stored {
-        ElementProperty::Array(items) => {
+        // A path is the list of its objects.
+        ElementProperty::Array(_) | ElementProperty::Path(_) => {
+            let items = stored.list_items();
             let (start, end) = bounds(items.len());
             Some(TraverserValue::Computed(
                 ElementProperty::Array(items[start..end].to_vec()),
@@ -470,6 +480,7 @@ fn local_string_item<S: GraphStorage>(
             | ElementProperty::Vector(_)
             | ElementProperty::Blob(_)
             | ElementProperty::Array(_)
+            | ElementProperty::Path(_)
             | ElementProperty::Object(_)
             | ElementProperty::Map(_)
             | ElementProperty::Vertex(_)

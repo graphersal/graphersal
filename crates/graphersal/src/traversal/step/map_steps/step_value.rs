@@ -67,7 +67,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepMap<'g, S> for StepValue {
                 source.sack,
             )),
             TraverserValue::VertexProperty(_, _, _) | TraverserValue::EdgeProperty(_, _, _) => {
-                let resolved = source.value.into_node_property(context.storage)?;
+                let resolved = source.value.into_stream_property(context.storage)?;
                 Ok(Traverser::with_parts(
                     TraverserValue::Computed(resolved, None),
                     source.path,

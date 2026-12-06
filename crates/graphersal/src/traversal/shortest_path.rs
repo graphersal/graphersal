@@ -671,7 +671,7 @@ impl<'s, 'a, 'g, S: GraphStorage + 'g> Search<'s, 'a, 'g, S> {
             } => {
                 let start = child_start(context, TraverserValue::Edge(edge), *needs_path)?;
                 let value = match traversal.first(context, &start)? {
-                    Some(found) => Some(found.value.into_node_property(&*context.storage)?),
+                    Some(found) => Some(found.value.into_stream_property(&*context.storage)?),
                     None => None,
                 };
                 distance_of(context, edge, value.as_ref())

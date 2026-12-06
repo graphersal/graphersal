@@ -255,9 +255,9 @@ fn insert_node_emits_the_new_vertex_as_a_new_path_position() {
     .to_list()
     .unwrap();
     assert_eq!(paths.len(), 1);
-    match &paths[0] {
-        ElementProperty::Array(objects) => assert_eq!(objects.len(), 2, "{paths:?}"),
-        other => panic!("not a path: {other:?}"),
+    match paths[0].as_array() {
+        Some(objects) => assert_eq!(objects.len(), 2, "{paths:?}"),
+        None => panic!("not a path: {:?}", paths[0]),
     }
     assert_eq!(
         vertices_of(&graph, "x")[0].get("of"),

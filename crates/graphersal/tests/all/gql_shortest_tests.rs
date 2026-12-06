@@ -380,8 +380,11 @@ fn path_functions_read_the_selected_path() {
     assert_eq!(strings(row, "ns"), ["marko", "josh", "ripple"]);
     assert_eq!(strings(row, "ts"), ["knows", "created"]);
     assert_eq!(strings(row, "gs"), ["knows", "created"]);
-    match column(row, "p") {
-        Some(ElementProperty::Array(items)) => assert_eq!(items.len(), 5, "{items:?}"),
+    match column(row, "p")
+        .as_ref()
+        .and_then(ElementProperty::as_array)
+    {
+        Some(items) => assert_eq!(items.len(), 5, "{items:?}"),
         other => panic!("{other:?}"),
     }
     // Walked from the far end (the planner starts at the pinned far node), the path still
@@ -584,8 +587,8 @@ fn the_gql_search_agrees_with_the_gremlin_step() {
             .to_list()
             .unwrap()
             .iter()
-            .map(|path| match path {
-                ElementProperty::Array(items) => items
+            .map(|path| match path.as_array() {
+                Some(items) => items
                     .iter()
                     .map(|item| match item {
                         ElementProperty::Vertex(v) => v.id().to_string(),

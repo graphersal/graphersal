@@ -78,6 +78,8 @@ fn norm(value: &ElementProperty, sets: bool) -> String {
             (_, Some(f)) => format!("f:{f:?}"),
             _ => format!("{n:?}"),
         },
+        // A path value is shown as the list of its objects (adapted to `ElementProperty::Path`).
+        ElementProperty::Path(path) => norm(&ElementProperty::Array(path.objects().to_vec()), sets),
         ElementProperty::Array(items) => {
             let mut items: Vec<String> = items.iter().map(|v| norm(v, sets)).collect();
             if sets {

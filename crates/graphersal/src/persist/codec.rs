@@ -370,7 +370,10 @@ fn put_value_at<K: KeyWriter>(
             put_u8(out, tag::UUID);
             out.extend_from_slice(&uuid.to_be_bytes());
         }
-        ElementProperty::Array(items) => {
+        // A path is never stored (a write flattens it); should one reach the codec it is
+        // written as the list of its objects, so the format has no path tag.
+        ElementProperty::Array(_) | ElementProperty::Path(_) => {
+            let items = value.list_items();
             if depth >= MAX_ENCODE_DEPTH {
                 return Err(format!(
                     "a value nests deeper than {MAX_ENCODE_DEPTH} levels"

@@ -302,7 +302,7 @@ fn path_and_sack_are_kept() {
     assert!(!profile.contains("[path: full]"), "{profile}");
     // The item is a new position on the row's path: person, software, item.
     for path in build().path().to_list().unwrap() {
-        let ElementProperty::Array(objects) = path else {
+        let Some(objects) = path.as_array() else {
             panic!("not a path: {path:?}");
         };
         assert_eq!(objects.len(), 3, "{objects:?}");

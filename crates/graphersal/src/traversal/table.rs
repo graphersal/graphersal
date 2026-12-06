@@ -32,7 +32,9 @@ pub(crate) fn format_cell(prop: &ElementProperty, limit: &ItemLimit) -> String {
         // `vector[768 f32] [0.1, -0.2, 0.3, …]`: the kind, then the first components.
         ElementProperty::Vector(v) => v.preview(VECTOR_PREVIEW_COMPONENTS),
         ElementProperty::Blob(blob) => blob.to_string(),
-        ElementProperty::Array(arr) => {
+        // A path is shown as the list of its objects.
+        ElementProperty::Array(_) | ElementProperty::Path(_) => {
+            let arr = prop.list_items();
             let keep = limit.keep(arr.len());
             let mut items: Vec<String> = arr
                 .iter()

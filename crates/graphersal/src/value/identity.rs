@@ -33,8 +33,14 @@ pub(crate) fn identity_eq(a: &ElementProperty, b: &ElementProperty) -> bool {
         (E::Temporal(a), E::Temporal(b)) => a.identical(b),
         (E::Vector(a), E::Vector(b)) => a.identical(b),
         (E::Blob(a), E::Blob(b)) => a == b,
-        (E::Array(a), E::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| identity_eq(a, b))
+        // A path is the list of its objects (`PathValue`).
+        (E::Array(_) | E::Path(_), E::Array(_) | E::Path(_)) => {
+            match (a.as_array(), b.as_array()) {
+                (Some(a), Some(b)) => {
+                    a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| identity_eq(a, b))
+                }
+                _ => false,
+            }
         }
         (E::Object(a), E::Object(b)) => {
             a.len() == b.len()
@@ -60,6 +66,7 @@ pub(crate) fn identity_eq(a: &ElementProperty, b: &ElementProperty) -> bool {
             | E::Vector(_)
             | E::Blob(_)
             | E::Array(_)
+            | E::Path(_)
             | E::Object(_)
             | E::String(_)
             | E::Compressed(_)
@@ -108,6 +115,11 @@ pub(crate) fn identity_hash<H: Hasher>(value: &ElementProperty, state: &mut H) {
             state.write_u8(8);
             state.write_usize(values.len());
             values.iter().for_each(|v| identity_hash(v, state));
+        }
+        E::Path(path) => {
+            state.write_u8(8);
+            state.write_usize(path.len());
+            path.objects().iter().for_each(|v| identity_hash(v, state));
         }
         E::Object(map) => {
             state.write_u8(9);

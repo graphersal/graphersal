@@ -204,6 +204,7 @@ mod packed_models_tests;
 mod paged_start_scan_tests;
 mod paged_start_tests;
 mod path_tests;
+mod path_value_tests;
 mod path_window_tests;
 mod permission_tests;
 mod persist_robustness_tests;

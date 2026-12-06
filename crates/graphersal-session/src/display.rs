@@ -134,6 +134,12 @@ fn make_json_safe(value: &mut ElementProperty) {
     }
     match value {
         ElementProperty::Array(items) => items.iter_mut().for_each(make_json_safe),
+        // A display value is untyped: a path is the list of its objects.
+        ElementProperty::Path(_) if has_non_finite(value) => {
+            let mut items = value.as_array().cloned().unwrap_or_default();
+            items.iter_mut().for_each(make_json_safe);
+            *value = ElementProperty::Array(items);
+        }
         ElementProperty::Object(map) => json_safe_map(map),
         ElementProperty::Vertex(vertex) => json_safe_map(vertex.properties_mut()),
         ElementProperty::Edge(edge) => json_safe_map(edge.properties_mut()),
@@ -160,6 +166,7 @@ fn has_non_finite(value: &ElementProperty) -> bool {
     match value {
         ElementProperty::Number(_) => non_finite_marker(value).is_some(),
         ElementProperty::Array(items) => items.iter().any(has_non_finite),
+        ElementProperty::Path(path) => path.objects().iter().any(has_non_finite),
         ElementProperty::Object(map) => map.values().any(has_non_finite),
         ElementProperty::Vertex(vertex) => vertex.properties().values().any(has_non_finite),
         ElementProperty::Edge(edge) => edge.properties().values().any(has_non_finite),
@@ -311,7 +318,8 @@ fn cut_nested(
     let Some(limit) = max_items else {
         return value.clone();
     };
-    if let ElementProperty::Array(items) = value {
+    // `as_array`: a path is cut like the list of its objects (its display form).
+    if let Some(items) = value.as_array() {
         let mut out: Vec<ElementProperty> = items
             .iter()
             .take(limit)
@@ -848,7 +856,8 @@ pub fn collect_subgraph<S: GraphStorage>(
             stopped_by = Some("bytes");
             break;
         }
-        if let ElementProperty::Array(items) = value {
+        // `as_array`: the elements of a path result are drawn like a list's.
+        if let Some(items) = value.as_array() {
             stack.extend(items.iter().rev());
             continue;
         }

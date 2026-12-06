@@ -49,6 +49,8 @@ fn text(value: &ElementProperty) -> String {
         ElementProperty::String(s) => s.to_string(),
         ElementProperty::Boolean(b) => b.to_string(),
         ElementProperty::Number(n) => format!("{}", n.as_i64().unwrap_or_default()),
+        // A path value is shown as the list of its objects (adapted to `ElementProperty::Path`).
+        ElementProperty::Path(path) => text(&ElementProperty::Array(path.objects().to_vec())),
         ElementProperty::Array(items) => {
             let names: Vec<String> = items.iter().map(text).collect();
             format!("[{}]", names.join(" "))

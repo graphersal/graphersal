@@ -501,7 +501,7 @@ fn path_after_a_fused_query_records_what_the_hops_recorded() {
     let expected = trails(&all, &[(true, T), (true, T), (true, T)], 0, false, true);
     assert_eq!(paths.len(), expected.len());
     for path in &paths {
-        let ElementProperty::Array(objects) = path else {
+        let Some(objects) = path.as_array() else {
             panic!("not a path: {path:?}");
         };
         assert_eq!(objects.len(), 8, "{path:?}");

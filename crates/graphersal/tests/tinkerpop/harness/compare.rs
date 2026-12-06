@@ -443,14 +443,20 @@ fn matches_at(expected: &Resolved, actual: &ElementProperty, ids: IdMode, id_pos
             Resolved::DateTime(d),
             ElementProperty::Temporal(graphersal::temporal::Temporal::DateTime(a)),
         ) => a == d,
-        (Resolved::List(items) | Resolved::Path(items), ElementProperty::Array(actual)) => {
+        (
+            Resolved::List(items) | Resolved::Path(items),
+            actual @ (ElementProperty::Array(_) | ElementProperty::Path(_)),
+        ) => {
+            // A path value compares as the list of its objects (labels are not compared).
+            let actual = actual.as_array().map_or(&[][..], Vec::as_slice);
             items.len() == actual.len()
                 && items
                     .iter()
                     .zip(actual)
                     .all(|(e, a)| matches_at(e, a, ids, id_pos))
         }
-        (Resolved::Set(items), ElementProperty::Array(actual)) => {
+        (Resolved::Set(items), actual @ (ElementProperty::Array(_) | ElementProperty::Path(_))) => {
+            let actual = actual.as_array().map_or(&[][..], Vec::as_slice);
             multiset_diff_at(items, actual, ids, id_pos).is_none()
         }
         (Resolved::Map(entries), ElementProperty::Map(actual)) => {
@@ -623,7 +629,8 @@ fn write_short(out: &mut String, value: &ElementProperty) {
         ElementProperty::Edge(e) => {
             let _ = write!(out, "e[{}]", e.id());
         }
-        ElementProperty::Array(items) => {
+        ElementProperty::Array(_) | ElementProperty::Path(_) => {
+            let items = value.as_array().map_or(&[][..], Vec::as_slice);
             out.push('[');
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
