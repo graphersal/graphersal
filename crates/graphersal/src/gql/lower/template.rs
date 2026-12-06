@@ -116,6 +116,7 @@ impl<S: GraphStorage> Lowered<S> {
             paths: Arc::clone(&self.paths),
             created_paths: Arc::clone(&self.created_paths),
             writes: self.writes,
+            result_columns: Arc::clone(&self.result_columns),
         })
     }
 }

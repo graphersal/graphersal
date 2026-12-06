@@ -164,6 +164,7 @@ impl ScriptGraphTraversalSource {
             self.graph_origin(),
         )
         .with_mutated(run.mutated, run.changes)
+        .with_columns(run.columns)
     }
 
     /// The session display limits of this traversal: `base`, overridden by the

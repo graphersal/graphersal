@@ -102,6 +102,10 @@ pub struct GraphTraversalSource<'g, S: GraphStorage + 'g> {
     /// (perf wave 3 E3, [`workload_key`]): dropped by any step pushed after it and taken by the
     /// first run.
     pub(crate) workload_key: Option<workload_key::WorkloadKey>,
+    /// The `RETURN` column names of the GQL query this traversal was emitted from (empty for a
+    /// write without `RETURN`): dropped by any step pushed after it, `None` for any other
+    /// traversal. Read by the script layer's `execute()` ([`ScriptExecution::columns`]).
+    pub(crate) gql_columns: Option<std::sync::Arc<[CompactString]>>,
 }
 
 /// Anonymous-traversal token (`__`): starts a child traversal inside a step argument (e.g.
@@ -845,6 +849,7 @@ impl<'g, S: GraphStorage + 'g> GraphTraversalSource<'g, S> {
         self.steps = body.steps;
         // Another plan than the one a GQL template's key was kept for.
         self.workload_key = None;
+        self.gql_columns = None;
         for step in &mut self.steps {
             if let GraphStep::Modulator(_, modulator) = step {
                 modulator.rename_root("g");
