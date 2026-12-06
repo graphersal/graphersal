@@ -1060,7 +1060,6 @@ fn every_error_response_is_a_problem_document() {
             "retryable",
             "help",
             "details",
-            "login",
         ]
         .into_iter()
         .collect();

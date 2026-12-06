@@ -1497,10 +1497,6 @@
           "details": {
             "type": "object",
             "description": "Data of the code: `revision` (5009), `state` and `name` (a database not loaded), `login` (401), `parameter` (0011), `field` (0004), `served_at` (0009), `name`."
-          },
-          "login": {
-            "type": "string",
-            "description": "A `401` only: the login page (`/`), also in `details.login`. Kept for the engine's playground until the next engine minor; read `details.login`."
           }
         },
         "required": [

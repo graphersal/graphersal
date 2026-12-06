@@ -1,6 +1,6 @@
 // Node tests of the generic 401 handling of the HTTP engine (js/engine/http-engine.js
 // `loginTarget`/`loginRedirect`): a host that requires a login answers 401 with
-// `{"error", "login": "/"}`, and the page goes there with a return path. Against a fake fetch
+// a problem document with `details.login` (e.g. `"/"`), and the page goes there with a return path. Against a fake fetch
 // (a mock host) and a fake location.
 // Run: node --test playground/tests/*.test.mjs
 import { test } from 'node:test';
@@ -41,14 +41,16 @@ function mockHost(routes, refusal) {
   return fetch;
 }
 
-const LOGIN = { error: 'log in to open this database', login: '/' };
+const problem = (login, detail = 'log in to open this database') =>
+  ({ type: 'about:blank', title: 'Unauthorized', status: 401, code: 2001, detail, details: { login } });
+const LOGIN = problem('/');
 
 test('loginTarget: a 401 naming a same-origin path, with the return path', () => {
   const at = fakeLocation('/db/acme/?profile=full');
   assert.equal(loginTarget({ status: 401 }, LOGIN, at), '/?next=%2Fdb%2Facme%2F%3Fprofile%3Dfull');
-  assert.equal(loginTarget({ status: 401 }, { login: '/login?lang=en' }, at),
+  assert.equal(loginTarget({ status: 401 }, problem('/login?lang=en'), at),
     '/login?lang=en&next=%2Fdb%2Facme%2F%3Fprofile%3Dfull', 'a query of its own: &next=');
-  assert.equal(loginTarget({ status: 401 }, { login: '/login#form' }, at),
+  assert.equal(loginTarget({ status: 401 }, problem('/login#form'), at),
     '/login?next=%2Fdb%2Facme%2F%3Fprofile%3Dfull#form', 'the fragment stays last');
   assert.equal(loginTarget({ status: 401 }, LOGIN, fakeLocation('/db/acme/')), '/?next=%2Fdb%2Facme%2F');
 });
@@ -59,26 +61,27 @@ test('loginTarget: nothing for other statuses, bodies without login, foreign or 
   assert.equal(loginTarget({ status: 404 }, LOGIN, at), null);
   assert.equal(loginTarget({ status: 401 }, { error: 'a token is needed' }, at), null, 'no login');
   assert.equal(loginTarget({ status: 401 }, null, at), null, 'no JSON');
+  assert.equal(loginTarget({ status: 401 }, { login: '/' }, at), null, 'a top-level login is no longer read');
   assert.equal(loginTarget({ status: 401 }, [LOGIN], at), null);
   for (const login of ['//evil.example/', 'https://evil.example/', 'http:/x', 'login', '', ' /',
     '/\\evil.example', '/\\/evil.example', '/a b', '/x\n', '/x\t', 42, null, { path: '/' }]) {
-    assert.equal(loginTarget({ status: 401 }, { login }, at), null, JSON.stringify(login));
+    assert.equal(loginTarget({ status: 401 }, problem(login), at), null, JSON.stringify(login));
   }
   assert.equal(loginTarget({ status: 401 }, LOGIN, null), null, 'no location (Node)');
   assert.equal(loginRedirect({ status: 401 }, LOGIN, undefined), null, 'no location: nothing happens');
 });
 
 test('loginTarget: never a loop to the page it is on', () => {
-  assert.equal(loginTarget({ status: 401 }, { login: '/' }, fakeLocation('/')), null);
-  assert.equal(loginTarget({ status: 401 }, { login: '/?next=%2Fx' }, fakeLocation('/?next=%2Fx')), null);
-  assert.equal(loginTarget({ status: 401 }, { login: '/login' }, fakeLocation('/login?next=%2Fdb%2Fa%2F')), null);
+  assert.equal(loginTarget({ status: 401 }, problem('/'), fakeLocation('/')), null);
+  assert.equal(loginTarget({ status: 401 }, problem('/?next=%2Fx'), fakeLocation('/?next=%2Fx')), null);
+  assert.equal(loginTarget({ status: 401 }, problem('/login'), fakeLocation('/login?next=%2Fdb%2Fa%2F')), null);
 });
 
 test('loginRedirect assigns the target once; null without one', () => {
   const at = fakeLocation();
   assert.equal(loginRedirect({ status: 401 }, LOGIN, at), '/?next=%2Fdb%2Facme%2F%3Fprofile%3Dfull');
   assert.deepEqual(at.assigned, ['/?next=%2Fdb%2Facme%2F%3Fprofile%3Dfull']);
-  assert.equal(loginRedirect({ status: 401 }, { login: '//evil.example/' }, at), null);
+  assert.equal(loginRedirect({ status: 401 }, problem('//evil.example/'), at), null);
   assert.equal(at.assigned.length, 1);
 });
 
@@ -90,7 +93,7 @@ test('probe: a 401 with login redirects and starts no engine; without login it f
   assert.deepEqual(at.assigned, ['/?next=%2Fdb%2Facme%2F%3Fprofile%3Dfull']);
   assert.equal(HttpEngine.fromProbe(probe), null, 'no engine');
 
-  for (const refusal of [{ error: 'a token is needed' }, { error: 'x', login: '//evil.example/' }, 'not json', undefined]) {
+  for (const refusal of [{ error: 'a token is needed' }, problem('//evil.example/'), 'not json', undefined]) {
     const page = fakeLocation();
     const none = await HttpEngine.probe({ base: BASE, fetch: mockHost({}, refusal), location: page, headers: {} });
     assert.equal(none, null, `fallback to wasm for ${JSON.stringify(refusal)}`);
@@ -106,8 +109,8 @@ test('request, requestBytes and saveCatalog: a 401 with login redirects and stil
   const at = fakeLocation();
   const fetch = mockHost({ 'GET /db/acme/api/info': [200, INFO] }, LOGIN);
   const engine = new HttpEngine(INFO, { base: BASE, fetch, location: at, headers: {} });
-  await assert.rejects(engine.changes(), (err) => err.status === 401 && err.message === LOGIN.error);
-  await assert.rejects(engine.requestBytes('store/snapshot?commit=1'), (err) => err.status === 401 && err.message === LOGIN.error);
+  await assert.rejects(engine.changes(), (err) => err.status === 401 && err.message === LOGIN.detail);
+  await assert.rejects(engine.requestBytes('store/snapshot?commit=1'), (err) => err.status === 401 && err.message === LOGIN.detail);
   await assert.rejects(engine.saveCatalog(), (err) => err.status === 401);
   const target = '/?next=%2Fdb%2Facme%2F%3Fprofile%3Dfull';
   assert.deepEqual(at.assigned, [target, target, target]);
@@ -119,7 +122,7 @@ test('request: a 401 without login, other errors and foreign logins keep today\'
   await assert.rejects(plain.changes(), (err) => err.status === 401 && err.message === 'a token is needed');
   await assert.rejects(plain.requestBytes('store/snapshot?commit=1'), /a token is needed/);
   await assert.rejects(plain.saveCatalog(), /HTTP 401/);
-  const foreign = new HttpEngine(INFO, { base: BASE, fetch: mockHost({}, { error: 'no', login: 'https://evil.example/' }), location: at, headers: {} });
+  const foreign = new HttpEngine(INFO, { base: BASE, fetch: mockHost({}, problem('https://evil.example/', 'no')), location: at, headers: {} });
   await assert.rejects(foreign.changes(), /no/);
   const forbidden = new HttpEngine(INFO, { base: BASE, fetch: mockHost({ 'GET /db/acme/api/v1/changes': [403, LOGIN] }), location: at, headers: {} });
   await assert.rejects(forbidden.changes(), (err) => err.status === 403);

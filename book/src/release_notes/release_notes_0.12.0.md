@@ -74,3 +74,6 @@ snapshots, journals and backups of 0.11.1 are read and written exactly as before
 - The page [HTTP API Errors](../http/errors.md), generated from the code table.
 - `limit` and `timeout_ms` options of the query endpoints; `columns` of a GQL answer.
 - `GET /api/v1/info`, the same answer as `GET /api/info`.
+
+- A host's `401` names its login page only in the problem document's `details.login`; the playground no
+  longer reads a top-level `login` member, and the `Problem` schema no longer lists it.

@@ -32,7 +32,7 @@
 //   host headers `snapshotUrl` answers null (a plain link cannot carry a header, so the Store
 //   menu hides those download links). Unused, nothing changes.
 // - a host that requires a login (EXPERIMENTAL): an API answer `401` whose JSON body names a
-//   same-origin login path (`{"error": "...", "login": "/"}`) sends the page there with a
+//   same-origin login path (a problem document with `details.login`, e.g. `"/"`) sends the page there with a
 //   return path (`?next=<pathname+search>`, `loginRedirect`), from `probe` (instead of falling
 //   back to the WebAssembly playground) and from every request; a 401 without `login` (a host's
 //   own token filter) is an error as before.
@@ -63,7 +63,7 @@ export function isEngineInfo(info) {
 }
 
 /**
- * The login target of a host's answer, or null: `response` a 401 whose JSON `body` has `login`,
+ * The login target of a host's answer, or null: `response` a 401 whose problem `body` has `details.login`,
  * a path of the page's own origin (starts with `/`, not `//`, no backslash, control character
  * or space; resolved against `location` it keeps its origin) that is not the page's own path
  * (no loop). The target is `login` plus `next=<pathname+search>` of `location` (`?next=`, or
@@ -78,7 +78,7 @@ export function loginTarget(response, body, location) {
   if (!location || typeof location.href !== 'string') return null;
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
   // A problem document carries it in `details` (RFC 9457 extensions), an older host at the top.
-  const login = typeof body.login === 'string' ? body.login : body.details && body.details.login;
+  const login = body.details && body.details.login;
   if (typeof login !== 'string' || !login.startsWith('/') || login.startsWith('//')) return null;
   if (/[\\\s\u0000-\u001f\u007f]/.test(login)) return null;
   let url;
