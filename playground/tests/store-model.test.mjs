@@ -15,12 +15,12 @@ import {
 /** The `GET /api/v1/store` answer of a store at commit 5 with a mark at 2 and one attic entry. */
 const STORE = {
   dir: '/home/me/data',
-  commitSeq: 5,
-  marks: [{ name: 'before-import', commitSeq: 2, timeText: '2026-10-08T02:43:00Z' }],
-  snapshots: [{ commitSeq: 0 }, { commitSeq: 3, name: 'nightly' }],
+  commit_seq: 5,
+  marks: [{ name: 'before-import', commit_seq: 2, time_text: '2026-10-08T02:43:00Z' }],
+  snapshots: [{ commit_seq: 0 }, { commit_seq: 3, name: 'nightly' }],
   attic: [
-    { id: '20261008T010000Z-6', target: 5, firstCommitSeq: 6, lastCommitSeq: 9, timeText: '2026-10-08T01:00:00Z', reason: 'rollback to commit 5', bytes: 2048, bytesText: '2.0 KiB', restorable: false, restoreBlocked: 'the store has new commits since the rollback' },
-    { id: '20261008T020000Z-4', target: 3, firstCommitSeq: 4, lastCommitSeq: 4, timeText: '2026-10-08T02:00:00Z', reason: 'rollback to mark "x"', bytes: 100, bytesText: '100 B', restorable: true, restoreBlocked: null },
+    { id: '20261008T010000Z-6', target: 5, first_commit_seq: 6, last_commit_seq: 9, time_text: '2026-10-08T01:00:00Z', reason: 'rollback to commit 5', bytes: 2048, bytes_text: '2.0 KiB', restorable: false, restore_blocked: 'the store has new commits since the rollback' },
+    { id: '20261008T020000Z-4', target: 3, first_commit_seq: 4, last_commit_seq: 4, time_text: '2026-10-08T02:00:00Z', reason: 'rollback to mark "x"', bytes: 100, bytes_text: '100 B', restorable: true, restore_blocked: null },
   ],
 };
 
@@ -97,14 +97,14 @@ test('attic rows: newest first, Restore enabled only while allowed, with the rea
 });
 
 test('the changes of an attic entry are summarized per commit and in total', () => {
-  assert.equal(countsText({ addVertex: 2, setProperty: 1, dropEdge: 0 }), '2 vertices added, 1 property written');
+  assert.equal(countsText({ add_vertex: 2, set_property: 1, drop_edge: 0 }), '2 vertices added, 1 property written');
   assert.equal(countsText({}), 'no changes');
   const model = changesModel({
-    id: 'x', commitCount: 2, mutationCount: 3, truncated: false,
-    totals: { addVertex: 2, setProperty: 1 },
+    id: 'x', commit_count: 2, mutation_count: 3, truncated: false,
+    totals: { add_vertex: 2, set_property: 1 },
     commits: [
-      { commitSeq: 4, timeText: '2026-10-08T02:00:00Z', principal: 'ann', mutations: 2, counts: { addVertex: 1, setProperty: 1 }, samples: ['add vertex 7 (person)', 'set "name" on vertex 7'] },
-      { commitSeq: 5, timeText: '2026-10-08T02:01:00Z', principal: null, mutations: 1, counts: { addVertex: 1 }, samples: ['add vertex 8'] },
+      { commit_seq: 4, time_text: '2026-10-08T02:00:00Z', principal: 'ann', mutations: 2, counts: { add_vertex: 1, set_property: 1 }, samples: ['add vertex 7 (person)', 'set "name" on vertex 7'] },
+      { commit_seq: 5, time_text: '2026-10-08T02:01:00Z', principal: null, mutations: 1, counts: { add_vertex: 1 }, samples: ['add vertex 8'] },
     ],
   });
   assert.equal(model.headline, '2 commits, 3 changes: 2 vertices added, 1 property written');
@@ -116,17 +116,17 @@ test('the changes of an attic entry are summarized per commit and in total', () 
 });
 
 test('the changes come page by page: the range, Previous and Next', () => {
-  const commits = (from, n) => Array.from({ length: n }, (_, i) => ({ commitSeq: from + i, timeText: '-', counts: { addVertex: 1 }, samples: [] }));
-  const first = changesModel({ commitCount: 250, mutationCount: 250, totals: { addVertex: 250 }, offset: 0, limit: CHANGES_PAGE, commits: commits(19, 100), hasMore: true });
+  const commits = (from, n) => Array.from({ length: n }, (_, i) => ({ commit_seq: from + i, time_text: '-', counts: { add_vertex: 1 }, samples: [] }));
+  const first = changesModel({ commit_count: 250, mutation_count: 250, totals: { add_vertex: 250 }, offset: 0, limit: CHANGES_PAGE, commits: commits(19, 100), has_more: true });
   assert.equal(first.page, 'commits 19..118 of 250');
   assert.equal(first.headline, '250 commits, 250 changes: 250 vertices added');
   assert.equal(first.prevOffset, null);
   assert.equal(first.nextOffset, 100);
-  const last = changesModel({ commitCount: 250, mutationCount: 250, totals: {}, offset: 200, limit: 100, commits: commits(219, 50), hasMore: false });
+  const last = changesModel({ commit_count: 250, mutation_count: 250, totals: {}, offset: 200, limit: 100, commits: commits(219, 50), has_more: false });
   assert.equal(last.page, 'commits 219..268 of 250');
   assert.equal(last.prevOffset, 100);
   assert.equal(last.nextOffset, null);
-  assert.equal(changesModel({ commitCount: 3, offset: 50, limit: 100, commits: [] }).page, 'no commits from #51 on (3 in all)');
+  assert.equal(changesModel({ commit_count: 3, offset: 50, limit: 100, commits: [] }).page, 'no commits from #51 on (3 in all)');
 });
 
 test('a store in memory forks into databases and says it is lost on reload', () => {
@@ -135,18 +135,18 @@ test('a store in memory forks into databases and says it is lost on reload', () 
   // A backup offers nothing that writes: views and forks only.
   assert.deepEqual(actionsFor(false, true).map((a) => a.id), ['view', 'fork']);
   assert.deepEqual(actionsFor(false).map((a) => a.id), ['view', 'fork', 'rollback']);
-  const banner = backupBanner({ commitSeq: 7, takenText: 'T', restore: 'graphersal store restore bk' });
+  const banner = backupBanner({ commit_seq: 7, taken_text: 'T', restore: 'graphersal store restore bk' });
   assert.match(banner, /up to commit 7/);
   assert.match(banner, /graphersal store restore bk/);
   assert.equal(backupBanner(null), '');
-  assert.match(storeWhere({ backup: { commitSeq: 7 } }), /backup/);
+  assert.match(storeWhere({ backup: { commit_seq: 7 } }), /backup/);
   assert.match(storeWhere({ memory: true }), /lost on page reload/);
   assert.match(storeWhere({ memory: false }), /on disk/);
-  assert.match(rollbackPlan({ memory: true, commitSeq: 5, marks: [] }, { commit: 2 }).lines[0], /new database/);
+  assert.match(rollbackPlan({ memory: true, commit_seq: 5, marks: [] }, { commit: 2 }).lines[0], /new database/);
   const rows = databaseRows({
     databases: [
-      { id: 'main', label: 'Modern (TinkerPop)', active: false, commitSeq: 4 },
-      { id: 'fork-1', label: 'fork of Modern (TinkerPop) @ commit 2', active: true, commitSeq: 3 },
+      { id: 'main', label: 'Modern (TinkerPop)', active: false, commit_seq: 4 },
+      { id: 'fork-1', label: 'fork of Modern (TinkerPop) @ commit 2', active: true, commit_seq: 3 },
     ],
   });
   assert.deepEqual(rows.map((r) => [r.id, r.active, r.canClose, r.commit]), [['main', false, true, 4], ['fork-1', true, false, 3]]);
@@ -156,10 +156,10 @@ test('a store in memory forks into databases and says it is lost on reload', () 
 test('the view banner names the commit and the time of its last commit', () => {
   assert.equal(viewBanner(null), '');
   assert.equal(
-    viewBanner({ commitSeq: 2, label: 'Read-only view of commit 2 (mark "m1")', timeText: '2026-10-08T02:43:00Z' }),
+    viewBanner({ commit_seq: 2, label: 'Read-only view of commit 2 (mark "m1")', time_text: '2026-10-08T02:43:00Z' }),
     'Read-only view of commit 2 (mark "m1") (last commit 2026-10-08T02:43:00Z)',
   );
-  assert.equal(viewBanner({ commitSeq: 0, timeText: '-' }), 'Read-only view of commit 0');
+  assert.equal(viewBanner({ commit_seq: 0, time_text: '-' }), 'Read-only view of commit 0');
 });
 
 test('the disk space block follows the compaction advice; Compact asks first when not recommended', () => {
@@ -170,16 +170,16 @@ test('the disk space block follows the compaction advice; Compact asks first whe
     kind: 'file',
     compaction: {
       recommended: true, reason: 'a compaction would give back 80.0 MiB (62 % of the store)',
-      compactable: true, totalBytesText: '128.0 MiB', liveBytesText: '48.0 MiB',
-      garbageBytesText: '60.0 MiB', garbageRatio: 0.47, pruneFirst: true, pruneBytesText: '20.0 MiB',
-      pruneSnapshots: [3], pruneSegments: 2, spaceNeededText: '28.0 MiB', freeSpaceText: '9.0 GiB',
-      reclaimableBytesText: '80.0 MiB',
+      compactable: true, total_bytes_text: '128.0 MiB', live_bytes_text: '48.0 MiB',
+      garbage_bytes_text: '60.0 MiB', garbage_ratio: 0.47, prune_first: true, prune_bytes_text: '20.0 MiB',
+      prune_snapshots: [3], prune_segments: 2, space_needed_text: '28.0 MiB', free_space_text: '9.0 GiB',
+      reclaimable_bytes_text: '80.0 MiB',
     },
   });
   assert.equal(file.recommended, true);
   assert.equal(file.headline, 'Compact recommended');
   assert.equal(file.lines[0], 'live 48.0 MiB · free space inside 60.0 MiB (47 %)');
-  // The store's size is shown once, above the block (storeBytesText): never repeated here.
+  // The store's size is shown once, above the block (store_bytes_text): never repeated here.
   for (const line of [file.reason, ...file.lines]) assert.doesNotMatch(line, /128\.0 MiB/);
   assert.match(file.lines[1], /A prune frees 20.0 MiB first \(1 snapshot\(s\), 2 WAL segment\(s\)\)/);
   assert.match(file.lines[2], /9.0 GiB are free/);
@@ -190,26 +190,26 @@ test('the disk space block follows the compaction advice; Compact asks first whe
     kind: 'directory',
     compaction: {
       recommended: true, reason: 'a prune would give back 20.0 MiB', compactable: false,
-      pruneFirst: true, pruneBytesText: '20.0 MiB', pruneSnapshots: [0, 3], pruneSegments: 2,
-      pruneMarksUnreachable: ['release-1', 'before-import'], reclaimableBytesText: '20.0 MiB',
+      prune_first: true, prune_bytes_text: '20.0 MiB', prune_snapshots: [0, 3], prune_segments: 2,
+      prune_marks_unreachable: ['release-1', 'before-import'], reclaimable_bytes_text: '20.0 MiB',
     },
   });
   assert.match(marks.lines[2], /mark\(s\) "release-1", "before-import": they can no longer be opened/);
   assert.match(marks.title, /The mark\(s\) release-1, before-import become unreachable \(Compact asks first\)\.$/);
   // Recommended, but marks become unreachable: Compact ALWAYS asks, naming them, and sends
-  // dropMarks after the confirmation.
+  // drop_marks after the confirmation.
   assert.equal(
     marks.confirm,
     'Compacting makes the mark(s) "release-1", "before-import" unreachable: the history they need is removed, ' +
       'so they cannot be opened, forked or rolled back to afterwards (only from a backup that holds older snapshots). ' +
       'It frees about 20.0 MiB. Compact anyway?',
   );
-  assert.equal(marks.dropMarks, true);
+  assert.equal(marks.drop_marks, true);
   // Recommended, no mark affected: no question (unchanged), nothing to drop.
-  assert.equal(file.dropMarks, false);
+  assert.equal(file.drop_marks, false);
   const memory = compactionModel({
     memory: true,
-    compaction: { recommended: false, reason: 'the store is smaller than the minimum of 64.0 MiB', compactable: false, pruneFirst: false },
+    compaction: { recommended: false, reason: 'the store is smaller than the minimum of 64.0 MiB', compactable: false, prune_first: false },
   });
   assert.equal(memory.recommended, false);
   assert.equal(memory.headline, 'No compaction needed');
@@ -223,9 +223,9 @@ test('the disk space block follows the compaction advice; Compact asks first whe
     kind: 'file',
     compaction: {
       recommended: false, reason: 'a compaction would give back 3.0 MiB (5 % of the store)', compactable: true,
-      totalBytesText: '64.0 MiB', liveBytesText: '61.0 MiB', garbageBytesText: '3.0 MiB', garbageRatio: 0.05,
-      pruneFirst: false, spaceNeededText: '61.0 MiB', reclaimableBytesText: '3.0 MiB',
-      pruneMarksUnreachable: ['m1'],
+      total_bytes_text: '64.0 MiB', live_bytes_text: '61.0 MiB', garbage_bytes_text: '3.0 MiB', garbage_ratio: 0.05,
+      prune_first: false, space_needed_text: '61.0 MiB', reclaimable_bytes_text: '3.0 MiB',
+      prune_marks_unreachable: ['m1'],
     },
   });
   assert.equal(
@@ -234,8 +234,8 @@ test('the disk space block follows the compaction advice; Compact asks first whe
       'forked or rolled back to afterwards (only from a backup that holds older snapshots). ' +
       'It frees about 3.0 MiB; not recommended: a compaction would give back 3.0 MiB (5 % of the store). Compact anyway?',
   );
-  assert.equal(notWorth.dropMarks, true);
-  assert.equal(memory.dropMarks, false);
+  assert.equal(notWorth.drop_marks, true);
+  assert.equal(memory.drop_marks, false);
 });
 
 // ---- a running store action (P15): the item's running form, the Store button, the tooltips
@@ -254,7 +254,7 @@ test('elapsedText is a clock', () => {
 });
 
 test('every store action has an idle label, a running text and a short word', () => {
-  for (const id of ['checkpoint', 'mark', 'verify', 'compact', 'backup', 'backupFromMemory', 'view', 'live',
+  for (const id of ['checkpoint', 'mark', 'verify', 'compact', 'backup', 'backup_from_memory', 'view', 'live',
     'fork', 'atticFork', 'rollback', 'restore', 'atticRemove', 'switch', 'close']) {
     const t = STORE_TASKS[id];
     assert.ok(t && t.label && t.running.endsWith('…') && t.short, id);
@@ -299,22 +299,22 @@ test('taskButton: the running item is marked busy; the others say to wait', () =
 test('items that conflict are disabled while an action runs (the menu locks on state.storeTask)', () => {
   // The menu passes `locked` = a store action or a query runs; every action is disabled then.
   for (const id of ['view', 'fork', 'rollback', 'compact']) {
-    assert.equal(actionDisabled({ ...STORE, commitSeq: 9 }, id, 1, true), true, id);
+    assert.equal(actionDisabled({ ...STORE, commit_seq: 9 }, id, 1, true), true, id);
   }
-  assert.equal(actionDisabled({ ...STORE, commitSeq: 9 }, 'view', 1, false), false);
+  assert.equal(actionDisabled({ ...STORE, commit_seq: 9 }, 'view', 1, false), false);
 });
 
 test('storeButtonText: the position when idle, the running action with its clock otherwise', () => {
   assert.equal(storeButtonText(null, null, null), 'Store ▾');
-  assert.equal(storeButtonText({ commitSeq: 12 }, null, null), 'Store · #12 ▾');
-  assert.equal(storeButtonText({ commitSeq: 12 }, null, running('verify')), 'Store · verifying… 0:42 ▾');
-  assert.equal(storeButtonText({ commitSeq: 12 }, null, running('compact')), 'Store · compacting… 0:42 ▾');
-  assert.equal(storeButtonText({ commitSeq: 12 }, { commitSeq: 3 }, null), 'Store · #12 · viewing #3 ▾');
+  assert.equal(storeButtonText({ commit_seq: 12 }, null, null), 'Store · #12 ▾');
+  assert.equal(storeButtonText({ commit_seq: 12 }, null, running('verify')), 'Store · verifying… 0:42 ▾');
+  assert.equal(storeButtonText({ commit_seq: 12 }, null, running('compact')), 'Store · compacting… 0:42 ▾');
+  assert.equal(storeButtonText({ commit_seq: 12 }, { commit_seq: 3 }, null), 'Store · #12 · viewing #3 ▾');
   assert.equal(
-    storeButtonText({ commitSeq: 12, damageFound: [{}], backup: {}, stopped: 'x' }, null, null),
+    storeButtonText({ commit_seq: 12, damage_found: [{}], backup: {}, stopped: 'x' }, null, null),
     'Store · #12 · DAMAGED · BACKUP · STOPPED ▾',
   );
-  assert.equal(storeButtonText({ commitSeq: 12, maintenance: {} }, null, running('backupFromMemory')), 'Store · backing up… 0:42 · DAMAGED ▾');
+  assert.equal(storeButtonText({ commit_seq: 12, maintenance: {} }, null, running('backup_from_memory')), 'Store · backing up… 0:42 · DAMAGED ▾');
 });
 
 test('the live region announces the start and the end', () => {
@@ -324,25 +324,25 @@ test('the live region announces the start and the end', () => {
 });
 
 // Embedding models kept in the store (format spec 4.5).
-import { modelRows, modelsNote, offersWithoutModels, snapshotFileName, snapshotModelChoice, licenceTextOf } from '../js/store-model.js';
+import { modelRows, models_note, offersWithoutModels, snapshotFileName, snapshotModelChoice, licenceTextOf } from '../js/store-model.js';
 
 test('the menu shows the default model and the note of a store without one', () => {
   const rows = modelRows({ models: [{ id: 'a', identity: 'model2vec/acme/a@0123456789ab', repo: 'acme/a', default: true }] });
   assert.equal(rows[0].isDefault, true);
   assert.equal(rows[0].repo, 'acme/a');
   const note = 'The store holds 1 embedding model(s) but none is the default: embed() without a model name uses hash-ngram/1.';
-  assert.equal(modelsNote({ modelsNote: note }), note);
-  assert.equal(modelsNote({ modelsNote: null }), '');
-  assert.equal(modelsNote(null), '');
+  assert.equal(models_note({ models_note: note }), note);
+  assert.equal(models_note({ models_note: null }), '');
+  assert.equal(models_note(null), '');
 });
 
 test('the menu lists the store models with their licences and the models the schema misses', () => {
   const store = {
     models: [
-      { id: 'model2vec-0123456789ab', identity: 'model2vec/acme/tiny@0123456789ab', bytesText: '1.0 MiB', license: 'mit', licenseText: 'template', gated: false, usedBySchema: true, problem: null },
-      { id: 'model2vec-aaaaaaaaaaaa', identity: 'model2vec/acme/gated@aaaaaaaaaaaa', bytesText: '2.0 MiB', license: 'other', licenseText: 'file', gated: true, usedBySchema: false, problem: null },
+      { id: 'model2vec-0123456789ab', identity: 'model2vec/acme/tiny@0123456789ab', bytes_text: '1.0 MiB', license: 'mit', license_text: 'template', gated: false, used_by_schema: true, problem: null },
+      { id: 'model2vec-aaaaaaaaaaaa', identity: 'model2vec/acme/gated@aaaaaaaaaaaa', bytes_text: '2.0 MiB', license: 'other', license_text: 'file', gated: true, used_by_schema: false, problem: null },
     ],
-    missingModels: ['model2vec/acme/gone@bbbbbbbbbbbb'],
+    missing_models: ['model2vec/acme/gone@bbbbbbbbbbbb'],
   };
   const rows = modelRows(store);
   assert.equal(rows.length, 3);
@@ -364,13 +364,13 @@ test('the menu lists the store models with their licences and the models the sch
 // Issue #19: the licence text says where the text the store keeps comes from, never that
 // Graphersal wrote a licence.
 test('the licence text names its source exactly', () => {
-  assert.equal(licenceTextOf({ licenseText: 'file' }),
+  assert.equal(licenceTextOf({ license_text: 'file' }),
     'from the repository (its own licence file)');
-  assert.equal(licenceTextOf({ licenseText: 'template', license: 'apache-2.0' }),
+  assert.equal(licenceTextOf({ license_text: 'template', license: 'apache-2.0' }),
     'standard Apache-2.0 text (the repository has no licence file)');
-  assert.equal(licenceTextOf({ licenseText: 'none', license: 'other' }),
+  assert.equal(licenceTextOf({ license_text: 'none', license: 'other' }),
     'none (no standard text for this licence)');
-  assert.doesNotMatch(licenceTextOf({ licenseText: 'template', license: 'mit' }), /written by/);
+  assert.doesNotMatch(licenceTextOf({ license_text: 'template', license: 'mit' }), /written by/);
 });
 
 // Issue #25: the components need a browser, so the wiring is read from their source.
@@ -389,8 +389,8 @@ test('the current state download asks only when the store keeps models', () => {
   assert.equal(snapshotModelChoice(null), null);
   assert.equal(snapshotModelChoice({ models: [] }), null);
   // Named by the schema, not kept: not in the file either way, nothing to ask.
-  assert.equal(snapshotModelChoice({ models: [], missingModels: ['acme/x@abc'] }), null);
-  const store = { models: [{ id: 'm', identity: 'acme/tiny@abc', repo: 'acme/tiny', sizeText: '506 MiB' }] };
+  assert.equal(snapshotModelChoice({ models: [], missing_models: ['acme/x@abc'] }), null);
+  const store = { models: [{ id: 'm', identity: 'acme/tiny@abc', repo: 'acme/tiny', size_text: '506 MiB' }] };
   assert.deepEqual(snapshotModelChoice(store), {
     rows: [{ id: 'm', repo: 'acme/tiny', size: '506 MiB', problem: null }],
     canInclude: true,
@@ -399,8 +399,8 @@ test('the current state download asks only when the store keeps models', () => {
 
 test('a model the store cannot hand on leaves only the download without models', () => {
   const choice = snapshotModelChoice({ models: [
-    { id: 'a', repo: 'acme/a', sizeText: '1 MiB' },
-    { id: 'b', repo: 'acme/b', sizeText: '2 MiB', problem: 'its blob is missing' },
+    { id: 'a', repo: 'acme/a', size_text: '1 MiB' },
+    { id: 'b', repo: 'acme/b', size_text: '2 MiB', problem: 'its blob is missing' },
   ] });
   assert.equal(choice.canInclude, false);
   assert.equal(choice.rows[1].problem, 'its blob is missing');

@@ -176,10 +176,10 @@ export const StoreCalendar = {
     }
 
     function act(id, e) {
-      emit('action', id, e.kind === 'mark' ? markTarget(e.name) : commitTarget(e.commitSeq));
+      emit('action', id, e.kind === 'mark' ? markTarget(e.name) : commitTarget(e.commit_seq));
       if (id === 'view') close();
     }
-    const disabled = (id, e) => actionDisabled(props.store, id, e.commitSeq, props.locked);
+    const disabled = (id, e) => actionDisabled(props.store, id, e.commit_seq, props.locked);
 
     expose({ open, close });
     return {
@@ -256,7 +256,7 @@ export const StoreCalendar = {
                 <div class="menu-title">Marks ({{ day.marks.length }})</div>
                 <div v-for="e in day.marks.slice(0, shown.mark)" :key="e.id" class="store-row cal-row">
                   <div class="store-row-head">
-                    <span><span class="cal-time">{{ e.clock }}</span> <b>{{ e.name }}</b></span><small>commit {{ e.commitSeq }}</small>
+                    <span><span class="cal-time">{{ e.clock }}</span> <b>{{ e.name }}</b></span><small>commit {{ e.commit_seq }}</small>
                   </div>
                   <div class="store-actions">
                     <button v-for="a in actions" :key="a.id" type="button" class="btn small" :disabled="disabled(a.id, e)"
@@ -269,15 +269,15 @@ export const StoreCalendar = {
                 <div class="menu-title">Snapshots ({{ day.snapshots.length }})</div>
                 <div v-for="e in day.snapshots.slice(0, shown.snapshot)" :key="e.id" class="store-row cal-row">
                   <div class="store-row-head">
-                    <span><span class="cal-time">{{ e.clock }}</span> #{{ e.commitSeq }}<b v-if="e.name">&nbsp;{{ e.name }}</b></span>
-                    <small>{{ formatCount(e.raw.vertexCount) }} V · {{ formatCount(e.raw.edgeCount) }} E</small>
+                    <span><span class="cal-time">{{ e.clock }}</span> #{{ e.commit_seq }}<b v-if="e.name">&nbsp;{{ e.name }}</b></span>
+                    <small>{{ formatCount(e.raw.vertex_count) }} V · {{ formatCount(e.raw.edge_count) }} E</small>
                   </div>
                   <div class="store-actions">
                     <button v-for="a in actions" :key="a.id" type="button" class="btn small" :disabled="disabled(a.id, e)"
                             :title="a.title" @click="act(a.id, e)">{{ a.short }}</button>
-                    <a v-if="snapshotUrl(e.commitSeq)" class="btn small" :href="snapshotUrl(e.commitSeq)" :download="'graph-' + e.commitSeq + '.gsnap'"
+                    <a v-if="snapshotUrl(e.commit_seq)" class="btn small" :href="snapshotUrl(e.commit_seq)" :download="'graph-' + e.commit_seq + '.gsnap'"
                        title="Download this snapshot as one packed file (.gsnap)">.gsnap</a>
-                    <button v-else type="button" class="btn small" @click="emit('download', e.commitSeq)"
+                    <button v-else type="button" class="btn small" @click="emit('download', e.commit_seq)"
                             title="Download this snapshot as one packed file (.gsnap)">.gsnap</button>
                   </div>
                 </div>

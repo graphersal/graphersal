@@ -169,7 +169,6 @@ pub(crate) fn route(
             let full = body.get("full").and_then(Value::as_bool).unwrap_or(false);
             let from_memory = body
                 .get("from_memory")
-                .or_else(|| body.get("fromMemory"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let target = backup_dir_in(
@@ -197,12 +196,11 @@ pub(crate) fn route(
                 request.json_body()?
             };
             let drop_marks = body
-                .get("dropMarks")
-                .or_else(|| body.get("drop_marks"))
+                .get("drop_marks")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            // Marks that would become unreachable without `dropMarks`: 409 (`state_conflict`)
-            // with their list as the problem's `details.marksUnreachable`, nothing changed.
+            // Marks that would become unreachable without `drop_marks`: 409 (`state_conflict`)
+            // with their list as the problem's `details.marks_unreachable`, nothing changed.
             value(session_call(context, move |s| s.store_compact(drop_marks))?)
         }
         (

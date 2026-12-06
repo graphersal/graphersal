@@ -119,12 +119,12 @@ test('damaged or oversized graph data is refused when it is decoded', async () =
 });
 
 test('only an unchanged sample is shared by its name', () => {
-  assert.equal(isUnchangedSample({ kind: 'modern' }, { commitSeq: 0 }, false), true);
-  assert.equal(isUnchangedSample({ kind: 'modern' }, { commitSeq: 1 }, false), false); // changed
-  assert.equal(isUnchangedSample({ kind: 'modern' }, { commitSeq: 0 }, true), false); // a past view
+  assert.equal(isUnchangedSample({ kind: 'modern' }, { commit_seq: 0 }, false), true);
+  assert.equal(isUnchangedSample({ kind: 'modern' }, { commit_seq: 1 }, false), false); // changed
+  assert.equal(isUnchangedSample({ kind: 'modern' }, { commit_seq: 0 }, true), false); // a past view
   assert.equal(isUnchangedSample({ kind: 'modern' }, null, false), false); // no store: unknown
-  assert.equal(isUnchangedSample({ kind: 'file' }, { commitSeq: 0 }, false), false);
-  assert.equal(isUnchangedSample(null, { commitSeq: 0 }, false), false);
+  assert.equal(isUnchangedSample({ kind: 'file' }, { commit_seq: 0 }, false), false);
+  assert.equal(isUnchangedSample(null, { commit_seq: 0 }, false), false);
 });
 
 test('a shared link replaces the address hash and says whether it fits', () => {
