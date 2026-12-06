@@ -103,6 +103,7 @@ impl TerminalOutput {
                 profile: None,
                 mutated: false,
                 changes: Default::default(),
+                columns: None,
             },
         }
     }
@@ -188,6 +189,7 @@ impl Terminal {
                 profile: None,
                 mutated: false,
                 changes: Default::default(),
+                columns: None,
             }),
             TerminalKind::Visualize { .. } => OutputKind::Rendered(Err(err)),
             TerminalKind::Iterate => OutputKind::Unit(Err(err)),
@@ -206,7 +208,10 @@ fn run_terminal<'g, T: GraphStorage + 'g>(
         TerminalKind::ListWithGraphs => OutputKind::Items(gts.into_list_with_graphs()),
         TerminalKind::Profile(flags) => OutputKind::Metrics(gts.profile_with(flags)),
         TerminalKind::Execute(options) => {
-            OutputKind::Executed(gts.execute_items(&options, crate::traversal::source::list_item))
+            let columns = gts.gql_columns.clone();
+            let mut run = gts.execute_items(&options, crate::traversal::source::list_item);
+            run.columns = columns;
+            OutputKind::Executed(run)
         }
         TerminalKind::Visualize {
             format,

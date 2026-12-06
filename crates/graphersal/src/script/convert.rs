@@ -69,6 +69,15 @@ impl ScriptGraphTraversalSource {
                 .count()
                 == 1
         });
+        // The `RETURN` columns hold for a traversal that is `gql()` and nothing after it, too.
+        #[cfg(feature = "gql")]
+        let gql_columns = graph.gql_columns.take().filter(|_| {
+            self.steps
+                .iter()
+                .filter(|step| !matches!(step, Step::Source(_)))
+                .count()
+                == 1
+        });
         #[cfg(not(feature = "gql"))]
         let start = AnonymousTraversal::new();
         #[cfg_attr(not(feature = "gql"), allow(unused_mut))]
@@ -76,6 +85,7 @@ impl ScriptGraphTraversalSource {
         #[cfg(feature = "gql")]
         {
             graph.workload_key = workload_key;
+            graph.gql_columns = gql_columns;
         }
         graph
     }

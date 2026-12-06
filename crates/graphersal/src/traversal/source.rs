@@ -181,6 +181,9 @@ pub(crate) struct ExecutedItems<T> {
     pub(crate) mutated: bool,
     /// What the run changed and kept (see [`Execution::changes`]).
     pub(crate) changes: crate::graph::UnitChanges,
+    /// The `RETURN` column names of a GQL query (see [`GraphTraversalSource::gql_columns`]);
+    /// set by the script layer after the run, `None` here.
+    pub(crate) columns: Option<std::sync::Arc<[CompactString]>>,
 }
 
 /// A fused source count scaled by the incoming bulk (see the `Init` arm of
@@ -1240,6 +1243,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             restrictions: None,
             create_time: None,
             workload_key: None,
+            gql_columns: None,
         }
     }
 
@@ -1427,6 +1431,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         crate::traversal::push_step_into(&mut self.steps, step, "g");
         // The plan is no longer the GQL template's alone: its key is rendered.
         self.workload_key = None;
+        self.gql_columns = None;
         self
     }
 
@@ -3017,6 +3022,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             profile: None,
             mutated: false,
             changes: crate::graph::UnitChanges::NONE,
+            columns: None,
         };
         let seq_before = match self.storage.last_commit_seq() {
             Ok(seq) => seq,
@@ -3106,6 +3112,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 } else {
                     changes
                 },
+                columns: None,
             },
             Err(err) => ExecutedItems {
                 items: Vec::new(),
@@ -3113,6 +3120,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 profile,
                 mutated: false,
                 changes: crate::graph::UnitChanges::NONE,
+                columns: None,
             },
         }
     }
