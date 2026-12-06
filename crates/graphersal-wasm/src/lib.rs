@@ -1153,14 +1153,14 @@ mod tests {
         let rolled = json(p.rollback(r#"{"target": {"commit": 0}}"#).unwrap());
         let entry = rolled["rollback"]["attic"].as_str().unwrap().to_string();
         let page = json(p.attic_changes(&entry, 0, 0).unwrap());
-        assert_eq!(page["commitCount"], 1);
+        assert_eq!(page["commit_count"], 1);
         assert_eq!(page["limit"], 100);
         json(p.attic_restore(&entry).unwrap());
         assert_eq!(json(p.verify_store().unwrap())["verify"]["ok"], true);
         // In memory compaction is a prune: the advice is about prune only.
         let advice = json(p.compaction_advice().unwrap());
         assert_eq!(advice["compaction"]["compactable"], false);
-        assert_eq!(advice["compaction"]["garbageBytes"], 0);
+        assert_eq!(advice["compaction"]["garbage_bytes"], 0);
         // m1 is at commit 1, the oldest snapshot at 0 stays (the last two stay): nothing to ask.
         let compacted = json(p.compact_store(false).unwrap());
         assert_eq!(compacted["compact"]["compacted"], false);
