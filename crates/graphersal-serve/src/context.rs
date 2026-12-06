@@ -51,6 +51,7 @@ use crate::http::{HttpError, Request, Response};
 use crate::runs::{self, Runs};
 use crate::ui::Ui;
 use crate::{job_workers, mcp};
+use graphersal_session::problem::{Problem, ProblemCode, codes};
 
 /// A job for the session: runs on the session thread (or a worker of a [`JobQueue`]) with the
 /// session it owns.
@@ -94,6 +95,9 @@ pub enum ServeError {
     /// The context does not offer what was asked ([`Context::set_read_only`] on a context
     /// built without [`ContextBuilder::runtime_read_only`]). An HTTP answer is a `500`.
     Unsupported(String),
+    /// The session method of [`Context::call_fallible`] failed with an error of a known class:
+    /// its problem (code, detail, help). An HTTP answer is that problem with its code's status.
+    Problem(Box<Problem>),
 }
 
 impl fmt::Display for ServeError {
@@ -102,6 +106,7 @@ impl fmt::Display for ServeError {
             Self::Setup(source) => fmt::Display::fmt(source, f),
             Self::Busy(busy) => f.write_str(busy.message()),
             Self::Open(err) => fmt::Display::fmt(err, f),
+            Self::Problem(problem) => f.write_str(problem.detail()),
             Self::Thread(message)
             | Self::Ui(message)
             | Self::Lifecycle(message)
@@ -125,29 +130,44 @@ impl std::error::Error for ServeError {
             | Self::NoMcp(_)
             | Self::Unsupported(_)
             | Self::Busy(_)
+            | Self::Problem(_)
             | Self::Failed(_) => None,
         }
     }
 }
 
 /// The HTTP answer of a runtime failure (the playground API's answers of [`Context::call`] and
-/// [`Context::call_fallible`]): [`ServeError::Busy`] is a `503` (with `Retry-After: 1`),
-/// [`ServeError::Failed`] a `422`, every other failure a `500`; the message is the error's text.
+/// [`Context::call_fallible`]): [`ServeError::Problem`] its problem, [`ServeError::Busy`] code
+/// `6006` `busy` (`503` with `Retry-After: 1`), [`ServeError::Failed`] the generic `3000`
+/// `operation_failed` (`422`), [`ServeError::Open`] the code of the engine error behind it (else
+/// `4000`), every other failure `0001` `internal_error` (`500`); the detail is the error's
+/// text.
 impl From<ServeError> for HttpError {
     fn from(err: ServeError) -> Self {
-        let status = match &err {
-            ServeError::Busy(_) => 503,
-            ServeError::Failed(_) => 422,
+        let code = match &err {
+            ServeError::Problem(problem) => return HttpError::from((**problem).clone()),
+            ServeError::Busy(_) => codes::BUSY,
+            ServeError::Failed(text) => return HttpError::from(Problem::from(text.as_str())),
+            ServeError::Open(open) => open
+                .persist_error()
+                .map(|err| ProblemCode::of_engine(err.code()))
+                .unwrap_or(codes::PERSISTENCE_FAILED),
             ServeError::Setup(_)
             | ServeError::Thread(_)
             | ServeError::Ui(_)
             | ServeError::Lifecycle(_)
             | ServeError::Session(_)
             | ServeError::NoMcp(_)
-            | ServeError::Unsupported(_)
-            | ServeError::Open(_) => 500,
+            | ServeError::Unsupported(_) => codes::INTERNAL_ERROR,
         };
-        HttpError(status, err.to_string())
+        HttpError::coded(code, err.to_string())
+    }
+}
+
+/// A session error with its class (`graphersal_session::problem`).
+impl From<graphersal_session::error::SessionError> for HttpError {
+    fn from(err: graphersal_session::error::SessionError) -> Self {
+        HttpError::from(Problem::from(err))
     }
 }
 
@@ -1142,7 +1162,7 @@ impl Context {
     /// running on the others at that moment are not awaited either.
     ///
     /// `Err`: [`ServeError::Unsupported`] on a context built without the toggle,
-    /// [`ServeError::Failed`] when the graph refuses the hook (a storage without commit hooks;
+    /// [`ServeError::Problem`] when the graph refuses the hook (a storage without commit hooks;
     /// read-only stays as it was), the errors of [`Context::call`].
     pub fn set_read_only(&self, read_only: bool) -> Result<(), ServeError> {
         let Some(toggle) = &self.read_only_toggle else {
@@ -1194,11 +1214,11 @@ impl Context {
         Ok(())
     }
 
-    /// The `409` of a write on a request the host marked read-only
-    /// ([`Request::mark_read_only`]).
+    /// The `403` (code `2010` `read_only_request`) of a write on a request the host marked
+    /// read-only ([`Request::mark_read_only`]): the request's access, not the database's mode.
     pub(crate) fn request_read_only_refusal() -> HttpError {
-        HttpError(
-            409,
+        HttpError::coded(
+            codes::READ_ONLY_REQUEST,
             format!(
                 "{}. {}",
                 crate::read_only::READ_ONLY_HEADLINE,
@@ -1207,13 +1227,14 @@ impl Context {
         )
     }
 
-    /// The `409` of the runtime read-only toggle: its headline and help text.
+    /// The `409` (code `7003` `read_only`) of the runtime read-only toggle: its headline and
+    /// help text.
     pub(crate) fn read_only_refusal(&self) -> HttpError {
         let text = match &self.read_only_toggle {
             Some(toggle) => toggle.refusal(),
             None => crate::read_only::READ_ONLY_HEADLINE.to_string(),
         };
-        HttpError(409, text)
+        HttpError::coded(codes::READ_ONLY, text)
     }
 
     /// Whether the runtime read-only toggle is on (the job ticker pauses, the MCP status says
@@ -1330,7 +1351,7 @@ impl Context {
                     mount: self.mount_path.clone(),
                 },
             )
-            .map_err(|err| HttpError(500, err.to_string()))
+            .map_err(|err| HttpError::coded(codes::INTERNAL_ERROR, err.to_string()))
     }
 
     /// Runs `job` on the session thread and waits for its answer. A job that changes the
@@ -1517,14 +1538,16 @@ impl Context {
         }
     }
 
-    /// A session method that fails with a diagnostic ([`Context::call`]): the failure is
-    /// [`ServeError::Failed`] with the diagnostic's text, an HTTP `422` answer.
-    pub fn call_fallible<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
+    /// A session method that fails ([`Context::call`]): the failure is [`ServeError::Problem`],
+    /// the error with its class (a `SessionError` or `StoreError` its code, a plain diagnostic
+    /// text the generic `3000` `operation_failed`, a `422` answer), so the HTTP answer keeps the
+    /// error's code and status.
+    pub fn call_fallible<T: Send + 'static, E: Into<Problem> + Send + 'static>(
         &self,
         job: impl FnOnce(&mut Session) -> Result<T, E> + Send + 'static,
     ) -> Result<T, ServeError> {
         self.call(job)?
-            .map_err(|message| ServeError::Failed(message.to_string()))
+            .map_err(|err| ServeError::Problem(Box::new(err.into())))
     }
 
     /// How many scheduled-job runs this context handed to its job workers are running or

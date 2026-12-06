@@ -229,7 +229,7 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
     ] {
         let answer = handle(&context, post(url, body));
         assert_eq!(answer.status(), 409, "{url}: {}", text(&answer));
-        assert_eq!(body_json(&answer)["error"], refusal(), "{url}");
+        assert_eq!(body_json(&answer)["detail"], refusal(), "{url}");
     }
     // Reads, views and verify stay allowed; nothing changed.
     assert_eq!(vertices(&context), 6);
@@ -363,14 +363,14 @@ fn a_context_built_read_only_refuses_from_its_first_job_with_the_hosts_help() {
     let answer = handle(&context, post("/api/jobs/define", br#"{"name": "x"}"#));
     assert_eq!(answer.status(), 409);
     assert_eq!(
-        body_json(&answer)["error"],
+        body_json(&answer)["detail"],
         format!("{READ_ONLY_HEADLINE}. {help}")
     );
     // Save to file keeps its own refusal.
     let save = handle(&context, post("/api/save", b"{}"));
     assert_eq!(save.status(), 409);
     assert_eq!(
-        body_json(&save)["error"],
+        body_json(&save)["detail"],
         "the graph is served read-only: nothing is saved"
     );
     context.set_read_only(false).expect("read-only turns off");

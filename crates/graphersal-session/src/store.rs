@@ -42,23 +42,39 @@ const MAX_SAMPLES: usize = 5;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct StoreError {
-    /// The status.
+    /// The status (the HTTP status of [`Self::code`] in the code table, `crate::problem`).
     pub status: u16,
     /// The message (with its help).
     pub message: String,
     /// Structured fields a front end acts on, beside the message (an object; the dev server
-    /// merges its keys into the error answer): for a Compact that would make marks
+    /// answers them as the problem's `details`): for a Compact that would make marks
     /// unreachable, `{"marksUnreachable": [...]}`. `None` for most errors.
     pub data: Option<Value>,
+    /// The error's class (the problem code of the HTTP answer).
+    pub code: graphersal::error::ErrorCode,
 }
 
 impl StoreError {
-    /// An error of `status` with `message` and no structured fields.
+    /// An error of `code` with `message` and no structured fields; its status is the code's.
+    pub fn coded(code: graphersal::error::ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            status: crate::problem::ProblemCode::of_engine(code).status(),
+            message: message.into(),
+            data: None,
+            code,
+        }
+    }
+
+    /// An error of `status` with `message` and no structured fields: the generic code of the
+    /// status (`crate::problem::ProblemCode::for_status`).
     pub fn new(status: u16, message: impl Into<String>) -> Self {
         Self {
             status,
             message: message.into(),
             data: None,
+            code: graphersal::error::ErrorCode::new(
+                crate::problem::ProblemCode::for_status(status).code(),
+            ),
         }
     }
 
@@ -68,40 +84,25 @@ impl StoreError {
         self
     }
 
-    /// A malformed request (400).
+    /// A malformed request (400, `invalid_request`).
     pub fn bad_request(message: impl Into<String>) -> Self {
-        Self {
-            status: 400,
-            message: message.into(),
-            data: None,
-        }
+        Self::coded(graphersal::error::ErrorCode::INVALID_REQUEST, message)
     }
 
-    /// Not possible in this state (409).
+    /// Not possible in this state (409, `state_conflict`).
     pub fn conflict(message: impl Into<String>) -> Self {
-        Self {
-            status: 409,
-            message: message.into(),
-            data: None,
-        }
+        Self::coded(graphersal::error::ErrorCode::STATE_CONFLICT, message)
     }
 
-    /// The store refused the operation (422), with the error's diagnostic.
+    /// The store refused the operation, with the error's diagnostic: the code (and status) of
+    /// the error ([`PersistError::code`]).
     pub fn refused(err: PersistError) -> Self {
-        Self {
-            status: 422,
-            message: graphersal::error::format_diagnostic(&err),
-            data: None,
-        }
+        Self::coded(err.code(), graphersal::error::format_diagnostic(&err))
     }
 
-    /// An internal failure (500).
+    /// An internal failure (500, `internal_error`).
     pub fn internal(message: impl Into<String>) -> Self {
-        Self {
-            status: 500,
-            message: message.into(),
-            data: None,
-        }
+        Self::coded(graphersal::error::ErrorCode::INTERNAL_ERROR, message)
     }
 }
 
@@ -113,30 +114,29 @@ impl std::fmt::Display for StoreError {
 
 impl std::error::Error for StoreError {}
 
-/// A store refusal (422).
+/// A store refusal ([`StoreError::refused`]).
 impl From<PersistError> for StoreError {
     fn from(err: PersistError) -> Self {
         StoreError::refused(err)
     }
 }
 
-/// A graph that refused the read or write (a view the thread may not have): 409.
+/// A graph that refused the read or write (a view the thread may not have): its code
+/// ([`graphersal::error::GraphError::code`]).
 impl From<graphersal::error::GraphError> for StoreError {
     fn from(err: graphersal::error::GraphError) -> Self {
-        StoreError::conflict(err.to_string())
+        StoreError::coded(err.code(), err.to_string())
     }
 }
 
-/// A session error with its status: a graph refusal 409, a malformed request 400, a store or
-/// engine refusal 422.
+/// A session error with its code ([`crate::error::SessionError::code`]).
 impl From<crate::error::SessionError> for StoreError {
     fn from(err: crate::error::SessionError) -> Self {
         use crate::error::SessionError;
         match err {
             SessionError::Graph(err) => StoreError::from(*err),
             SessionError::Persist(err) => StoreError::refused(*err),
-            SessionError::Invalid(text) => StoreError::bad_request(text),
-            other => StoreError::new(422, other.to_string()),
+            other => StoreError::coded(other.code(), other.to_string()),
         }
     }
 }
@@ -552,17 +552,16 @@ impl Session {
         let info = store
             .export_packed_with(commit, &mut bytes as &mut dyn std::io::Write, models)
             .map_err(|err| {
-                let status = match &err {
+                match &err {
                     // Only a snapshot that is not there is "not found".
                     PersistError::Store {
                         cause: StoreFailure::NoSnapshot,
                         ..
-                    } => 404,
-                    PersistError::Io { .. } => 500,
-                    // Damage, a missing or damaged blob or model, the memory ceiling, ...
-                    _ => return StoreError::refused(err),
-                };
-                StoreError::new(status, graphersal::error::format_diagnostic(&err))
+                    } => StoreError::new(404, graphersal::error::format_diagnostic(&err)),
+                    // A failed read, damage, a missing or damaged blob or model, the memory
+                    // ceiling, ...: the error's code.
+                    _ => StoreError::refused(err),
+                }
             })?;
         Ok((bytes, info.commit_seq))
     }
@@ -625,7 +624,8 @@ impl Session {
                          the live graph (Store menu: Back to the live graph) and run the write \
                          there, or {fork}."
                     ),
-                ),
+                )
+                .with_code(graphersal::error::ErrorCode::READ_ONLY),
             }))
             .map_err(|err| StoreError::internal(err.to_string()))?;
         let graph = self.load_shared(graph, &label, "store-view")?;
@@ -844,11 +844,8 @@ impl Session {
             let advice = store.compaction_advice().map_err(StoreError::refused)?;
             let lost = advice.prune.marks_unreachable;
             if !lost.is_empty() {
-                return Err(StoreError {
-                    status: 409,
-                    message: marks_unreachable_refusal(&lost),
-                    data: Some(json!({ "marksUnreachable": lost })),
-                });
+                return Err(StoreError::conflict(marks_unreachable_refusal(&lost))
+                    .with_data(json!({ "marksUnreachable": lost })));
             }
         }
         let report = store.compact().map_err(StoreError::refused)?;
@@ -2201,7 +2198,9 @@ mod tests {
             {
                 continue;
             }
-            assert_eq!(err.status, 422);
+            // A failed reload is a persistence failure: 500, code 4000 (stage A of the API fix).
+            assert_eq!(err.status, 500);
+            assert_eq!(err.code, graphersal::error::ErrorCode::PERSISTENCE_FAILED);
             assert!(
                 err.message.contains("the graph in memory was emptied"),
                 "{}",

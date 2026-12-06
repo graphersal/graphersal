@@ -51,10 +51,10 @@ impl CommitHook for ReadOnlyGate {
 
     fn before_commit(&mut self, _: &ChangeSet) -> Result<(), HookError> {
         if self.on.load(Ordering::SeqCst) {
-            return Err(Box::new(HookRefusal::new(
-                READ_ONLY_HEADLINE,
-                self.help.to_string(),
-            )));
+            return Err(Box::new(
+                HookRefusal::new(READ_ONLY_HEADLINE, self.help.to_string())
+                    .with_code(graphersal::error::ErrorCode::READ_ONLY),
+            ));
         }
         Ok(())
     }

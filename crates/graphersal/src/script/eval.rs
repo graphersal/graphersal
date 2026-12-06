@@ -422,29 +422,34 @@ pub fn map_eval_error(
 ) -> Box<rhai::EvalAltResult> {
     use super::register::display_type_names_in as names;
     if let Some(limit) = resource_limit_from_rhai(&err, limits) {
-        return Box::new(EvalAltResult::ErrorRuntime(
-            Dynamic::from(crate::error::format_diagnostic(&limit)),
+        return super::dynamic::coded_runtime_error(
+            crate::error::format_diagnostic(&limit),
+            limit.code(),
             err.position(),
-        ));
+        );
     }
     Box::new(match *err {
         EvalAltResult::ErrorFunctionNotFound(signature, position) => {
             let signature = names(&signature);
             if let Some(help) = super::removed::removed_function_help(&signature) {
-                return Box::new(EvalAltResult::ErrorRuntime(
-                    Dynamic::from(format!("Function not found: {signature}\nHelp: {help}")),
+                return super::dynamic::coded_runtime_error(
+                    format!("Function not found: {signature}\nHelp: {help}"),
+                    crate::error::ErrorCode::UNKNOWN_FUNCTION,
                     position,
-                ));
+                );
             }
             match snake_case_twin(&signature) {
-                Some(snake) => EvalAltResult::ErrorRuntime(
-                    Dynamic::from(format!(
-                        "Function not found: {signature}\nHelp: Graphersal's own functions are \
-                         spelled in snake_case only since 0.3.0 (both spellings are kept for \
-                         TinkerPop's steps alone): write `{snake}(..)`."
-                    )),
-                    position,
-                ),
+                Some(snake) => {
+                    return super::dynamic::coded_runtime_error(
+                        format!(
+                            "Function not found: {signature}\nHelp: Graphersal's own functions \
+                             are spelled in snake_case only since 0.3.0 (both spellings are kept \
+                             for TinkerPop's steps alone): write `{snake}(..)`."
+                        ),
+                        crate::error::ErrorCode::UNKNOWN_FUNCTION,
+                        position,
+                    );
+                }
                 None => EvalAltResult::ErrorFunctionNotFound(signature, position),
             }
         }
@@ -470,6 +475,57 @@ pub fn map_eval_error(
         }
         other => other,
     })
+}
+
+/// The [`ErrorCode`](crate::error::ErrorCode) of a script evaluation error, the class a host
+/// answers it with (the HTTP API's problem code) without reading its text:
+///
+/// - an engine error (a failed traversal, a refused parameter, a limit mapped by
+///   [`map_eval_error`]) is a runtime error whose string payload carries its code as the
+///   [`Dynamic`]'s tag: that code; a script's `catch` still sees the plain string;
+/// - Rhai's own errors by kind: a parse error is
+///   [`SYNTAX_ERROR`](crate::error::ErrorCode::SYNTAX_ERROR), an unknown function
+///   [`UNKNOWN_FUNCTION`](crate::error::ErrorCode::UNKNOWN_FUNCTION), a Rhai limit
+///   [`SCRIPT_LIMIT`](crate::error::ErrorCode::SCRIPT_LIMIT), a run the host terminated
+///   (`on_progress`) without a tag [`CANCELLED`](crate::error::ErrorCode::CANCELLED), a type
+///   mismatch [`TYPE_ERROR`](crate::error::ErrorCode::TYPE_ERROR), arithmetic
+///   [`ARITHMETIC_ERROR`](crate::error::ErrorCode::ARITHMETIC_ERROR), an index out of bounds
+///   [`INVALID_VALUE`](crate::error::ErrorCode::INVALID_VALUE);
+/// - anything else (an untagged `throw`, a script's own runtime error) is
+///   [`SCRIPT_ERROR`](crate::error::ErrorCode::SCRIPT_ERROR).
+///
+/// A host that terminates runs itself tags the value its `on_progress` callback returns
+/// ([`Dynamic::set_tag`] with the code's number) to name a timeout or a cancellation.
+pub fn error_code_of(err: &EvalAltResult) -> crate::error::ErrorCode {
+    use crate::error::ErrorCode;
+    let tagged = |value: &Dynamic| {
+        u16::try_from(value.tag())
+            .ok()
+            .filter(|&code| code > 0)
+            .map(ErrorCode::new)
+    };
+    match err {
+        EvalAltResult::ErrorInFunctionCall(_, _, inner, _)
+        | EvalAltResult::ErrorInModule(_, inner, _) => error_code_of(inner),
+        EvalAltResult::ErrorRuntime(value, _) => tagged(value).unwrap_or(ErrorCode::SCRIPT_ERROR),
+        EvalAltResult::ErrorTerminated(value, _) => tagged(value).unwrap_or(ErrorCode::CANCELLED),
+        EvalAltResult::ErrorParsing(..) => ErrorCode::SYNTAX_ERROR,
+        EvalAltResult::ErrorFunctionNotFound(..) => ErrorCode::UNKNOWN_FUNCTION,
+        EvalAltResult::ErrorTooManyOperations(_)
+        | EvalAltResult::ErrorStackOverflow(_)
+        | EvalAltResult::ErrorDataTooLarge(..)
+        | EvalAltResult::ErrorTooManyVariables(_)
+        | EvalAltResult::ErrorTooManyModules(_) => ErrorCode::SCRIPT_LIMIT,
+        EvalAltResult::ErrorMismatchDataType(..)
+        | EvalAltResult::ErrorMismatchOutputType(..)
+        | EvalAltResult::ErrorIndexingType(..)
+        | EvalAltResult::ErrorFor(..) => ErrorCode::TYPE_ERROR,
+        EvalAltResult::ErrorArithmetic(..) => ErrorCode::ARITHMETIC_ERROR,
+        EvalAltResult::ErrorArrayBounds(..)
+        | EvalAltResult::ErrorStringBounds(..)
+        | EvalAltResult::ErrorBitFieldBounds(..) => ErrorCode::INVALID_VALUE,
+        _ => ErrorCode::SCRIPT_ERROR,
+    }
 }
 
 /// What a script gets instead of Rhai's "Data race detected": a closure using a variable (in
@@ -1105,15 +1161,15 @@ fn validate_positional_indices(
 
 /// Wraps a parameter binding failure into a script runtime error carrying the full diagnostic.
 fn param_error(parameter: &str, message: String) -> Box<rhai::EvalAltResult> {
-    Box::new(rhai::EvalAltResult::ErrorRuntime(
-        Dynamic::from(crate::error::format_diagnostic(
-            &crate::error::ScriptError::InvalidParameter {
-                parameter: parameter.to_string(),
-                message,
-            },
-        )),
+    let err = crate::error::ScriptError::InvalidParameter {
+        parameter: parameter.to_string(),
+        message,
+    };
+    super::dynamic::coded_runtime_error(
+        crate::error::format_diagnostic(&err),
+        err.code(),
         rhai::Position::NONE,
-    ))
+    )
 }
 
 /// Scope variable name a positional placeholder is bound under.

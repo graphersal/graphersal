@@ -131,7 +131,7 @@ fn a_graph_resolver_serves_two_graphs() {
     assert_eq!(count("b"), 1);
     let unknown = server.handle(get("/api/info").with_header("X-Graph", "c"));
     assert_eq!(unknown.status(), 404);
-    assert_eq!(body_json(&unknown)["error"], "unknown graph c");
+    assert_eq!(body_json(&unknown)["detail"], "unknown graph c");
 }
 
 /// Records every run's start (with its handle) and end.
@@ -270,7 +270,7 @@ fn a_request_filter_refuses_requests_and_attaches_an_identity() {
     server.ready(context).expect("ready once");
     let refused = server.handle(get("/api/info"));
     assert_eq!(refused.status(), 401);
-    assert_eq!(body_json(&refused)["error"], "a token is needed");
+    assert_eq!(body_json(&refused)["detail"], "a token is needed");
     // The checks run before the filter: a foreign Host is a 403 even with the token.
     let foreign = server.handle(
         Request::new(Method::Get, "/api/info", Cursor::new(&b""[..]))
@@ -328,7 +328,7 @@ fn the_host_checks_run_even_with_a_filter_that_accepts_everything() {
     );
     assert_eq!(foreign.status(), 403);
     assert!(
-        body_json(&foreign)["error"]
+        body_json(&foreign)["detail"]
             .as_str()
             .unwrap()
             .starts_with("unknown Host"),
@@ -381,7 +381,7 @@ fn extra_routes_answer_the_endpoints_the_core_does_not_know() {
     let unknown = server.handle(get("/api/goodbye"));
     assert_eq!(unknown.status(), 404);
     assert_eq!(
-        body_json(&unknown)["error"],
+        body_json(&unknown)["detail"],
         "unknown endpoint /api/goodbye"
     );
 }
@@ -434,17 +434,19 @@ fn the_lifecycle_answers_probes_and_503s_and_tells_the_hooks() {
     let wrong = server.handle(bare(Method::Post, "/readyz"));
     assert_eq!(wrong.status(), 405);
     assert_eq!(
-        body_json(&wrong)["error"],
+        body_json(&wrong)["detail"],
         "method POST is not allowed on /readyz"
     );
     assert!(server.probe(&Method::Get, "/api/info").is_none());
     let early = server.handle(get("/api/info"));
     assert_eq!(early.status(), 503);
     assert_eq!(
-        body_json(&early)["error"],
+        body_json(&early)["detail"],
         "the server is still loading its graph; GET /readyz answers 200 when it serves queries"
     );
-    assert!(!has_header(&early, "Retry-After"));
+    // Loading is retryable: code 7002 with `Retry-After` (stage A of the API fix).
+    assert_eq!(body_json(&early)["code"], 7002);
+    assert!(has_header(&early, "Retry-After"));
     // Probes and 503s are no activity.
     assert_eq!(counts.activity.load(Ordering::SeqCst), 0);
 
@@ -486,8 +488,10 @@ fn the_lifecycle_answers_probes_and_503s_and_tells_the_hooks() {
     assert_eq!(server.handle(bare(Method::Get, "/healthz")).status(), 200);
     let refused = server.handle(get("/api/info"));
     assert_eq!(refused.status(), 503);
-    assert_eq!(body_json(&refused)["error"], "the server is stopping");
-    assert!(!has_header(&refused, "Retry-After"));
+    assert_eq!(body_json(&refused)["detail"], "the server is stopping");
+    // Stopping is retryable: code 7004 with `Retry-After` (stage A of the API fix).
+    assert_eq!(body_json(&refused)["code"], 7004);
+    assert!(has_header(&refused, "Retry-After"));
     assert_eq!(counts.activity.load(Ordering::SeqCst), 4);
 }
 
@@ -501,7 +505,7 @@ fn a_stop_while_loading_answers_readyz_stopping_and_the_api_still_loading() {
     let api = server.handle(get("/api/info"));
     assert_eq!(api.status(), 503);
     assert!(
-        body_json(&api)["error"]
+        body_json(&api)["detail"]
             .as_str()
             .unwrap()
             .contains("still loading")
@@ -596,7 +600,7 @@ fn a_host_queue_is_the_executor_policy() {
     assert_eq!(info["memoryTracked"], true);
     let jobs = server.handle(post("/api/jobs/run", br#"{"name": "checkpoint"}"#));
     assert_eq!(jobs.status(), 409);
-    assert_eq!(body_json(&jobs)["error"], "no scheduled jobs on this host");
+    assert_eq!(body_json(&jobs)["detail"], "no scheduled jobs on this host");
 
     // The defaults: one session thread (no `serving`, no memory tracking claimed), and a host
     // queue without its own text refuses scheduled jobs with the core's.
@@ -607,7 +611,7 @@ fn a_host_queue_is_the_executor_policy() {
     let quiet = Context::builder(Runner::Queue(Arc::new(Quiet)), check()).build();
     let refused = crate::handle(&quiet, post("/api/jobs/drop", br#"{"name": "x"}"#));
     assert_eq!(refused.status(), 409);
-    assert_eq!(body_json(&refused)["error"], SCHEDULED_JOBS_REFUSAL);
+    assert_eq!(body_json(&refused)["detail"], SCHEDULED_JOBS_REFUSAL);
 }
 
 #[cfg(feature = "mcp")]
@@ -1116,13 +1120,21 @@ fn the_runtime_errors_of_call_answer_the_http_status_of_before() {
     let refusal = busy.message().to_string();
     assert_eq!(err.to_string(), refusal);
     assert_eq!(HttpError::from(err), HttpError::new(503, refusal));
-    // A session method's diagnostic: `Failed`, a 422.
+    // A session method's diagnostic: `Problem` of the generic `operation_failed`, a 422.
     let context = Context::builder(session_on("modern"), check()).build();
     let err = context
         .call_fallible(|_| Err::<(), _>("no such thing"))
         .expect_err("the method fails");
-    assert!(matches!(err, crate::ServeError::Failed(_)), "{err:?}");
+    assert!(matches!(err, crate::ServeError::Problem(_)), "{err:?}");
     assert_eq!(HttpError::from(err), HttpError::new(422, "no such thing"));
+    // A session error keeps its class: an invalid request is a 400 (code 1000).
+    let err = context
+        .call_fallible(|_| {
+            Err::<(), _>(graphersal_session::error::SessionError::invalid("bad spec"))
+        })
+        .expect_err("the method fails");
+    let http = HttpError::from(err);
+    assert_eq!((http.status(), http.problem().code().code()), (400, 1000));
     // A session that is not running: `Session`, a 500 with the text of before.
     let (jobs, queue) = channel::<Job>();
     drop(queue);

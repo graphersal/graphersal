@@ -40,6 +40,7 @@ pub type HookError = Box<dyn std::error::Error + Send + Sync + 'static>;
 pub struct HookRefusal {
     message: String,
     help: String,
+    code: Option<crate::error::ErrorCode>,
 }
 
 impl HookRefusal {
@@ -48,7 +49,23 @@ impl HookRefusal {
         HookRefusal {
             message: message.into(),
             help: help.into(),
+            code: None,
         }
+    }
+
+    /// The refusal with the [`ErrorCode`](crate::error::ErrorCode) its veto has (a read-only
+    /// gate: [`ErrorCode::READ_ONLY`](crate::error::ErrorCode::READ_ONLY)), the code of the
+    /// [`GraphError::CommitRejected`](crate::error::GraphError::CommitRejected) it causes;
+    /// without one that error is
+    /// [`ErrorCode::COMMIT_REJECTED`](crate::error::ErrorCode::COMMIT_REJECTED).
+    pub fn with_code(mut self, code: crate::error::ErrorCode) -> Self {
+        self.code = Some(code);
+        self
+    }
+
+    /// The code given with [`Self::with_code`], if any.
+    pub fn code(&self) -> Option<crate::error::ErrorCode> {
+        self.code
     }
 
     /// Why the commit is refused.

@@ -56,15 +56,17 @@ fn body_json(response: &Response) -> Value {
     serde_json::from_slice(response.body()).expect("a JSON answer")
 }
 
-/// The `409` text of a write on a marked request.
+/// The text of a write on a marked request.
 fn refusal() -> String {
     format!("{READ_ONLY_HEADLINE}. {READ_ONLY_REQUEST_HELP}")
 }
 
-/// Asserts the read-only refusal of a marked request.
+/// Asserts the read-only refusal of a marked request: `403`, code `2010` `read_only_request`
+/// (a read grant is the request's access, not the database's mode, which is `409` `7003`).
 fn assert_refused(answer: &Response, what: &str) {
-    assert_eq!(answer.status(), 409, "{what}: {}", text(answer));
-    assert_eq!(body_json(answer)["error"], refusal(), "{what}");
+    assert_eq!(answer.status(), 403, "{what}: {}", text(answer));
+    assert_eq!(body_json(answer)["code"], 2010, "{what}");
+    assert_eq!(body_json(answer)["detail"], refusal(), "{what}");
 }
 
 /// Asserts that a route answered (not the read-only refusal).

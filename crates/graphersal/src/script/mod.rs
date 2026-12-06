@@ -100,7 +100,7 @@ pub use engine::{
     engine, engine_with_ceilings, engine_with_limits, engine_with_options, registered_step_names,
 };
 pub use eval::{
-    eval, eval_value, eval_value_atomic, eval_value_dry_run, eval_value_with_limits,
+    error_code_of, eval, eval_value, eval_value_atomic, eval_value_dry_run, eval_value_with_limits,
     eval_value_with_params, eval_value_with_positional_params, eval_with_params,
     eval_with_positional_params, graph_scope, graph_scope_with_ceilings, graph_scope_with_options,
     map_eval_error, materialize_traversals, with_traversal_presets,

@@ -685,6 +685,7 @@ fn in_saved_query(err: EvalAltResult, name: &str) -> Box<EvalAltResult> {
         EvalAltResult::ErrorInFunctionCall(function, _, inner, _) if function == name => inner,
         other => Box::new(other),
     };
+    let code = super::error_code_of(&err);
     let (mut text, position) = match *err {
         EvalAltResult::ErrorRuntime(diagnostic, position) if diagnostic.is_string() => {
             (diagnostic.to_string(), position)
@@ -708,10 +709,7 @@ fn in_saved_query(err: EvalAltResult, name: &str) -> Box<EvalAltResult> {
     }
     let at = text.find("\nHelp: ").unwrap_or(text.len());
     add_stack_line(&mut text, at, &line);
-    Box::new(EvalAltResult::ErrorRuntime(
-        Dynamic::from(text),
-        rhai::Position::NONE,
-    ))
+    super::dynamic::coded_runtime_error(text, code, rhai::Position::NONE)
 }
 
 /// Inserts the stack line `line` at `at` (the end of the stack, before `Help:`). A line equal

@@ -38,6 +38,7 @@ use crate::http::{HttpError, Method, Request, Response};
 use crate::runs::RunKind;
 use crate::ui::Ui;
 use crate::{job_workers, mcp, runs};
+use graphersal_session::problem::codes;
 use version::{ApiClass, ApiPath, PathForm};
 
 mod access;
@@ -141,15 +142,11 @@ pub fn handle(context: &Arc<Context>, mut request: Request) -> Response {
     }
 }
 
-/// The answer of a failed request: `{"error": message}`; a `503` (the host's job queue is busy)
-/// also with `Retry-After: 1`, so the client retries.
+/// The answer of a failed request: its problem document ([`Response::problem`]:
+/// `application/problem+json`, the code's status; a `503` also with `Retry-After: 1`, so the
+/// client retries).
 pub(crate) fn error_response(error: HttpError) -> Response {
-    match error {
-        HttpError(503, message) => {
-            Response::json(503, &json!({ "error": message })).with_header("Retry-After", "1")
-        }
-        HttpError(status, message) => Response::json(status, &json!({ "error": message })),
-    }
+    Response::problem(error.problem())
 }
 
 /// Routes a request the checks ([`crate::HostCheck::check`]: DNS rebinding, cross-site
@@ -159,7 +156,10 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
     let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
     let method = request.method().clone();
     if context.allow_list.is_some() && !allow_listed(&method, path) {
-        return Err(HttpError(403, allow_list_refusal(&method, path)));
+        return Err(HttpError::coded(
+            codes::NOT_OFFERED,
+            allow_list_refusal(&method, path),
+        ));
     }
     if path == "/mcp" {
         return mcp::route(context, request);
@@ -167,8 +167,8 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
     if let Some(file) = version::openapi_file_of(path) {
         return match method {
             Method::Get | Method::Head => Ok(Response::json(200, &openapi(file))),
-            _ => Err(HttpError(
-                405,
+            _ => Err(HttpError::coded(
+                codes::METHOD_NOT_ALLOWED,
                 format!("method {method} is not allowed on {path}"),
             )),
         };
@@ -176,13 +176,16 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
     let Some(api_path) = ApiPath::parse(path) else {
         return match method {
             Method::Get | Method::Head => serve_static(&context.ui, path),
-            _ => Err(HttpError(405, "static files are read with GET".into())),
+            _ => Err(HttpError::coded(
+                codes::METHOD_NOT_ALLOWED,
+                "static files are read with GET",
+            )),
         };
     };
     // A public endpoint under `/api/ui/` or a UI endpoint under `/api/v1/`: not served there.
     if let Some(home) = api_path.misplaced() {
-        return Err(HttpError(
-            404,
+        return Err(HttpError::coded(
+            codes::ENDPOINT_MOVED,
             format!("unknown endpoint {path}: it is served at {home}"),
         ));
     }
@@ -206,7 +209,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
                 Some(id) => context.runs.cancel_alias(&key, &id),
                 None => context.runs.cancel_client(&key),
             }
-            .map_err(|err| HttpError(500, err.to_string()))?;
+            .map_err(|err| HttpError::coded(codes::INTERNAL_ERROR, err.to_string()))?;
             Ok(Response::json(200, &json!({ "cancelled": cancelled })))
         }
         // The run administration (`ContextBuilder::admin_runs`, off: 404): every client's runs.
@@ -220,8 +223,8 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         }
         (_, "admin/runs" | "admin/runs/cancel") => {
             admin::check(context, request)?;
-            Err(HttpError(
-                405,
+            Err(HttpError::coded(
+                codes::METHOD_NOT_ALLOWED,
                 format!("method {method} is not allowed on {path}"),
             ))
         }
@@ -229,8 +232,8 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         (
             Method::Post,
             "jobs/define" | "jobs/drop" | "jobs/enable" | "jobs/schedule" | "jobs/run",
-        ) if context.queue().is_some() => Err(HttpError(
-            409,
+        ) if context.queue().is_some() => Err(HttpError::coded(
+            codes::STATE_CONFLICT,
             context
                 .queue()
                 .map(|queue| queue.scheduled_jobs_refusal())
@@ -256,8 +259,9 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
                 .to_string();
             let options: RunOptions = match body.get("options") {
                 None | Some(Value::Null) => RunOptions::default(),
-                Some(options) => serde_json::from_value(options.clone())
-                    .map_err(|err| HttpError::bad_request(format!("invalid options: {err}")))?,
+                Some(options) => serde_json::from_value(options.clone()).map_err(|err| {
+                    HttpError::coded(codes::INVALID_OPTION, format!("invalid options: {err}"))
+                })?,
             };
             let run_id = run_id_of(&body)?;
             let cancel = CancelToken::new();
@@ -318,7 +322,10 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
                     .graph_view(max_nodes, max_edges)
                     .map_err(|err| err.to_string())
             })?;
-            value(serde_json::to_value(view).map_err(|err| HttpError(500, err.to_string()))?)
+            value(
+                serde_json::to_value(view)
+                    .map_err(|err| HttpError::coded(codes::INTERNAL_ERROR, err.to_string()))?,
+            )
         }
         // The Graph panel with a filter and/or degree columns
         // (`graphersal_session::views::GraphViewRequest`); an invalid filter is a 400 naming
@@ -344,8 +351,12 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         (Method::Get, "meta-graph") => value(context.call_fallible(|s| s.meta_graph())?),
         (Method::Get, "element") => {
             let kind = query_text(query, "kind").unwrap_or_default();
-            let id = query_text(query, "id")
-                .ok_or_else(|| HttpError::bad_request("expected ?kind=vertex|edge&id=<id>"))?;
+            let id = query_text(query, "id").ok_or_else(|| {
+                HttpError::coded(
+                    codes::INVALID_QUERY_PARAMETER,
+                    "expected ?kind=vertex|edge&id=<id>",
+                )
+            })?;
             Ok(Response::text(
                 200,
                 context.call_fallible(move |s| s.element(&kind, &id))?,
@@ -356,8 +367,12 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         // any other, recorded in the change feed).
         (Method::Get, "element/edit") => {
             let kind = query_text(query, "kind").unwrap_or_default();
-            let id = query_text(query, "id")
-                .ok_or_else(|| HttpError::bad_request("expected ?kind=vertex|edge&id=<id>"))?;
+            let id = query_text(query, "id").ok_or_else(|| {
+                HttpError::coded(
+                    codes::INVALID_QUERY_PARAMETER,
+                    "expected ?kind=vertex|edge&id=<id>",
+                )
+            })?;
             value(context.call_fallible(move |s| s.element_for_edit(&kind, &id))?)
         }
         (Method::Post, "element/update") => {
@@ -393,7 +408,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             if let Some(root) = context.file_root() {
                 policy = policy.with_file_root(root);
             }
-            value(context.call(move |s| s.define_job_with_authorizer(&body, Arc::new(policy)))?)
+            answer(context.call(move |s| s.define_job_with_authorizer(&body, Arc::new(policy)))?)
         }
         (Method::Post, "jobs/drop") => {
             let name = body_name(&request.json_body()?)?;
@@ -404,7 +419,10 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             let body = request.json_body()?;
             let name = body_name(&body)?;
             let enabled = body["enabled"].as_bool().ok_or_else(|| {
-                HttpError(400, "the body needs \"enabled\": true or false".to_string())
+                HttpError::coded(
+                    codes::INVALID_REQUEST_BODY,
+                    "the body needs \"enabled\": true or false".to_string(),
+                )
             })?;
             value(context.call_fallible(move |s| s.set_job_enabled(&name, enabled))?)
         }
@@ -424,9 +442,12 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             })?;
             let (done, finished) = channel();
             job_workers::start(context, before, run, Some(done));
-            finished
-                .recv()
-                .map_err(|_| HttpError(500, "the session is not running".to_string()))?;
+            finished.recv().map_err(|_| {
+                HttpError::coded(
+                    codes::INTERNAL_ERROR,
+                    "the session is not running".to_string(),
+                )
+            })?;
             value(context.call_fallible(move |s| s.job_entry(&name))?)
         }
         // `?name=<job>&tier=minutes|hours|days` (default minutes): the job's run buckets.
@@ -473,7 +494,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         // in one commit (`{ids: [..], spec}`), with the same spec.
         (Method::Post, "advise") => {
             let body = request.json_body()?;
-            value(context.call(move |s| s.advise(&body))?)
+            answer(context.call(move |s| s.advise(&body))?)
         }
         (Method::Post, "advise/apply") => {
             let body = request.json_body()?;
@@ -487,47 +508,56 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
                             .collect::<Option<Vec<_>>>()
                     })
                     .ok_or_else(|| {
-                        HttpError(400, "\"ids\" is a list of recommendation ids".to_string())
+                        HttpError::coded(
+                            codes::INVALID_REQUEST_BODY,
+                            "\"ids\" is a list of recommendation ids".to_string(),
+                        )
                     })?;
-                return value(context.call(move |s| s.apply_recommendations(&ids, &spec))?);
+                return answer(context.call(move |s| s.apply_recommendations(&ids, &spec))?);
             }
-            let id = body["id"]
-                .as_str()
-                .map(str::to_string)
-                .ok_or_else(|| HttpError(400, "the body needs \"id\" or \"ids\"".to_string()))?;
-            value(context.call(move |s| s.apply_recommendation(&id, &spec))?)
+            let id = body["id"].as_str().map(str::to_string).ok_or_else(|| {
+                HttpError::coded(
+                    codes::INVALID_REQUEST_BODY,
+                    "the body needs \"id\" or \"ids\"".to_string(),
+                )
+            })?;
+            answer(context.call(move |s| s.apply_recommendation(&id, &spec))?)
         }
         // `{id, days?}`: not recommended for `days` (without: for good); `{id}`: listed again.
         (Method::Post, "advise/dismiss") => {
             let body = request.json_body()?;
-            let id = body["id"]
-                .as_str()
-                .map(str::to_string)
-                .ok_or_else(|| HttpError(400, "the body needs \"id\"".to_string()))?;
+            let id = body["id"].as_str().map(str::to_string).ok_or_else(|| {
+                HttpError::coded(
+                    codes::INVALID_REQUEST_BODY,
+                    "the body needs \"id\"".to_string(),
+                )
+            })?;
             let days = body["days"].as_u64();
-            value(context.call(move |s| s.dismiss_recommendation(&id, days))?)
+            answer(context.call(move |s| s.dismiss_recommendation(&id, days))?)
         }
         (Method::Post, "advise/restore") => {
             let body = request.json_body()?;
-            let id = body["id"]
-                .as_str()
-                .map(str::to_string)
-                .ok_or_else(|| HttpError(400, "the body needs \"id\"".to_string()))?;
-            value(context.call(move |s| s.restore_recommendation(&id))?)
+            let id = body["id"].as_str().map(str::to_string).ok_or_else(|| {
+                HttpError::coded(
+                    codes::INVALID_REQUEST_BODY,
+                    "the body needs \"id\"".to_string(),
+                )
+            })?;
+            answer(context.call(move |s| s.restore_recommendation(&id))?)
         }
         // The memory report (`Session::memory_report`): POST a spec, `{}` for a full report.
         (Method::Post, "memory/report") => {
             let body = request.json_body()?;
-            value(context.call(move |s| s.memory_report(&body))?)
+            answer(context.call(move |s| s.memory_report(&body))?)
         }
         // What a layered graph changed against its base (`Session::layer_diff`): POST a spec
         // `{kinds?, labels?, limit?}`, `{}` for the whole diff; an empty diff on another graph.
         (Method::Post, "layer/diff") => {
             let body = request.json_body()?;
-            value(context.call(move |s| s.layer_diff(&body))?)
+            answer(context.call(move |s| s.layer_diff(&body))?)
         }
         // Discards every change of the served layer (`Session::reset_layer`), one commit; no body.
-        (Method::Post, "layer/reset") => value(context.call(|s| s.reset_layer())?),
+        (Method::Post, "layer/reset") => answer(context.call(|s| s.reset_layer())?),
         (Method::Get, "statistics") => value(
             context.with_process_memory(context.call_fallible(|s| s.statistics_with_process())?),
         ),
@@ -546,7 +576,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         }
         (Method::Post, "queries/define") => {
             let body = request.json_body()?;
-            value(context.call(move |s| s.define_query(&body))?)
+            answer(context.call(move |s| s.define_query(&body))?)
         }
         (Method::Post, "queries/drop") => {
             let name = body_name(&request.json_body()?)?;
@@ -594,11 +624,11 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         (Method::Get, "compression") => value(context.call_fallible(|s| s.list_compressions())?),
         (Method::Post, "compression/define") => {
             let body = request.json_body()?;
-            value(context.call(move |s| s.define_compression(&body))?)
+            answer(context.call(move |s| s.define_compression(&body))?)
         }
         (Method::Post, "compression/estimate") => {
             let body = request.json_body()?;
-            value(context.call(move |s| s.estimate_compression(&body))?)
+            answer(context.call(move |s| s.estimate_compression(&body))?)
         }
         (Method::Post, "compression/drop") => {
             let name = body_name(&request.json_body()?)?;
@@ -615,7 +645,12 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
                         .map(|name| name.as_str().map(str::to_string))
                         .collect::<Option<Vec<_>>>()
                 })
-                .ok_or_else(|| HttpError(400, "\"names\" is a list of rule names".to_string()))?;
+                .ok_or_else(|| {
+                    HttpError::coded(
+                        codes::INVALID_REQUEST_BODY,
+                        "\"names\" is a list of rule names".to_string(),
+                    )
+                })?;
             let dropped = context.call_fallible(move |s| s.drop_compressions(&names))?;
             value(json!({ "dropped": dropped }))
         }
@@ -627,7 +662,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         (Method::Get, "indexes") => value(context.call_fallible(|s| s.list_indexes())?),
         (Method::Post, "indexes/create") => {
             let body = request.json_body()?;
-            value(context.call(move |s| s.create_index(&body))?)
+            answer(context.call(move |s| s.create_index(&body))?)
         }
         (Method::Post, "indexes/drop") => {
             let name = body_name(&request.json_body()?)?;
@@ -646,9 +681,10 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
                 None | Some("graphson") => false,
                 Some("graphml") => true,
                 Some(other) => {
-                    return Err(HttpError::bad_request(format!(
-                        "unknown format {other:?}: graphson or graphml"
-                    )));
+                    return Err(HttpError::coded(
+                        codes::INVALID_QUERY_PARAMETER,
+                        format!("unknown format {other:?}: graphson or graphml"),
+                    ));
                 }
             };
             let mut saved = context.call_fallible(move |s| {
@@ -663,14 +699,13 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         }
         (Method::Post, "save") => {
             if context.is_read_only() {
-                return Err(HttpError(
-                    409,
-                    "the graph is served read-only: nothing is saved".into(),
+                return Err(HttpError::coded(
+                    codes::READ_ONLY,
+                    "the graph is served read-only: nothing is saved",
                 ));
             }
             let Some(path) = context.source.clone() else {
-                return Err(HttpError(
-                    409,
+                return Err(HttpError::coded(codes::NOT_SAVEABLE,
                     context.save_refusal.clone().unwrap_or_else(|| {
                         "the graph did not come from a file (--graph <file>): download it with Save graph"
                             .into()
@@ -741,8 +776,8 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             | "indexes"
             | "indexes/create"
             | "indexes/drop",
-        ) => Err(HttpError(
-            405,
+        ) => Err(HttpError::coded(
+            codes::METHOD_NOT_ALLOWED,
             format!("method {method} is not allowed on {path}"),
         )),
         // The host's own endpoints (the CLI's AI Chat `/api/ai/conversations*`), else 404.
@@ -753,7 +788,10 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
                 .route(context, request, endpoint, query, &client)
             {
                 Some(answer) => answer,
-                None => Err(HttpError(404, format!("unknown endpoint {path}"))),
+                None => Err(HttpError::coded(
+                    codes::UNKNOWN_ENDPOINT,
+                    format!("unknown endpoint {path}"),
+                )),
             }
         }
     }
@@ -797,9 +835,10 @@ fn allow_list_refusal(method: &Method, path: &str) -> String {
 fn query_body(request: &mut Request) -> Result<Value, HttpError> {
     let text = request.text_body()?;
     graphersal_session::queries::check_integer_literals(&text)
-        .map_err(|err| HttpError::bad_request(err.to_string()))?;
-    let body: Value = serde_json::from_str(&text)
-        .map_err(|err| HttpError::bad_request(format!("malformed JSON body: {err}")))?;
+        .map_err(|err| HttpError::coded(codes::INVALID_PARAMETER, err.to_string()))?;
+    let body: Value = serde_json::from_str(&text).map_err(|err| {
+        HttpError::coded(codes::MALFORMED_JSON, format!("malformed JSON body: {err}"))
+    })?;
     if !body.is_object() {
         return Err(HttpError::bad_request("the body must be a JSON object"));
     }
@@ -860,10 +899,10 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
         if let Some(allow) = allow_list {
             let offered = s
                 .offers_saved_query(name, &allow.selection)
-                .map_err(|err| HttpError(500, err.to_string()))?;
+                .map_err(HttpError::from)?;
             if !offered {
-                return Err(HttpError(
-                    403,
+                return Err(HttpError::coded(
+                    codes::NOT_OFFERED,
                     format!("the saved query \"{name}\" is not offered by this server"),
                 ));
             }
@@ -939,8 +978,9 @@ fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, Ht
     };
     let options: RunOptions = match body.get("options") {
         None | Some(Value::Null) => RunOptions::default(),
-        Some(options) => serde_json::from_value(options.clone())
-            .map_err(|err| HttpError::bad_request(format!("invalid options: {err}")))?,
+        Some(options) => serde_json::from_value(options.clone()).map_err(|err| {
+            HttpError::coded(codes::INVALID_OPTION, format!("invalid options: {err}"))
+        })?,
     };
     let run_id = run_id_of(&body)?;
     // The call text names the run for the run observer (and refuses a parameter no Rhai
@@ -1013,8 +1053,9 @@ fn run_gremlin(context: &Arc<Context>, request: &mut Request) -> Result<Response
     };
     let options: RunOptions = match body.get("options") {
         None | Some(Value::Null) => RunOptions::default(),
-        Some(options) => serde_json::from_value(options.clone())
-            .map_err(|err| HttpError::bad_request(format!("invalid options: {err}")))?,
+        Some(options) => serde_json::from_value(options.clone()).map_err(|err| {
+            HttpError::coded(codes::INVALID_OPTION, format!("invalid options: {err}"))
+        })?,
     };
     let run_id = run_id_of(&body)?;
     let cancel = CancelToken::new();
@@ -1294,8 +1335,8 @@ fn write_files_atomically(files: &[(PathBuf, Vec<u8>)]) -> Result<(), HttpError>
         });
         if let Err(err) = written {
             cleanup(0);
-            return Err(HttpError(
-                500,
+            return Err(HttpError::coded(
+                codes::INTERNAL_ERROR,
                 format!("cannot write '{}': {err}", path.display()),
             ));
         }
@@ -1303,8 +1344,8 @@ fn write_files_atomically(files: &[(PathBuf, Vec<u8>)]) -> Result<(), HttpError>
     for (index, ((path, _), temp)) in files.iter().zip(&temps).enumerate() {
         if let Err(err) = std::fs::rename(temp, path) {
             cleanup(index);
-            return Err(HttpError(
-                500,
+            return Err(HttpError::coded(
+                codes::INTERNAL_ERROR,
                 format!("cannot write '{}': {err}", path.display()),
             ));
         }
@@ -1336,10 +1377,13 @@ fn run_id_of(body: &Value) -> Result<Option<String>, HttpError> {
         {
             Ok(Some(id.clone()))
         }
-        Some(_) => Err(HttpError::bad_request(format!(
-            "runId must be a string of 1 to {} characters",
-            runs::MAX_ALIAS_CHARS
-        ))),
+        Some(_) => Err(HttpError::coded(
+            codes::INVALID_RUN_ID,
+            format!(
+                "runId must be a string of 1 to {} characters",
+                runs::MAX_ALIAS_CHARS
+            ),
+        )),
     }
 }
 
@@ -1358,8 +1402,9 @@ fn cancel_run_id(request: &mut Request) -> Result<Option<String>, HttpError> {
     if text.trim().is_empty() {
         return Ok(None);
     }
-    let body: Value = serde_json::from_str(&text)
-        .map_err(|err| HttpError::bad_request(format!("malformed JSON body: {err}")))?;
+    let body: Value = serde_json::from_str(&text).map_err(|err| {
+        HttpError::coded(codes::MALFORMED_JSON, format!("malformed JSON body: {err}"))
+    })?;
     if !body.is_object() {
         return Err(HttpError::bad_request("the body must be a JSON object"));
     }
@@ -1394,6 +1439,17 @@ fn query_number(query: &str, key: &str) -> Option<usize> {
     query_value(query, key).and_then(|v| v.parse().ok())
 }
 
+/// The `200` answer of a JSON wire method of the session (`{ok, ...}`), or the problem of
+/// its in-band failure (`{ok: false, error | errors, code?}`,
+/// `graphersal_session::problem::of_failure_answer`): the public endpoints answer every
+/// failure with its status and problem document, field errors as `details.errors`.
+fn answer(body: Value) -> Result<Response, HttpError> {
+    match graphersal_session::problem::of_failure_answer(&body) {
+        Some(problem) => Err(HttpError::from(problem)),
+        None => value(body),
+    }
+}
+
 fn value(body: Value) -> Result<Response, HttpError> {
     Ok(Response::json(200, &body))
 }
@@ -1401,7 +1457,7 @@ fn value(body: Value) -> Result<Response, HttpError> {
 /// A static file of the UI directory. The path is percent-decoded, must not contain `..`, and
 /// must canonicalize to a file inside `root`; a directory serves its `index.html`.
 fn serve_static(ui: &Ui, path: &str) -> Result<Response, HttpError> {
-    let not_found = || HttpError(404, format!("not found: {path}"));
+    let not_found = || HttpError::coded(codes::NOT_FOUND, format!("not found: {path}"));
     let decoded = percent_decode(path).ok_or_else(not_found)?;
     let (bytes, name) = ui
         .read(decoded.trim_start_matches('/'))

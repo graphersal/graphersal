@@ -185,7 +185,7 @@ Each paragraph is a map; the nested file named holds the detail.
 - **System journal** (`persist/CLAUDE.md`): declared operational events (`graphersal::system_journal`), in memory per graph or in a Store's `journal/`; never decides anything, never damage.
 - **Resource limits** (`traversal/CLAUDE.md`, `script/CLAUDE.md`): `ScriptLimits` (SAFE default), administrative traversal options, cancellation via `CancelToken`, an opt-in memory budget. New limits go into `book/src/users_guide/resource_limits.md`.
 - **Permissions** (`graph/CLAUDE.md`, `script/CLAUDE.md`): an `Authorizer` decides `Action` x `Resource` once per execution before the optimizer; everything is allowed by default; `AccessPolicy` is the ready-made policy.
-- **Errors**: `error.rs` defines `TraverserError`, its sub-errors and their `help()` texts. `help()` wording tests live in `tests/all/error_diagnostics_tests.rs` when a query can trigger the error; named-field variants are `#[non_exhaustive]`, so a test building an error by hand lives in `error.rs`'s `#[cfg(test)]` module.
+- **Errors**: `error.rs` defines `TraverserError`, its sub-errors and their `help()` texts; `error/code.rs` their numeric `ErrorCode` (`code()` on every error type, exhaustive; the HTTP table with titles/statuses is graphersal-session's `problem.rs`, a test keeps both in step), carried out of scripts as the Rhai payload's tag (`script::error_code_of`). `help()` wording tests live in `tests/all/error_diagnostics_tests.rs` when a query can trigger the error; named-field variants are `#[non_exhaustive]`, so a test building an error by hand lives in `error.rs`'s `#[cfg(test)]` module.
 
 ## Rules
 

@@ -739,7 +739,7 @@ fn malformed_and_foreign_requests_are_4xx_json() {
         (get(port, "/api/execute"), 405),
         (get(port, "/api/nope"), 404),
         (post(port, "/api/save", ""), 409),
-        (post(port, "/api/schema/set", r#"{"mode": "bogus"}"#), 422),
+        (post(port, "/api/schema/set", r#"{"mode": "bogus"}"#), 400),
         (
             request(port, "GET", "/api/info", None, &["Host: evil.example:80"]),
             403,
@@ -758,7 +758,7 @@ fn malformed_and_foreign_requests_are_4xx_json() {
     for (i, (answer, status)) in cases.iter().enumerate() {
         assert_eq!(answer.status, *status, "case {i}: {}", answer.body);
         assert!(
-            answer.json()["error"].is_string(),
+            answer.json()["detail"].is_string() && answer.json()["code"].is_u64(),
             "case {i}: {}",
             answer.body
         );
@@ -794,7 +794,8 @@ fn schema_view_of_a_given_schema_over_http() {
     // nothing stored
     assert_eq!(get(port, "/api/schema/stored").body, "null");
     let bad = post(port, "/api/schema/view", r#"{"vertices": 1}"#);
-    assert_eq!(bad.status, 422, "{}", bad.body);
+    // An invalid schema document: 400, code 1020.
+    assert_eq!(bad.status, 400, "{}", bad.body);
 }
 
 #[test]
@@ -820,7 +821,7 @@ fn schema_methods_over_http() {
     assert_eq!(frozen.status, 200, "{}", frozen.body);
     assert_eq!(frozen.json()["schemaMode"], "closed");
     let bad = post(port, "/api/schema/set?mode=Closed", &inferred.to_string());
-    assert_eq!(bad.status, 422, "{}", bad.body);
+    assert_eq!(bad.status, 400, "{}", bad.body);
     assert!(bad.body.contains("unknown mode"), "{}", bad.body);
 }
 
@@ -1874,7 +1875,7 @@ fn a_server_on_a_store_directory_keeps_its_writes_across_restarts() {
     let mark = post(port, "/api/store/mark", r#"{"name": "after-ann"}"#).json();
     assert_eq!(mark["mark"]["commitSeq"], 1, "{mark}");
     let dup = post(port, "/api/store/mark", r#"{"name": "after-ann"}"#);
-    assert_eq!(dup.status, 422, "{}", dup.body);
+    assert_eq!(dup.status, 409, "{}", dup.body);
     execute(
         port,
         r#"g.add_v("person").property("name", "bob").to_list()"#,
@@ -1980,7 +1981,9 @@ fn ctrl_c_closes_the_store_cleanly_and_a_damaged_store_is_served_read_only() {
     assert_eq!(r["ok"], false, "{r}");
     assert!(r.to_string().contains("maintenance mode"), "{r}");
     let checkpoint = post(server.port, "/api/store/checkpoint", "{}");
-    assert_eq!(checkpoint.status, 422, "{}", checkpoint.body);
+    // Maintenance mode is store damage: 500, code 4003.
+    assert_eq!(checkpoint.status, 500, "{}", checkpoint.body);
+    assert_eq!(checkpoint.json()["code"], 4003, "{}", checkpoint.body);
     drop(server);
     let _ = std::fs::remove_dir_all(&data);
 }
@@ -2037,7 +2040,9 @@ fn a_backup_directory_is_served_read_only() {
     assert!(r.to_string().contains("is a backup"), "{r}");
     for path in ["/api/store/checkpoint", "/api/store/mark"] {
         let answer = post(server.port, path, r#"{"name": "x"}"#);
-        assert_eq!(answer.status, 422, "{path}: {}", answer.body);
+        // A backup is read-only: 409, code 7003.
+        assert_eq!(answer.status, 409, "{path}: {}", answer.body);
+        assert_eq!(answer.json()["code"], 7003, "{path}: {}", answer.body);
     }
     let view = ok_json(post(
         server.port,
@@ -2147,7 +2152,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     assert_eq!(names(port), serde_json::json!([]));
     assert_eq!(
         post(port, "/api/store/view", r#"{"target": {"mark": "nope"}}"#).status,
-        422
+        409
     );
     assert_eq!(post(port, "/api/store/view", r#"{}"#).status, 400);
     assert_eq!(
@@ -2254,7 +2259,8 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
         400
     );
     assert_eq!(get(port, "/api/store/attic/changes").status, 400);
-    assert_eq!(get(port, "/api/store/attic/changes?id=nope").status, 422);
+    // An unknown attic entry is a state conflict: 409, code 7000.
+    assert_eq!(get(port, "/api/store/attic/changes?id=nope").status, 409);
     let verified = ok_json(post(port, "/api/store/verify", "{}"));
     assert_eq!(verified["verify"]["ok"], true, "{verified}");
 
@@ -2295,7 +2301,8 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
         "/api/store/attic/restore",
         &format!(r#"{{"id": "{id}"}}"#),
     );
-    assert_eq!(refused.status, 422, "{}", refused.body);
+    // The store moved on since the rollback: a state conflict, 409 (code 7000).
+    assert_eq!(refused.status, 409, "{}", refused.body);
     let forked = ok_json(post(
         port,
         "/api/store/attic/fork",
@@ -2324,7 +2331,8 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     assert_eq!(rolled["rollback"]["attic"], Value::Null, "{rolled}");
     assert_eq!(names(port), serde_json::json!([]));
     let nothing = post(port, "/api/store/rollback", r#"{"target": {"commit": 5}}"#);
-    assert_eq!(nothing.status, 422, "{}", nothing.body);
+    // Nothing after the target: a state conflict, 409 (code 7000).
+    assert_eq!(nothing.status, 409, "{}", nothing.body);
     assert_eq!(get(port, "/api/store/rollback").status, 405);
     drop(server);
 
@@ -2386,11 +2394,11 @@ fn compact_answers_409_with_the_marks_it_would_make_unreachable() {
         assert_eq!(refused.status, 409, "{}", refused.body);
         let answer = refused.json();
         assert_eq!(
-            answer["marksUnreachable"],
+            answer["details"]["marksUnreachable"],
             serde_json::json!(["m0", "m1"]),
             "{answer}"
         );
-        let error = answer["error"].as_str().unwrap();
+        let error = answer["detail"].as_str().unwrap();
         assert!(error.contains("\"m0\", \"m1\""), "{error}");
         assert!(error.contains("dropMarks"), "{error}");
     }
@@ -3002,8 +3010,8 @@ fn saved_queries_over_http() {
         "/api/queries/define",
         r#"{"name": "x y", "body": "fn x() {}"}"#,
     );
-    assert_eq!(refused.status, 200);
-    assert_eq!(refused.json()["errors"][0]["field"], "name");
+    assert_eq!(refused.status, 400);
+    assert_eq!(refused.json()["details"]["errors"][0]["field"], "name");
 
     assert_eq!(
         get(port, "/api/queries?folder=people").json()[0]["name"],
@@ -3077,8 +3085,8 @@ fn compression_rules_over_http() {
         "/api/compression/define",
         r#"{"name": "x", "label": "person", "path": "a[0]"}"#,
     );
-    assert_eq!(refused.status, 200);
-    assert_eq!(refused.json()["errors"][0]["field"], "path");
+    assert_eq!(refused.status, 400);
+    assert_eq!(refused.json()["details"]["errors"][0]["field"], "path");
     let listed = get(port, "/api/compression").json();
     assert_eq!(listed[0]["name"], "names");
     assert!(listed[0]["stats"]["compressedValues"].is_u64());
@@ -3131,8 +3139,8 @@ fn property_indexes_over_http() {
         "/api/indexes/create",
         r#"{"label": "person", "key": "age", "name": "ages"}"#,
     );
-    assert_eq!(refused.status, 200);
-    assert_eq!(refused.json()["errors"][0]["field"], "key");
+    assert_eq!(refused.status, 400);
+    assert_eq!(refused.json()["details"]["errors"][0]["field"], "key");
     let listed = get(port, "/api/indexes").json();
     assert_eq!(listed[0]["served"], true, "{listed}");
     assert_eq!(get(port, "/api/graph").json()["propertyIndexes"], 1);
@@ -3259,8 +3267,11 @@ fn property_index_types_over_http_and_mcp() {
         r#"{"label": "person", "key": "name", "type": "hash"}"#,
     )
     .json();
-    assert_eq!(refused["ok"], false, "{refused}");
-    assert_eq!(refused["errors"][0]["field"], "type", "{refused}");
+    assert_eq!(refused["code"], 1040, "{refused}");
+    assert_eq!(
+        refused["details"]["errors"][0]["field"], "type",
+        "{refused}"
+    );
     // A key the schema declares as a vector: an error of the field `key`.
     let set = execute(
         port,
@@ -3274,9 +3285,9 @@ fn property_index_types_over_http_and_mcp() {
         r#"{"label": "doc", "key": "emb"}"#,
     )
     .json();
-    assert_eq!(refused["errors"][0]["field"], "key", "{refused}");
+    assert_eq!(refused["details"]["errors"][0]["field"], "key", "{refused}");
     assert!(
-        refused["errors"][0]["help"]
+        refused["details"]["errors"][0]["help"]
             .as_str()
             .unwrap()
             .contains("nearest()"),
@@ -4364,15 +4375,21 @@ fn hostile_api_and_mcp_requests_get_clean_answers() {
             fatal.push(format!("{what}: status {} {}", answer.status, answer.body));
             continue;
         }
-        let is_json = answer
-            .headers
-            .to_ascii_lowercase()
-            .contains("content-type: application/json");
+        let headers = answer.headers.to_ascii_lowercase();
+        let is_json = headers.contains("content-type: application/json")
+            || headers.contains("content-type: application/problem+json");
         if is_json && serde_json::from_str::<Value>(&answer.body).is_err() {
             fatal.push(format!("{what}: not JSON: {}", answer.body));
         }
-        if answer.status >= 400 && path.starts_with("/api/") && !is_json {
-            fatal.push(format!("{what}: error {} without JSON", answer.status));
+        // Every error answer is a problem document (stage A of the API fix).
+        if answer.status >= 400
+            && path.starts_with("/api/")
+            && !headers.contains("content-type: application/problem+json")
+        {
+            fatal.push(format!(
+                "{what}: error {} without a problem document",
+                answer.status
+            ));
         }
     }
     // The fuzzer reaches the handlers, not only the request checks.
@@ -4495,7 +4512,7 @@ fn backups_over_http_and_damage_found_while_served() {
         "/api/store/backup",
         r#"{"from_memory": true, "dir": "bk1-saved"}"#,
     );
-    assert_eq!(refused.status, 422, "{}", refused.body);
+    assert_eq!(refused.status, 409, "{}", refused.body);
 
     // Damage on disk while served.
     let wal = std::fs::read_dir(data.join("wal"))
@@ -4508,7 +4525,9 @@ fn backups_over_http_and_damage_found_while_served() {
     bytes[at] ^= 0x40;
     std::fs::write(&wal, bytes).unwrap();
     let damaged = post(port, "/api/store/backup", r#"{"dir": "bk1-other"}"#);
-    assert_eq!(damaged.status, 422, "{}", damaged.body);
+    // A backup stopped on damage: 500, code 4008.
+    assert_eq!(damaged.status, 500, "{}", damaged.body);
+    assert_eq!(damaged.json()["code"], 4008, "{}", damaged.body);
     assert!(damaged.body.contains("is damaged"), "{}", damaged.body);
     assert!(damaged.body.contains("store repair"), "{}", damaged.body);
     assert!(!base.join("bk1-other").exists());
@@ -5808,7 +5827,10 @@ fn property_index_transforms_over_http_and_mcp() {
         r#"{"label": "person", "key": "name", "transform": "upper"}"#,
     )
     .json();
-    assert_eq!(refused["errors"][0]["field"], "transform", "{refused}");
+    assert_eq!(
+        refused["details"]["errors"][0]["field"], "transform",
+        "{refused}"
+    );
     let found = execute(
         port,
         r#"g.V().hasLabel("person").has("name", __.to_lower().is("marko")).values("name").toList()"#,
@@ -6184,7 +6206,10 @@ fn a_compression_estimate_over_http_and_mcp_changes_nothing() {
         r#"{"label": "person", "path": "a[0]"}"#,
     )
     .json();
-    assert_eq!(refused["errors"][0]["field"], "path", "{refused}");
+    assert_eq!(
+        refused["details"]["errors"][0]["field"], "path",
+        "{refused}"
+    );
     assert_eq!(get(port, "/api/compression/estimate").status, 405);
 
     let mut mcp = McpClient::connect(port, &[]);
@@ -6867,7 +6892,7 @@ fn workload_history_over_http_and_mcp() {
     let history = report["queries"][0]["history"].as_array().unwrap();
     assert_eq!(history[0]["count"], 1, "{report}");
     let bad = get(port, "/api/workload?history=weeks");
-    assert_eq!(bad.status, 422, "{}", bad.body);
+    assert_eq!(bad.status, 400, "{}", bad.body);
     assert!(bad.body.contains("minutes"), "{}", bad.body);
     let mut mcp = McpClient::connect(port, &[]);
     let (error, text) = mcp.call(
@@ -6922,8 +6947,8 @@ fn scheduled_jobs_over_http() {
         "/api/jobs/define",
         r#"{"name": "x", "schedule": "every day", "action": "checkpoint"}"#,
     );
-    assert_eq!(refused.status, 200);
-    assert_eq!(refused.json()["errors"][0]["field"], "schedule");
+    assert_eq!(refused.status, 400);
+    assert_eq!(refused.json()["details"]["errors"][0]["field"], "schedule");
     let ran = post(port, "/api/jobs/run", r#"{"name": "nightly_backup"}"#).json();
     assert!(ran["last"]["error"].is_null(), "{ran}");
     assert!(backups.join("GRAPH").exists() || backups.read_dir().unwrap().next().is_some());
@@ -7031,11 +7056,11 @@ fn a_running_job_holds_up_no_other_request() {
     // No overlap, and no store operation that would disturb the run.
     let again = post(port, "/api/jobs/run", r#"{"name": "slow_job"}"#);
     assert_eq!(again.status, 422);
-    assert!(again.json()["error"].as_str().unwrap().contains("running"));
+    assert!(again.json()["detail"].as_str().unwrap().contains("running"));
     let checkpoint = post(port, "/api/store/checkpoint", r#"{"name": ""}"#);
     assert_eq!(checkpoint.status, 409);
     assert!(
-        checkpoint.json()["error"]
+        checkpoint.json()["detail"]
             .as_str()
             .unwrap()
             .contains("slow_job")
@@ -7638,7 +7663,9 @@ fn a_read_only_server_refuses_every_write_and_writes_nothing() {
         "{write}"
     );
     let schema = post(port, "/api/schema/set?mode=open", r#"{"mode": "open"}"#);
-    assert_eq!(schema.status, 422, "{}", schema.body);
+    // The database's read-only mode: 409, code 7003.
+    assert_eq!(schema.status, 409, "{}", schema.body);
+    assert_eq!(schema.json()["code"], 7003, "{}", schema.body);
     assert!(schema.body.contains("read-only"), "{}", schema.body);
     let saved = post(
         port,
@@ -7737,7 +7764,7 @@ fn the_journal_endpoint_pages_by_cursor() {
         "{notice}"
     );
     let bad = get(port, "/api/journal?level=loud");
-    assert_eq!(bad.status, 422, "{}", bad.body);
+    assert_eq!(bad.status, 400, "{}", bad.body);
 
     let mut mcp = McpClient::connect(port, &[]);
     let (error, text) = mcp.call("journal", serde_json::json!({"kind": "store.created"}));
@@ -7969,7 +7996,7 @@ fn the_journal_endpoint_answers_the_newest_records_first() {
     expected.reverse();
     assert_eq!(newest_first, expected);
     let bad = get(port, "/api/journal?newest_first=maybe");
-    assert_eq!(bad.status, 422, "{}", bad.body);
+    assert_eq!(bad.status, 400, "{}", bad.body);
 
     let mut mcp = McpClient::connect(port, &[]);
     let (error, text) = mcp.call(
@@ -8270,7 +8297,7 @@ mod read_only_serving {
         let refused = page_execute(port, "c", "1 + 1");
         assert_eq!(refused.status, 503, "{}", refused.body);
         assert_eq!(header(&refused, "Retry-After").as_deref(), Some("1"));
-        assert!(refused.json()["error"].as_str().unwrap().contains("busy"));
+        assert!(refused.json()["detail"].as_str().unwrap().contains("busy"));
         // The health probes never wait.
         assert_eq!(get(port, "/readyz").status, 200);
         assert_eq!(page_cancel(port, "a")["cancelled"], true);

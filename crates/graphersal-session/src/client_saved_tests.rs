@@ -28,7 +28,7 @@ fn via_call_text(
 ) -> Value {
     let script = match query_call_text(name, params) {
         Ok(script) => script,
-        Err(err) => return api_failure(err.to_string()),
+        Err(err) => return api_failure(err.to_string(), err.code()),
     };
     s.run_for_api(&script, &RunOptions::default(), authorizer, cancel, || {
         format!("the saved query \"{name}\" failed")

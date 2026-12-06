@@ -447,12 +447,33 @@ pub(super) fn list_item_to_dynamic(
     }
 }
 
-/// Wraps a traversal failure into a script runtime error carrying the full diagnostic report.
+/// Wraps a traversal failure into a script runtime error carrying the full diagnostic report,
+/// tagged with the error's code (`error_code_of`).
 pub(super) fn script_error(err: crate::error::BoxedTraverserError) -> Box<rhai::EvalAltResult> {
-    Box::new(rhai::EvalAltResult::ErrorRuntime(
-        Dynamic::from(crate::error::format_diagnostic(&err)),
+    coded_runtime_error(
+        crate::error::format_diagnostic(&err),
+        err.code(),
         rhai::Position::NONE,
-    ))
+    )
+}
+
+/// A script runtime error whose payload is the diagnostic `text`, a string as every runtime
+/// error of the engine, tagged with `code` ([`super::error_code_of`] reads it back), so a
+/// script's `catch` sees the same string as before and a host the class of the error.
+pub(crate) fn coded_runtime_error(
+    text: String,
+    code: crate::error::ErrorCode,
+    position: rhai::Position,
+) -> Box<rhai::EvalAltResult> {
+    let mut payload = Dynamic::from(text);
+    payload.set_tag(code_tag(code).into());
+    Box::new(rhai::EvalAltResult::ErrorRuntime(payload, position))
+}
+
+/// The tag a code is carried in: codes end at 9999, within every build's tag type (`i32`, or
+/// `i16` in a 32-bit build of Rhai).
+pub(crate) fn code_tag(code: crate::error::ErrorCode) -> i16 {
+    i16::try_from(code.get()).unwrap_or_default()
 }
 
 /// A compressed string as a script string; out of line so the recursive conversion keeps a

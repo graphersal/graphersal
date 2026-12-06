@@ -515,7 +515,7 @@ pub fn memory_report_request(spec: &Value) -> Result<MemoryReportRequest, Sessio
     }
     request
         .validate()
-        .map_err(|err| graphersal::error::format_diagnostic(&err))?;
+        .map_err(|err| crate::error::diagnostic(&err))?;
     Ok(request)
 }
 

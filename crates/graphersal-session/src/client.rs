@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use graphersal::auth::Authorizer;
 use graphersal::changes::RollbackReason;
+use graphersal::error::ErrorCode;
 use graphersal::exec::CancelToken;
 use graphersal::prelude::*;
 use graphersal::profile::TraversalMetrics;
@@ -98,32 +99,47 @@ pub(crate) fn json_params(
             .iter()
             .map(|(name, value)| Ok((CompactString::new(name), json_value(value, 1)?)))
             .collect(),
-        other => Err(format!(
-            "{what} are a JSON object (parameter name -> value), not {}",
-            match other {
-                Value::Array(_) => "an array",
-                Value::String(_) => "a string",
-                Value::Number(_) => "a number",
-                _ => "a boolean",
-            }
-        )
-        .into()),
+        other => Err(SessionError::coded(
+            ErrorCode::INVALID_PARAMETER,
+            format!(
+                "{what} are a JSON object (parameter name -> value), not {}",
+                match other {
+                    Value::Array(_) => "an array",
+                    Value::String(_) => "a string",
+                    Value::Number(_) => "a number",
+                    _ => "a boolean",
+                }
+            ),
+        )),
     }
 }
 
 /// One parameter value at nesting `depth` (the parameters' object is 0).
 fn json_value(value: &Value, depth: usize) -> Result<ElementProperty, SessionError> {
     if depth > MAX_PARAM_DEPTH {
-        return Err(format!("the arguments nest deeper than {MAX_PARAM_DEPTH} levels").into());
+        return Err(SessionError::coded(
+            ErrorCode::INVALID_PARAMETER,
+            format!("the arguments nest deeper than {MAX_PARAM_DEPTH} levels"),
+        ));
     }
     Ok(match value {
         Value::Null => ElementProperty::Null,
         Value::Bool(b) => ElementProperty::Boolean(*b),
         Value::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
             (Some(int), _, _) => ElementProperty::from(int),
-            (None, Some(_), _) => return Err(wide_integer(&n.to_string()).into()),
+            (None, Some(_), _) => {
+                return Err(SessionError::coded(
+                    ErrorCode::INVALID_PARAMETER,
+                    wide_integer(&n.to_string()),
+                ));
+            }
             (None, None, Some(float)) if float.is_finite() => ElementProperty::from(float),
-            _ => return Err(format!("the number {n} has no Rhai literal").into()),
+            _ => {
+                return Err(SessionError::coded(
+                    ErrorCode::INVALID_PARAMETER,
+                    format!("the number {n} has no Rhai literal"),
+                ));
+            }
         },
         Value::String(text) => ElementProperty::String(CompactString::new(text)),
         Value::Array(items) => ElementProperty::Array(
@@ -134,7 +150,12 @@ fn json_value(value: &Value, depth: usize) -> Result<ElementProperty, SessionErr
         ),
         // A tagged value of the typed encoding (or a malformed one: refused, never a map).
         Value::Object(map) if map.contains_key("@type") => TypedValue::deserialize(value)
-            .map_err(|err| format!("a parameter value is not a typed value: {err}"))?
+            .map_err(|err| {
+                SessionError::coded(
+                    ErrorCode::INVALID_PARAMETER,
+                    format!("a parameter value is not a typed value: {err}"),
+                )
+            })?
             .into_value(),
         Value::Object(map) => {
             // A script's map holds its keys in name order.
@@ -193,7 +214,10 @@ pub fn check_integer_literals(text: &str) -> Result<(), SessionError> {
                 }
                 let literal = &text[start..i];
                 if integer && literal.parse::<i64>().is_err() && literal != "-" {
-                    return Err(wide_integer(literal).into());
+                    return Err(SessionError::coded(
+                        ErrorCode::INVALID_PARAMETER,
+                        wide_integer(literal),
+                    ));
                 }
             }
             _ => i += 1,
@@ -245,8 +269,8 @@ impl Outcome {
         }
     }
 
-    fn failed_with(diagnostic: &str) -> Self {
-        Self::failed(&error_of_diagnostic(diagnostic))
+    fn failed_with(diagnostic: &str, code: ErrorCode) -> Self {
+        Self::failed(&error_of_diagnostic(diagnostic, code))
     }
 }
 
@@ -291,7 +315,7 @@ impl Session {
             Some(answer) => answer,
             // Not reached: only a reader hands a call back.
             None => answer_text(
-                Outcome::failed_with("the call was not run"),
+                Outcome::failed_with("the call was not run", ErrorCode::INTERNAL_ERROR),
                 false,
                 Changes::default(),
                 profile,
@@ -317,7 +341,7 @@ impl Session {
         // Like `execute_with_cancel`: a call cancelled while it waited runs nothing.
         if cancel.is_cancelled() {
             return Some(answer_text(
-                Outcome::failed_with(CANCELLED_DIAGNOSTIC),
+                Outcome::failed_with(CANCELLED_DIAGNOSTIC, ErrorCode::CANCELLED),
                 false,
                 Changes::default(),
                 options.profile,
@@ -379,9 +403,10 @@ impl Session {
         );
         drop(scope_options);
         let refused = |err: GraphError| {
+            let code = err.code();
             let diagnostic = format_diagnostic(&TraverserError::from(err));
             Some(answer_text(
-                Outcome::failed_with(&diagnostic),
+                Outcome::failed_with(&diagnostic, code),
                 false,
                 Changes::default(),
                 options.profile,
@@ -465,7 +490,9 @@ impl Session {
                 if let Err(err) = committed {
                     // A failed commit rolled the unit back itself.
                     changes = Changes::default();
-                    out = Outcome::failed_with(&format_diagnostic(&TraverserError::from(err)));
+                    let code = err.code();
+                    out =
+                        Outcome::failed_with(&format_diagnostic(&TraverserError::from(err)), code);
                 }
             }
             (false, Some(mark)) => {
@@ -491,7 +518,8 @@ impl Session {
             },
         };
         if let Some(err) = read_error {
-            out = Outcome::failed_with(&format_diagnostic(&TraverserError::from(err)));
+            let code = err.code();
+            out = Outcome::failed_with(&format_diagnostic(&TraverserError::from(err)), code);
         }
         Some(answer_text(out, mutated, changes, options.profile))
     }
@@ -558,7 +586,7 @@ impl Session {
                     body,
                     profile: None,
                 },
-                Err(err) => Outcome::failed_with(&format_diagnostic(&err)),
+                Err(err) => Outcome::failed_with(&format_diagnostic(&err), err.code()),
             },
         )
     }
@@ -589,7 +617,7 @@ impl Session {
                 if let Err(err) =
                     graphersal::script::write_value_json(listing, ValueEncoding::Typed, &mut body)
                 {
-                    return Outcome::failed_with(&format_diagnostic(&err));
+                    return Outcome::failed_with(&format_diagnostic(&err), err.code());
                 }
                 body.push('}');
             }
@@ -601,7 +629,12 @@ impl Session {
         }
         let mut execution: Value = match serde_json::from_str(classified.execution()) {
             Ok(execution) => execution,
-            Err(err) => return Outcome::failed_with(&format!("malformed engine answer: {err}")),
+            Err(err) => {
+                return Outcome::failed_with(
+                    &format!("malformed engine answer: {err}"),
+                    ErrorCode::INTERNAL_ERROR,
+                );
+            }
         };
         let profile = match execution.get("profile") {
             None | Some(Value::Null) => None,
@@ -618,7 +651,11 @@ impl Session {
         } else {
             let error = match execution.get("error") {
                 Some(error) if error.is_object() => error.to_string(),
-                _ => serde_json::json!({ "message": failed() }).to_string(),
+                _ => serde_json::json!({
+                    "message": failed(),
+                    "code": ErrorCode::OPERATION_FAILED.get(),
+                })
+                .to_string(),
             };
             Outcome::Failed { error, profile }
         }
@@ -630,9 +667,10 @@ impl Session {
 fn execution_outcome(mut exec: ScriptExecution, failed: impl FnOnce() -> String) -> Outcome {
     let profile = exec.profile_json();
     if !exec.is_ok() {
-        let error = exec
-            .error_json()
-            .unwrap_or_else(|| serde_json::json!({ "message": failed() }).to_string());
+        let error = exec.error_json().unwrap_or_else(|| {
+            serde_json::json!({ "message": failed(), "code": ErrorCode::OPERATION_FAILED.get() })
+                .to_string()
+        });
         return Outcome::Failed { error, profile };
     }
     let mut body = String::from("{\"ok\":true,\"results\":");
@@ -640,7 +678,7 @@ fn execution_outcome(mut exec: ScriptExecution, failed: impl FnOnce() -> String)
         Ok(()) => Outcome::Ok { body, profile },
         // The values the execution reported cannot be written: the run's answer is that error,
         // never an empty result list.
-        Err(err) => Outcome::failed_with(&err.to_string()),
+        Err(err) => Outcome::failed_with(&err.to_string(), err.code()),
     }
 }
 

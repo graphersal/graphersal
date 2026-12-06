@@ -310,7 +310,7 @@ fn vertices_edges_and_paths_have_their_tagged_shapes() {
     assert_eq!(plain_vertex[0]["label"], "person");
     // A vertex with several labels lists them all, the first is `label`.
     let graph = Arc::new(GraphSource::empty());
-    eval_value(
+    let _ = eval_value(
         graph.clone(),
         r#"g.add_v("a").property("name", "x").add_label("b").iterate()"#,
     )
@@ -341,7 +341,7 @@ fn a_graph_value_is_tagged_with_its_listing() {
 #[test]
 fn a_property_named_at_type_is_escaped_inside_an_element() {
     let graph = Arc::new(GraphSource::empty());
-    eval_value(
+    let _ = eval_value(
         graph.clone(),
         r#"g.add_v("thing").property("@type", "x").iterate()"#,
     )

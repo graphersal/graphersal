@@ -303,7 +303,7 @@ fn versioned_paths_answer_and_aliases_say_they_are_deprecated() {
         let answer = call(&context, Method::Get, url, "");
         assert_eq!(answer.status(), 404, "{url}");
         assert_eq!(
-            body_json(&answer)["error"],
+            body_json(&answer)["detail"],
             format!("unknown endpoint {url}: it is served at {home}")
         );
     }

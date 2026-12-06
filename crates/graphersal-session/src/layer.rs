@@ -184,7 +184,7 @@ impl Session {
         });
         match answer {
             Ok(diff) => json!({"ok": true, "diff": diff}),
-            Err(error) => json!({"ok": false, "error": error.to_string()}),
+            Err(error) => crate::problem::failure_of(&error),
         }
     }
 
@@ -201,7 +201,7 @@ impl Session {
     pub fn start_layer(&mut self) -> Value {
         match self.try_start_layer() {
             Ok(info) => json!({"ok": true, "info": info}),
-            Err(error) => json!({"ok": false, "error": error.to_string()}),
+            Err(error) => crate::problem::failure_of(&error),
         }
     }
 
@@ -212,9 +212,10 @@ impl Session {
             ));
         }
         if let Some(reason) = self.write_refusal() {
-            return Err(SessionError::invalid(format!(
-                "a layer cannot start over this graph: {reason}"
-            )));
+            return Err(SessionError::coded(
+                graphersal::error::ErrorCode::READ_ONLY,
+                format!("a layer cannot start over this graph: {reason}"),
+            ));
         }
         if !self.graph.as_any().is::<Graph<TraversalGraph>>() {
             return Err(SessionError::invalid(format!(
@@ -267,7 +268,7 @@ impl Session {
             Ok((reset, info)) => {
                 json!({"ok": true, "reset": layer_reset_info(&reset), "info": info})
             }
-            Err(error) => json!({"ok": false, "error": error.to_string()}),
+            Err(error) => crate::problem::failure_of(&error),
         }
     }
 
@@ -278,9 +279,10 @@ impl Session {
             ));
         }
         if let Some(reason) = self.write_refusal() {
-            return Err(SessionError::invalid(format!(
-                "the layer's changes cannot be discarded: {reason}"
-            )));
+            return Err(SessionError::coded(
+                graphersal::error::ErrorCode::READ_ONLY,
+                format!("the layer's changes cannot be discarded: {reason}"),
+            ));
         }
         let Some(layer) = self.graph.as_any().downcast_ref::<Graph<LayeredGraph>>() else {
             return Err(SessionError::invalid(format!(
@@ -302,7 +304,7 @@ impl Session {
     pub fn drop_layer(&mut self) -> Value {
         match self.try_drop_layer() {
             Ok(info) => json!({"ok": true, "info": info}),
-            Err(error) => json!({"ok": false, "error": error.to_string()}),
+            Err(error) => crate::problem::failure_of(&error),
         }
     }
 
