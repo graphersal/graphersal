@@ -225,3 +225,16 @@ runs a traversal without a terminal as `execute()` and keeps all results as data
 Raw views show them within the limits (Raw is the text the CLI prints), and a cut result shows the
 same notice above them. `g.with("render.max_rows", n)` and `to_table(#{max_rows: n})` override the
 limits for one query there too.
+
+## The typed encoding of the HTTP API
+
+Two JSON forms of a value exist, and they are not interchangeable. The **untyped** form is the
+display form: the web playground, the MCP tools, the REPL, `to_json()` and `POST /api/ui/execute`
+write a UUID as its string, a temporal value as its text, a path as a plain list. It is meant for
+people and for the UI, and it is not cut by the types. The **typed** encoding is the form of the
+public HTTP query endpoints (`POST /api/v1/gql`, `/gremlin`, `/query`): the same JSON where JSON is
+unambiguous, and a tagged object (`g:Vertex`, `g:Edge`, `g:Path` with its step labels, `g:UUID`,
+`g:Int64` beyond 2^53-1, the temporal tags, `graphersal:Vector`, ...) where the plain form would
+lose the type, so a client decodes by the tag. The table of tags is in
+[Dev Server and MCP](../persistence/dev_server.md#the-typed-value-encoding). In Rust,
+`graphersal::script::write_value_json` writes either form (`ValueEncoding::Plain` or `Typed`).
