@@ -452,20 +452,20 @@ mod mcp {
         let info = tool_call("graph_info", json!({}));
         let (_, marked_info) = exchange(&context, &info, Some(&session), true);
         assert!(
-            tool_text(&marked_info).contains("\"mcpReadOnly\":true"),
+            tool_text(&marked_info).contains("\"mcp_read_only\":true"),
             "{marked_info}"
         );
         let (_, open_info) = exchange(&context, &info, Some(&session), false);
         assert!(
-            tool_text(&open_info).contains("\"mcpReadOnly\":false"),
+            tool_text(&open_info).contains("\"mcp_read_only\":false"),
             "{open_info}"
         );
         let marked_status = body_json(&handle(&context, marked(get("/api/info"))));
-        assert_eq!(marked_status["mcp"]["readOnly"], true, "{marked_status}");
+        assert_eq!(marked_status["mcp"]["read_only"], true, "{marked_status}");
         let status = body_json(&handle(&context, get("/api/info")));
-        assert_eq!(status["mcp"]["readOnly"], false, "{status}");
+        assert_eq!(status["mcp"]["read_only"], false, "{status}");
         let stats = body_json(&handle(&context, marked(get("/api/v1/mcp/stats"))));
-        assert_eq!(stats["readOnly"], true, "{stats}");
+        assert_eq!(stats["read_only"], true, "{stats}");
 
         // The unmarked request on the same session writes.
         let (_, written) = exchange(&context, &write, Some(&session), false);

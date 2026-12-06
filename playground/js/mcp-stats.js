@@ -1,4 +1,4 @@
-// The MCP usage panel's model (pure): the rows of `GET /api/mcp/stats` (the dev server's MCP
+// The MCP usage panel's model (pure): the rows of `GET /api/v1/mcp/stats` (the dev server's MCP
 // endpoint counters, kept in the server's memory only since it started).
 
 /** Milliseconds as text: `0.42 ms`, `12.3 ms`, `1.25 s`. */
@@ -38,16 +38,16 @@ function callRows(list, bucketsMs) {
     name: r.name,
     calls: r.calls,
     errors: r.errors,
-    mean: msText(r.meanMs),
-    max: msText(r.maxMs),
-    chars: r.answerChars,
+    mean: msText(r.mean_ms),
+    max: msText(r.max_ms),
+    chars: r.answer_chars,
     histogram: histogramText(r.histogram, bucketsMs),
   }));
 }
 
 /**
  * The panel's sections from a stats answer, or null without one.
- * @param {Object|null} stats  `GET /api/mcp/stats`.
+ * @param {Object|null} stats  `GET /api/v1/mcp/stats`.
  * @returns {null|{summary: Array<{name:string, text:string}>, refusals: Array<{name:string, count:number}>,
  *   tools: Array, savedQueries: Array, clients: Array, methods: Array<{name:string, count:number}>}}
  */
@@ -56,12 +56,12 @@ export function mcpStatsModel(stats) {
   const requests = stats.requests || {};
   const sessions = stats.sessions || {};
   const summary = [
-    { name: 'Since', text: `${stats.startedAtMs ? new Date(stats.startedAtMs).toLocaleString() : '?'} (${uptimeText(stats.uptimeS)})` },
+    { name: 'Since', text: `${stats.started_at ? new Date(stats.started_at).toLocaleString() : '?'} (${uptimeText((stats.uptime_ms || 0) / 1000)})` },
     { name: 'Requests', text: `${requests.total || 0}${requests.busy503 ? ` (${requests.busy503} answered 503 busy)` : ''}` },
-    { name: 'Sessions', text: `${sessions.initialized || 0} initialized, about ${sessions.activeLast5Min || 0} active in the last 5 min` },
+    { name: 'Sessions', text: `${sessions.initialized || 0} initialized, about ${sessions.active_last_5_min || 0} active in the last 5 min` },
   ];
-  if (stats.clientsKept >= stats.clientsMax && stats.clientsMax) {
-    summary.push({ name: 'Clients', text: `the ${stats.clientsMax} most recent client names are kept` });
+  if (stats.clients_kept >= stats.clients_max && stats.clients_max) {
+    summary.push({ name: 'Clients', text: `the ${stats.clients_max} most recent client names are kept` });
   }
   const refusals = Object.entries(stats.refusals || {})
     .filter(([, n]) => n > 0)
@@ -73,13 +73,13 @@ export function mcpStatsModel(stats) {
     summary,
     refusals,
     methods,
-    tools: callRows(stats.tools, stats.latencyBucketsMs),
-    savedQueries: callRows(stats.savedQueries, stats.latencyBucketsMs),
+    tools: callRows(stats.tools, stats.latency_buckets_ms),
+    savedQueries: callRows(stats.saved_queries, stats.latency_buckets_ms),
     clients: (stats.clients || []).map((c) => ({
       name: c.version ? `${c.name} ${c.version}` : c.name,
       initialized: c.initialized,
       requests: c.requests,
-      toolCalls: c.toolCalls,
+      toolCalls: c.tool_calls,
     })),
   };
 }

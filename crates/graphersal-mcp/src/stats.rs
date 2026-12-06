@@ -100,14 +100,14 @@ impl Refusal {
     /// The key of the refusal in [`McpStats::to_json`].
     pub fn key(self) -> &'static str {
         match self {
-            Refusal::QueueFull => "queueFull",
-            Refusal::QueueTimeout => "queueTimeout",
-            Refusal::ClientLimit => "clientLimit",
-            Refusal::TooManyConnections => "tooManyConnections",
+            Refusal::QueueFull => "queue_full",
+            Refusal::QueueTimeout => "queue_timeout",
+            Refusal::ClientLimit => "client_limit",
+            Refusal::TooManyConnections => "too_many_connections",
             Refusal::Stopping => "stopping",
-            Refusal::UnknownSession => "unknownSession",
+            Refusal::UnknownSession => "unknown_session",
             Refusal::Unauthorized => "unauthorized",
-            Refusal::InvalidRequest => "invalidRequest",
+            Refusal::InvalidRequest => "invalid_request",
         }
     }
 }
@@ -146,11 +146,11 @@ impl Counters {
             "name": name,
             "calls": calls,
             "errors": self.errors.load(Ordering::Relaxed),
-            "totalMs": ms(total_us),
-            "meanMs": total_us.checked_div(calls).map_or(0.0, ms),
-            "maxMs": ms(self.max_us.load(Ordering::Relaxed)),
+            "total_ms": ms(total_us),
+            "mean_ms": total_us.checked_div(calls).map_or(0.0, ms),
+            "max_ms": ms(self.max_us.load(Ordering::Relaxed)),
             "histogram": self.histogram.iter().map(|b| b.load(Ordering::Relaxed)).collect::<Vec<_>>(),
-            "answerChars": self.answer_chars.load(Ordering::Relaxed),
+            "answer_chars": self.answer_chars.load(Ordering::Relaxed),
         })
     }
 }
@@ -437,8 +437,8 @@ impl McpStats {
     }
 
     /// The statistics as JSON (`GET /api/v1/mcp/stats`, the `usage_statistics` tool): `since`
-    /// (`startedAtMs`, `uptimeS`), `requests`, `methods`, `sessions`, `refusals`,
-    /// `latencyBucketsMs`, `tools`, `savedQueries` and `clients` (lists, most calls first),
+    /// (`started_at`, `uptime_ms`), `requests`, `methods`, `sessions`, `refusals`,
+    /// `latency_buckets_ms`, `tools`, `saved_queries` and `clients` (lists, most calls first),
     /// and `note`. `Err` is kept for a later source that can fail; the counters cannot.
     pub fn to_json(&self) -> Result<Value, McpError> {
         let methods: serde_json::Map<String, Value> = METHODS
@@ -463,32 +463,32 @@ impl McpStats {
             (clients.to_json(), clients.len())
         };
         Ok(json!({
-            "startedAtMs": self.started_at_ms,
-            "uptimeS": self.started.elapsed().as_secs(),
+            "started_at": graphersal::temporal::DateTime::from_epoch_millis(self.started_at_ms as i64).map_or_else(|_| String::new(), |t| t.to_string()),
+            "uptime_ms": self.started.elapsed().as_millis() as u64,
             "note": "since the process started; kept in memory only, lost on a restart, never written",
             "requests": {
                 "total": self.requests.load(Ordering::Relaxed),
-                "withoutSession": self.without_session.load(Ordering::Relaxed),
+                "without_session": self.without_session.load(Ordering::Relaxed),
                 "busy503": self.busy.load(Ordering::Relaxed),
             },
             "methods": methods,
             "sessions": {
                 "initialized": self.initialized.load(Ordering::Relaxed),
-                "activeLast5Min": self.active.estimate(self.minute()),
-                "activeIsEstimate": true,
+                "active_last_5_min": self.active.estimate(self.minute()),
+                "active_is_estimate": true,
             },
             "refusals": refusals,
-            "latencyBucketsMs": LATENCY_BUCKETS_MS,
+            "latency_buckets_ms": LATENCY_BUCKETS_MS,
             "tools": self.tools.to_json(),
-            "savedQueries": self.saved_queries.to_json(),
+            "saved_queries": self.saved_queries.to_json(),
             "clients": clients,
-            "clientsKept": clients_kept,
-            "clientsMax": crate::sessions::MAX_CLIENT_NAMES,
+            "clients_kept": clients_kept,
+            "clients_max": crate::sessions::MAX_CLIENT_NAMES,
         }))
     }
 
-    /// A short summary for a status page: `{requests, toolCalls, toolErrors,
-    /// sessionsInitialized, activeLast5Min}`.
+    /// A short summary for a status page: `{requests, tool_calls, tool_errors,
+    /// sessions_initialized, active_last_5_min}`.
     pub fn summary(&self) -> Value {
         let tools = self
             .tools
@@ -503,10 +503,10 @@ impl McpStats {
         });
         json!({
             "requests": self.requests.load(Ordering::Relaxed),
-            "toolCalls": calls,
-            "toolErrors": errors,
-            "sessionsInitialized": self.initialized.load(Ordering::Relaxed),
-            "activeLast5Min": self.active.estimate(self.minute()),
+            "tool_calls": calls,
+            "tool_errors": errors,
+            "sessions_initialized": self.initialized.load(Ordering::Relaxed),
+            "active_last_5_min": self.active.estimate(self.minute()),
         })
     }
 }
@@ -537,12 +537,12 @@ mod tests {
         assert_eq!(gql["name"], "gql");
         assert_eq!(gql["calls"], 2);
         assert_eq!(gql["errors"], 1);
-        assert_eq!(gql["answerChars"], 15);
-        assert_eq!(gql["maxMs"], 25.0);
+        assert_eq!(gql["answer_chars"], 15);
+        assert_eq!(gql["max_ms"], 25.0);
         assert_eq!(gql["histogram"], json!([1, 0, 1, 0, 0, 0]));
-        assert_eq!(json["savedQueries"][0]["name"], "kb.symbol");
+        assert_eq!(json["saved_queries"][0]["name"], "kb.symbol");
         assert_eq!(
-            json["savedQueries"][0]["histogram"],
+            json["saved_queries"][0]["histogram"],
             json!([0, 0, 0, 0, 1, 0])
         );
         assert!(
@@ -561,7 +561,7 @@ mod tests {
             stats.record_tool(Some("run_saved_query"), Some(&format!("q{i}")), 1, false, 0);
         }
         let json = stats.to_json().unwrap();
-        let queries = json["savedQueries"].as_array().unwrap();
+        let queries = json["saved_queries"].as_array().unwrap();
         assert_eq!(queries.len(), MAX_COUNTED_NAMES + 1);
         let other = queries.iter().find(|q| q["name"] == OTHER).unwrap();
         assert_eq!(other["calls"], 5);
@@ -598,13 +598,13 @@ mod tests {
         stats.record_refusal(Refusal::UnknownSession);
         let json = stats.to_json().unwrap();
         assert_eq!(json["requests"]["total"], 3);
-        assert_eq!(json["requests"]["withoutSession"], 1);
+        assert_eq!(json["requests"]["without_session"], 1);
         assert_eq!(json["methods"]["tools/call"], 1);
         assert_eq!(json["methods"]["(other)"], 1);
         assert_eq!(json["methods"]["(notification)"], 1);
-        assert_eq!(json["refusals"]["queueFull"], 1);
-        assert_eq!(json["refusals"]["unknownSession"], 1);
-        assert_eq!(json["refusals"]["tooManyConnections"], 0);
-        assert_eq!(json["sessions"]["activeLast5Min"], 1);
+        assert_eq!(json["refusals"]["queue_full"], 1);
+        assert_eq!(json["refusals"]["unknown_session"], 1);
+        assert_eq!(json["refusals"]["too_many_connections"], 0);
+        assert_eq!(json["sessions"]["active_last_5_min"], 1);
     }
 }

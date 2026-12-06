@@ -186,18 +186,18 @@ fn known_sequence(mcp: &Mcp) -> Value {
 
 fn check_known_sequence(stats: &Value) {
     assert_eq!(stats["sessions"]["initialized"], 3, "{stats}");
-    assert_eq!(stats["sessions"]["activeLast5Min"], 3, "{stats}");
+    assert_eq!(stats["sessions"]["active_last_5_min"], 3, "{stats}");
     // 3 initialize + tools/list + 6 tools/call + 1 notification; the 404 is not dispatched.
     assert_eq!(stats["requests"]["total"], 11, "{stats}");
-    assert_eq!(stats["requests"]["withoutSession"], 3);
+    assert_eq!(stats["requests"]["without_session"], 3);
     assert_eq!(stats["requests"]["busy503"], 1);
     assert_eq!(stats["methods"]["initialize"], 3);
     assert_eq!(stats["methods"]["tools/list"], 1);
     assert_eq!(stats["methods"]["tools/call"], 6);
     assert_eq!(stats["methods"]["(notification)"], 1);
-    assert_eq!(stats["refusals"]["unknownSession"], 1);
-    assert_eq!(stats["refusals"]["queueFull"], 1);
-    assert_eq!(stats["refusals"]["invalidRequest"], 0);
+    assert_eq!(stats["refusals"]["unknown_session"], 1);
+    assert_eq!(stats["refusals"]["queue_full"], 1);
+    assert_eq!(stats["refusals"]["invalid_request"], 0);
     let tools = &stats["tools"];
     assert_eq!(entry(tools, "query")["calls"], 1);
     assert_eq!(entry(tools, "run_saved_query")["calls"], 1);
@@ -207,7 +207,7 @@ fn check_known_sequence(stats: &Value) {
         (gql["calls"].as_u64(), gql["errors"].as_u64()),
         (Some(1), Some(1))
     );
-    assert!(gql["answerChars"].as_u64().unwrap() > 0);
+    assert!(gql["answer_chars"].as_u64().unwrap() > 0);
     let histogram: u64 = gql["histogram"]
         .as_array()
         .unwrap()
@@ -219,24 +219,27 @@ fn check_known_sequence(stats: &Value) {
     // The busy call counts as an error of its tool.
     assert_eq!(entry(tools, "statistics")["errors"], 1);
     // Both ways of running the saved query count for it.
-    assert_eq!(entry(&stats["savedQueries"], "older")["calls"], 2);
-    assert_eq!(stats["savedQueries"].as_array().unwrap().len(), 1);
+    assert_eq!(entry(&stats["saved_queries"], "older")["calls"], 2);
+    assert_eq!(stats["saved_queries"].as_array().unwrap().len(), 1);
     let clients = &stats["clients"];
     let claude = entry(clients, "claude-code");
     assert_eq!(claude["initialized"], 2);
     // tools/list, 3 tool calls (one busy), the notification.
     assert_eq!(claude["requests"], 5, "{clients}");
-    assert_eq!(claude["toolCalls"], 3);
+    assert_eq!(claude["tool_calls"], 3);
     let opencode = entry(clients, "opencode");
     assert_eq!(
         (
             opencode["initialized"].as_u64(),
-            opencode["toolCalls"].as_u64()
+            opencode["tool_calls"].as_u64()
         ),
         (Some(1), Some(3))
     );
-    assert_eq!(stats["clientsKept"], 2);
-    assert_eq!(stats["latencyBucketsMs"], json!([1, 10, 100, 1000, 10000]));
+    assert_eq!(stats["clients_kept"], 2);
+    assert_eq!(
+        stats["latency_buckets_ms"],
+        json!([1, 10, 100, 1000, 10000])
+    );
 }
 
 #[test]
@@ -265,11 +268,11 @@ fn refusals_before_dispatch_are_counted() {
     assert_eq!(mcp.handle(&host, request).status(), 400);
     let stats = mcp.stats().to_json().unwrap();
     assert_eq!(stats["refusals"]["unauthorized"], 1);
-    assert_eq!(stats["refusals"]["invalidRequest"], 1);
+    assert_eq!(stats["refusals"]["invalid_request"], 1);
     assert_eq!(stats["requests"]["total"], 0);
     let summary = mcp.stats().summary();
     assert_eq!(summary["requests"], 0);
-    assert_eq!(summary["toolCalls"], 0);
+    assert_eq!(summary["tool_calls"], 0);
 }
 
 fn names(listing: &[Value]) -> Vec<String> {
@@ -339,4 +342,147 @@ fn usage_statistics_is_offered_only_when_the_configuration_names_it() {
         let listing = short.tool_listings(&host).unwrap();
         assert!(listing[0]["description"].as_str().unwrap().len() < 200);
     }
+}
+
+/// Every key of a JSON value (objects at any depth) that is not snake_case. Keys of user data
+/// (vertex properties, saved-query parameters, schema documents) are not walked: the modern
+/// sample answers carry none that are camelCase.
+fn camel_keys(value: &Value, path: &str, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                let snake = key
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.');
+                let numeric = key.chars().all(|c| c.is_ascii_digit());
+                // `(unknown)`, `tools/call`, `(notification)`: names of tools and methods.
+                let name = key.contains('/') || key.starts_with('(');
+                if !snake && !numeric && !name {
+                    out.push(format!("{path}.{key}"));
+                }
+                camel_keys(child, &format!("{path}.{key}"), out);
+            }
+        }
+        Value::Array(items) => items
+            .iter()
+            .for_each(|item| camel_keys(item, &format!("{path}[]"), out)),
+        _ => {}
+    }
+}
+
+/// The text of a tool answer as JSON: the whole text, or its last `{`/`[` block after the
+/// readable lead-in some answers carry.
+fn json_in(text: &str) -> Option<Value> {
+    if let Ok(value) = serde_json::from_str(text) {
+        return Some(value);
+    }
+    text.match_indices(['{', '['])
+        .find_map(|(at, _)| serde_json::from_str(&text[at..]).ok())
+}
+
+/// Keys the SESSION produces that are renamed by their own stages (F1-F3); the lint ignores
+/// them until those stages are merged (PROVISIONAL: empty this list at the merge).
+const PENDING_SESSION_KEYS: &[&str] = &[
+    "scriptLimits",
+    "scriptTimeoutMs",
+    "limitBytes",
+    "limitSource",
+    "peakRssBytes",
+    "rssBytes",
+    "usedBytes",
+    "usedPercent",
+    "usedTracked",
+    "timeZone",
+    "compressionRules",
+    "edgeCount",
+    "propertyIndexes",
+    "savedQueries",
+    "schemaMode",
+    "vertexCount",
+];
+
+#[test]
+fn tool_answers_and_statistics_use_snake_case_keys_only() {
+    let mcp = Mcp::new(false, None, true);
+    let host = TestHost::modern();
+    let session = initialize(&mcp, &host, "casing");
+    let calls: Vec<(&str, Value)> = vec![
+        (
+            "query",
+            json!({"script": "g.v().has_label(\"person\").count().next()"}),
+        ),
+        (
+            "gql",
+            json!({"query": "MATCH (n:person) RETURN n.name AS name"}),
+        ),
+        ("list_saved_queries", json!({})),
+        ("list_compressions", json!({})),
+        (
+            "estimate_compression",
+            json!({"label": "person", "path": "name", "element": "vertex", "min_bytes": 0}),
+        ),
+        ("list_indexes", json!({})),
+        ("get_schema", json!({})),
+        ("infer_schema", json!({})),
+        ("statistics", json!({})),
+        ("workload_statistics", json!({})),
+        ("journal", json!({})),
+        ("advise", json!({})),
+        ("list_jobs", json!({})),
+        ("memory_report", json!({})),
+        ("graph_info", json!({})),
+    ];
+    let mut bad = Vec::new();
+    let mut parsed = 0;
+    for (name, args) in calls {
+        let answer = json_of(&call(&mcp, &host, &session, name, args));
+        let text = answer["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{name}: no text in {answer}"));
+        if let Some(value) = json_in(text) {
+            parsed += 1;
+            let mut keys = Vec::new();
+            camel_keys(&value, name, &mut keys);
+            bad.extend(keys.into_iter().filter(|key| {
+                !PENDING_SESSION_KEYS
+                    .iter()
+                    .any(|pending| key.ends_with(&format!(".{pending}")))
+            }));
+        }
+    }
+    // The opt-in tool, after a call it counts.
+    let counted = Mcp::new(true, None, true).with_config(config(
+        r#"{"tools": {"include": ["gql", "usage_statistics"]}}"#,
+    ));
+    let counted_session = initialize(&counted, &host, "casing");
+    call(
+        &counted,
+        &host,
+        &counted_session,
+        "gql",
+        json!({"query": "MATCH (n) RETURN n"}),
+    );
+    let answer = json_of(&call(
+        &counted,
+        &host,
+        &counted_session,
+        "usage_statistics",
+        json!({}),
+    ));
+    let text = answer["result"]["content"][0]["text"]
+        .as_str()
+        .expect("text");
+    let value = json_in(text).expect("JSON statistics");
+    assert!(
+        value["tools"]
+            .as_array()
+            .is_some_and(|tools| !tools.is_empty()),
+        "{value}"
+    );
+    camel_keys(&value, "usage_statistics", &mut bad);
+    assert!(parsed >= 8, "only {parsed} answers parsed as JSON");
+    // The statistics (also served at /api/v1/mcp/stats) and the status of the endpoint.
+    camel_keys(&mcp.stats().to_json().unwrap(), "stats", &mut bad);
+    camel_keys(&mcp.status(), "status", &mut bad);
+    assert!(bad.is_empty(), "camelCase keys in MCP answers: {bad:#?}");
 }

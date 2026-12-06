@@ -331,8 +331,8 @@ fn select_write_switch_and_override_per_call() {
     assert_eq!(by_name("a")["state"], "loaded");
     assert_eq!(by_name("b")["kind"], "layer");
     assert_eq!(by_name("c")["state"], "unloaded");
-    assert_eq!(by_name("r")["readOnly"], true);
-    assert_eq!(by_name("prod")["aliasOf"], "a");
+    assert_eq!(by_name("r")["read_only"], true);
+    assert_eq!(by_name("prod")["alias_of"], "a");
     assert_eq!(by_name("broken")["state"], "failed");
     assert_eq!(by_name("broken")["reason"], "snapshot is damaged");
     assert!(text.starts_with("{\"graphs\":[{\"name\":\"a\",\"kind\":\"plain\""));
@@ -343,7 +343,7 @@ fn select_write_switch_and_override_per_call() {
     let selected: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(selected["selected"], "a");
     assert_eq!(selected["state"], "loaded");
-    assert_eq!(selected["readOnly"], false);
+    assert_eq!(selected["read_only"], false);
     let (text, is_error) = insert_person(&mcp, &registry, &session);
     assert!(!is_error, "{text}");
     assert_eq!(persons(&mcp, &registry, &session, None), 5);
@@ -357,7 +357,7 @@ fn select_write_switch_and_override_per_call() {
     assert_eq!(persons(&mcp, &registry, &session, None), 4);
     let (text, _) = call(&mcp, &registry, &session, "list_graphs", json!({}));
     assert!(
-        text.ends_with("\"selected\":\"b\",\"selectedGraph\":\"b\"}"),
+        text.ends_with("\"selected\":\"b\",\"selected_graph\":\"b\"}"),
         "{text}"
     );
     // A `graph` that names nothing, or is no string.
@@ -497,7 +497,7 @@ fn an_alias_flip_moves_an_open_session_with_its_name() {
     assert_eq!(persons(&mcp, &registry, &old, None), 4);
     let (text, _) = call(&mcp, &registry, &old, "list_graphs", json!({}));
     assert!(
-        text.ends_with("\"selected\":\"prod\",\"selectedGraph\":\"b\"}"),
+        text.ends_with("\"selected\":\"prod\",\"selected_graph\":\"b\"}"),
         "{text}"
     );
     // A new session selecting `prod` gets b too; `graph` reaches a for one call.
@@ -528,7 +528,7 @@ fn an_unloaded_graph_is_refused_and_the_selection_stays() {
     );
     let (text, _) = call(&mcp, &registry, &session, "list_graphs", json!({}));
     assert!(
-        text.ends_with("\"selected\":\"b\",\"selectedGraph\":\"b\"}"),
+        text.ends_with("\"selected\":\"b\",\"selected_graph\":\"b\"}"),
         "{text}"
     );
     // Per call too.
@@ -558,7 +558,7 @@ fn a_read_only_graph_refuses_writes() {
     let mcp = Mcp::new(false, None, false);
     let (session, _) = initialize(&mcp, &registry);
     let (text, _) = call(&mcp, &registry, &session, "use_graph", json!({"name": "r"}));
-    assert!(text.contains("\"readOnly\":true"), "{text}");
+    assert!(text.contains("\"read_only\":true"), "{text}");
     let (text, is_error) = insert_person(&mcp, &registry, &session);
     assert!(is_error, "{text}");
     assert_eq!(persons(&mcp, &registry, &session, None), 4);
@@ -661,7 +661,7 @@ fn a_removed_alias_fails_only_while_its_name_is_unknown() {
     // The selection stays: list_graphs shows the name without a graph.
     let (text, _) = call(&mcp, &registry, &session, "list_graphs", json!({}));
     assert!(
-        text.ends_with("\"selected\":\"prod\",\"selectedGraph\":null}"),
+        text.ends_with("\"selected\":\"prod\",\"selected_graph\":null}"),
         "{text}"
     );
     // Another call names its graph and works; the selection is still the missing name.
@@ -726,7 +726,7 @@ fn a_renamed_alias_moves_the_sessions_with_one_note() {
     assert!(!text.contains("renamed"), "{text}");
     let (text, _) = call(&mcp, &registry, &session, "list_graphs", json!({}));
     assert!(
-        text.ends_with("\"selected\":\"live\",\"selectedGraph\":\"a\"}"),
+        text.ends_with("\"selected\":\"live\",\"selected_graph\":\"a\"}"),
         "{text}"
     );
 
@@ -783,7 +783,7 @@ fn a_selection_by_a_real_name_stays_on_that_graph() {
     assert_eq!(persons(&mcp, &registry, &session, Some("b")), 4);
     let (text, _) = call(&mcp, &registry, &session, "list_graphs", json!({}));
     assert!(
-        text.ends_with("\"selected\":\"a\",\"selectedGraph\":\"a\"}"),
+        text.ends_with("\"selected\":\"a\",\"selected_graph\":\"a\"}"),
         "{text}"
     );
     // A name the directory does not list is kept as given (and must resolve).

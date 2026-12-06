@@ -169,7 +169,7 @@ fn initialize_assigns_a_session_and_negotiates_the_version() {
     assert!(!instructions.contains("READ-ONLY"));
     assert_eq!(
         mcp.status(),
-        json!({"endpoint": "/mcp", "readOnly": false,
+        json!({"endpoint": "/mcp", "read_only": false,
             "client": {"name": "tester", "version": "2"}})
     );
     // An unknown revision gets the newest; initialize runs no session job.
@@ -226,8 +226,8 @@ fn tools_run_on_the_host_as_the_client_mcp() {
         serde_json::from_str(info["result"]["content"][0]["text"].as_str().expect("text"))
             .expect("graph_info is JSON");
     assert_eq!(info["host"], "test");
-    assert_eq!(info["readOnly"], false);
-    assert_eq!(info["answerLimitChars"], MAX_TEXT_CHARS);
+    assert_eq!(info["read_only"], false);
+    assert_eq!(info["answer_limit_chars"], MAX_TEXT_CHARS);
     assert!(info["view"].is_null() && info.get("note").is_none());
     let clients = host.clients();
     assert!(!clients.is_empty());

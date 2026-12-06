@@ -34,7 +34,7 @@ fn off() -> HttpError {
     )
 }
 
-/// `{readOnly, endpoint, client: {name, version} | null}` for `GET /api/info` and
+/// `{read_only, endpoint, client: {name, version} | null}` for `GET /api/info` and
 /// `/api/v1/changes`, or null without `--mcp` (`endpoint`: `/mcp`, or `<mount>/mcp` under the
 /// host's [`crate::ContextBuilder::mount_path`]).
 pub(crate) fn status(context: &Context) -> Value {
@@ -65,14 +65,14 @@ mod enabled {
     use crate::runs::{RunDetails, RunKind};
     use graphersal_session::problem::codes;
 
-    /// The endpoint's status with `readOnly` of the context's profile (or of the runtime
+    /// The endpoint's status with `read_only` of the context's profile (or of the runtime
     /// read-only toggle, while it is on, or of a request the host marked read-only).
     pub(crate) fn endpoint_status(context: &Context) -> Value {
         let (Some(mcp), Some(profile)) = (context.mcp(), context.mcp_profile()) else {
             return Value::Null;
         };
         let mut status = mcp.status();
-        status["readOnly"] =
+        status["read_only"] =
             json!(profile.read_only() || context.runtime_read_only_on() || request_read_only());
         // Under a host's URL prefix the endpoint is `<mount>/mcp` (ContextBuilder::mount_path).
         if let Some(mount) = &context.mount_path {
@@ -102,8 +102,8 @@ mod enabled {
             .stats()
             .to_json()
             .map_err(|err| HttpError::coded(codes::INTERNAL_ERROR, err.to_string()))?;
-        answer["readOnly"] = json!(profile_read_only(context));
-        answer["statelessSessions"] = json!(mcp.stateless_sessions());
+        answer["read_only"] = json!(profile_read_only(context));
+        answer["stateless_sessions"] = json!(mcp.stateless_sessions());
         Ok(Response::json(200, &answer))
     }
 
@@ -207,13 +207,13 @@ mod enabled {
             info["source"] = json!(self.source.as_ref().map(|p| p.display().to_string()));
             info["store"] = json!(self.store.as_ref().map(|s| s.location()));
             // Damage found on disk while the store is open (writes refused when frozen).
-            info["damageFound"] = match self.store.as_ref() {
+            info["damage_found"] = match self.store.as_ref() {
                 None => Value::Null,
                 Some(store) => graphersal_session::store::found_damage_value(&**store)
                     .map_err(|err| McpError::Failed(err.to_string()))?,
             };
             if self.mcp.is_some() {
-                info["mcpReadOnly"] = json!(profile_read_only(self));
+                info["mcp_read_only"] = json!(profile_read_only(self));
             }
             Ok(())
         }

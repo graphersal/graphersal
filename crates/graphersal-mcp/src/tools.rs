@@ -268,6 +268,19 @@ fn call_tool_with(
     Ok(outcome(run_tool(context, caller, tool.name, args)))
 }
 
+/// PROVISIONAL (v1fix F4): the tool argument is `min_bytes`; the session of this branch still
+/// reads `minBytes` until stage F3 renames its spec keys. DELETE this function (and use `args`)
+/// when F3 is merged: the compression tests of graphersal-cli then fail on `minBytes`.
+fn session_spec(args: &Value) -> Value {
+    let mut spec = args.clone();
+    if let Some(map) = spec.as_object_mut()
+        && let Some(value) = map.remove("min_bytes")
+    {
+        map.entry("minBytes").or_insert(value);
+    }
+    spec
+}
+
 /// The note an agent gets while the user has a read-only view of a past state open in the
 /// browser (Store menu): what it serves and why writes fail. MCP cannot close the view (the
 /// endpoint has no persistence tools); `None` on the live graph.
@@ -275,7 +288,11 @@ pub(crate) fn view_note(view: &Value) -> Option<String> {
     if view.is_null() {
         return None;
     }
-    let commit = view["commitSeq"].as_u64().unwrap_or(0);
+    // `commit_seq`; `commitSeq` while a host still writes its view that way.
+    let commit = view["commit_seq"]
+        .as_u64()
+        .or_else(|| view["commitSeq"].as_u64())
+        .unwrap_or(0);
     // The target when it says more than the commit (a mark, a time).
     let target = view["target"].as_str().unwrap_or("");
     let target = if target.is_empty() || target.starts_with("commit ") {
@@ -622,19 +639,13 @@ pub(crate) fn run_tool(
             })
         }
         "estimate_compression" => {
-            let mut spec = args.clone();
-            // `min_bytes` (the DSL's spelling) is accepted too.
-            if let Some(map) = spec.as_object_mut()
-                && let Some(value) = map.remove("min_bytes")
-            {
-                map.entry("minBytes").or_insert(value);
-            }
+            let mut spec = session_spec(args);
             let answer = context.call(move |s| s.estimate_compression(&spec))?;
             if answer["ok"] == json!(true) {
                 Ok(format!(
                     "Estimate (the graph was not changed; best is the index of the candidate \
-                     that saves the most, savedBytes = plainBytes - storedBytes - \
-                     dictionaryBytes):\n{}",
+                     that saves the most, saved_bytes = plain_bytes - stored_bytes - \
+                     dictionary_bytes):\n{}",
                     compact(&answer["estimate"])
                 ))
             } else {
@@ -645,13 +656,7 @@ pub(crate) fn run_tool(
             }
         }
         "define_compression" => {
-            let mut spec = args.clone();
-            // `min_bytes` (the DSL's spelling) is accepted too.
-            if let Some(map) = spec.as_object_mut()
-                && let Some(value) = map.remove("min_bytes")
-            {
-                map.entry("minBytes").or_insert(value);
-            }
+            let mut spec = session_spec(args);
             let answer = context.call(move |s| s.define_compression(&spec))?;
             if answer["ok"] == json!(true) {
                 Ok(format!("Rule stored.\n{}", compact(&answer["rule"])))
@@ -722,8 +727,8 @@ pub(crate) fn run_tool(
                 info["note"] = json!(note);
             }
             info["view"] = view;
-            info["readOnly"] = json!(caller.read_only);
-            info["answerLimitChars"] = json!(caller.max_chars);
+            info["read_only"] = json!(caller.read_only);
+            info["answer_limit_chars"] = json!(caller.max_chars);
             Ok(compact(&info))
         }
         "usage_statistics" => {
@@ -735,7 +740,7 @@ pub(crate) fn run_tool(
                 .get("max_rows")
                 .and_then(Value::as_u64)
                 .map_or(USAGE_ROWS, |n| n.max(1) as usize);
-            for list in ["tools", "savedQueries", "clients"] {
+            for list in ["tools", "saved_queries", "clients"] {
                 if let Some(rows) = answer.get_mut(list).and_then(Value::as_array_mut)
                     && rows.len() > max_rows
                 {
