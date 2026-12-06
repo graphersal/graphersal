@@ -38,6 +38,16 @@ pub enum SessionError {
         /// The diagnostic (the message, and the `Help:` line where the engine gives one).
         text: String,
     },
+    /// An `If-Match` precondition failed: the document has another revision (code 5009).
+    RevisionMismatch {
+        /// The document's current revision, `None` when it does not exist.
+        current: Option<String>,
+        /// The message.
+        text: String,
+    },
+    /// An `If-None-Match: *` precondition failed: the document exists already (code 5010).
+    /// The payload is the message.
+    AlreadyExists(String),
 }
 
 impl SessionError {
@@ -70,6 +80,12 @@ impl SessionError {
             SessionError::Invalid(_) => ErrorCode::INVALID_REQUEST,
             SessionError::Failed(_) => ErrorCode::OPERATION_FAILED,
             SessionError::Coded { code, .. } => *code,
+            SessionError::RevisionMismatch { .. } => {
+                ErrorCode::from(crate::problem::codes::REVISION_MISMATCH)
+            }
+            SessionError::AlreadyExists(_) => {
+                ErrorCode::from(crate::problem::codes::ALREADY_EXISTS)
+            }
         }
     }
 }
@@ -81,6 +97,8 @@ impl std::fmt::Display for SessionError {
             SessionError::Persist(err) => write!(f, "{err}"),
             SessionError::Invalid(text)
             | SessionError::Failed(text)
+            | SessionError::RevisionMismatch { text, .. }
+            | SessionError::AlreadyExists(text)
             | SessionError::Coded { text, .. } => f.write_str(text),
         }
     }
@@ -91,7 +109,11 @@ impl std::error::Error for SessionError {
         match self {
             SessionError::Graph(err) => Some(&**err),
             SessionError::Persist(err) => Some(&**err),
-            SessionError::Invalid(_) | SessionError::Failed(_) | SessionError::Coded { .. } => None,
+            SessionError::Invalid(_)
+            | SessionError::Failed(_)
+            | SessionError::Coded { .. }
+            | SessionError::RevisionMismatch { .. }
+            | SessionError::AlreadyExists(_) => None,
         }
     }
 }

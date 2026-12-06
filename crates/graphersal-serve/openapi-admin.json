@@ -705,9 +705,18 @@
           "Schema"
         ],
         "summary": "Store a schema",
-        "description": "Stores the schema, validated against the data (422 with the violations).",
+        "description": "Stores the schema, validated against the data (422 with the violations). The answer carries the new `revision` (also as `ETag`); `If-Match` makes the write conditional on the revision read before.",
         "operationId": "postApiV1SchemaSet",
         "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "A revision from an earlier `ETag`: the write is refused with 412 (code 5009, `details.revision` = the current revision) when the document has another one. Without the header the last write wins.",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "mode",
             "in": "query",
@@ -739,6 +748,11 @@
               "application/json": {
                 "schema": {}
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "400": {
@@ -749,6 +763,9 @@
           },
           "422": {
             "$ref": "#/components/responses/E422"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412Revision"
           }
         }
       }
@@ -759,11 +776,14 @@
           "Schema"
         ],
         "summary": "Patch the schema",
-        "description": "Applies a JSON Merge Patch (RFC 7396) to the stored schema.",
+        "description": "Applies a JSON Merge Patch (RFC 7396) to the stored schema. Send `application/merge-patch+json` (`application/json` is accepted too). The answer carries the new revision as `ETag`; `If-Match` makes the patch conditional.",
         "operationId": "postApiV1SchemaPatch",
         "requestBody": {
           "required": false,
           "content": {
+            "application/merge-patch+json": {
+              "schema": {}
+            },
             "application/json": {
               "schema": {}
             }
@@ -777,6 +797,11 @@
               "application/json": {
                 "schema": {}
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "400": {
@@ -787,8 +812,22 @@
           },
           "422": {
             "$ref": "#/components/responses/E422"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412Revision"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "A revision from an earlier `ETag`: the write is refused with 412 (code 5009, `details.revision` = the current revision) when the document has another one. Without the header the last write wins.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/v1/schema/validate": {
@@ -899,7 +938,7 @@
           "Catalog"
         ],
         "summary": "Define a saved query",
-        "description": "`{ok: true, query}` or `{ok: false, errors}` (always 200); `replaces` renames in the same commit.",
+        "description": "`{ok: true, query}` or `{ok: false, errors}` (always 200); `replaces` renames in the same commit. The answer carries the new `revision` (also as `ETag`). `If-Match` names the revision of the query written (`replaces` when given); `If-None-Match: *` creates only when absent.",
         "operationId": "postApiV1QueriesDefine",
         "requestBody": {
           "required": true,
@@ -949,6 +988,11 @@
               "application/json": {
                 "schema": {}
               }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
+              }
             }
           },
           "400": {
@@ -956,8 +1000,34 @@
           },
           "409": {
             "$ref": "#/components/responses/E409ReadOnlyRequest"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412Revision"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "A revision from an earlier `ETag`: the write is refused with 412 (code 5009, `details.revision` = the current revision) when the document has another one. Without the header the last write wins.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "required": false,
+            "description": "Only `*`: define only when no query of that name exists; otherwise 412 (code 5010).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "*"
+              ]
+            }
+          }
+        ]
       }
     },
     "/api/v1/queries/drop": {
@@ -966,7 +1036,7 @@
           "Catalog"
         ],
         "summary": "Drop a saved query",
-        "description": "`{dropped}`.",
+        "description": "`{dropped}`. `If-Match` makes the drop conditional on the revision read before.",
         "operationId": "postApiV1QueriesDrop",
         "requestBody": {
           "required": true,
@@ -1003,8 +1073,22 @@
           },
           "422": {
             "$ref": "#/components/responses/E422"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412Revision"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "description": "A revision from an earlier `ETag`: the write is refused with 412 (code 5009, `details.revision` = the current revision) when the document has another one. Without the header the last write wins.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "/api/v1/queries/move": {
@@ -3017,6 +3101,22 @@
               "$ref": "#/components/schemas/Error"
             }
           }
+        }
+      },
+      "E412Revision": {
+        "description": "The precondition failed: `If-Match` names another revision (code 5009, `details.revision` = the current revision, absent when the document does not exist) or `If-None-Match: *` and the query exists (code 5010). A problem document (`application/problem+json`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {}
+          }
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "The document's revision, a quoted token (`\"<32 hex>\"`): send it back as `If-Match` to write only when the document is unchanged.",
+        "schema": {
+          "type": "string"
         }
       }
     }

@@ -1357,3 +1357,13 @@ curl -s -X POST localhost:8080/api/v1/gremlin -H 'Content-Type: application/json
 `X-Graphersal-Client` is optional (1 to 64 characters of letters, digits, `-` and `_`; anything else is `400`). A request without it (curl) is anonymous: its runs cannot be cancelled by id, and nothing else is lost. A library sends one UUID-like header per instance and an increasing integer `runId` (0 to 2^53-1; a string is `400`/`1041`) per client; the answer of a run echoes it as `run_id`. A second in-flight run of the same client with the same `runId` is `409` (`7009`). `POST /api/v1/cancel` needs the header; without a `runId` it cancels every run of that client.
 
 A host that sees its client leave (graphersal-server on hyper) sets a `graphersal_serve::Disconnect` on the request (`Request::with_disconnect`) and fires `Disconnect::signal`: every run of that request, queued or running, is cancelled and rolls back (`6001`). The dev server (tiny_http) cannot see a disconnect and does not use it.
+
+## Revisions: `ETag`, `If-Match`, `If-None-Match`
+
+The stored schema and every saved query have a **revision**: the first 32 hex characters of the SHA-256 of the document's canonical JSON (`GraphSchema::revision()`, `Definition::revision()`). Nothing is stored; the same document has the same revision after a restart, and a change and its undo give the same revision again (the content is the same). A graph without a stored schema has the revision of the empty schema.
+
+`GET /api/v1/schema/stored` and `GET /api/v1/queries/get` answer with `ETag: "<revision>"`; the answer of `queries/get` and of `queries/define` carries `revision` too, and the answer of `schema/set` as well (the schema document itself has no `revision` key, so a GET followed by a POST of the same body stays valid). `schema/patch` answers its new revision as `ETag` only.
+
+The writes `schema/set`, `schema/patch`, `queries/define` and `queries/drop` take an optional `If-Match: "<revision>"` (a weak `W/"..."` tag works too; `*` means "exists"). When the document has another revision, nothing is written and the answer is `412` with the problem code `5009` and `details.revision` = the current revision (absent when the document does not exist). `queries/define` also takes `If-None-Match: *` ("create only"): `412` with `5010` when the query exists. The check runs in the same session job as the write, so nothing can change in between. For `queries/define` the condition applies to the query written (`replaces` when it names one). Without a header the last write wins, as before.
+
+`schema/patch` documents `application/merge-patch+json` (RFC 7396) and still accepts `application/json`; every JSON body also accepts any `application/<name>+json` type.
