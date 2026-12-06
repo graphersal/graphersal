@@ -123,7 +123,14 @@ fn every_routed_endpoint_is_in_exactly_one_file() {
 
 #[test]
 fn every_operation_is_in_its_file_and_no_alias_is_left() {
-    let ignored = ["operationId", "summary", "description"];
+    // `/api/info` is not itself a client-core operation (its versioned twin is).
+    let ignored = [
+        "operationId",
+        "summary",
+        "description",
+        "x-graphersal-client-core",
+        "x-graphersal-error-codes",
+    ];
     let strip = |op: &Value| -> Value {
         let mut op = op.clone();
         if let Some(map) = op.as_object_mut() {

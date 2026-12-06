@@ -75,6 +75,8 @@ mod run_identity_tests;
 #[cfg(test)]
 mod saved_rhai_path_tests;
 #[cfg(test)]
+mod spec_tests;
+#[cfg(test)]
 mod version_tests;
 
 /// The API id of the per-database HTTP API, `GET /api/info` `api` in every answer of every host

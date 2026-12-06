@@ -4,11 +4,629 @@
     "title": "Graphersal HTTP API v1: database management",
     "version": "0.11.1",
     "summary": "Schema writes and checks, catalog (saved queries, compression, indexes), jobs, store, memory, workload, advisor, export, run administration.",
-    "description": "**Public, versioned.** The public management part of the HTTP API of a Graphersal server: schema writes and checks, the catalog (saved query definitions, compression rules, property indexes, export/load), scheduled jobs, the Store (checkpoints, marks, views, forks, rollback, attic, backups, compaction), memory and workload reports, the storage advisor, export and save, layers, the system journal, the run administration and the MCP statistics. Data access (queries, profiling, reads) is described in `openapi.json`.\n\nThe HTTP API is versioned in its path: the public endpoints are served under `/api/v1/` (this file and `openapi-admin.json`), the endpoints of Graphersal's own UI under `/api/ui/` (`openapi-ui.json`, not public). The former unversioned `/api/<endpoint>` aliases were removed in 0.12.0 (part of the one-time in-place fix of this API): an old path answers `404` with the problem code `endpoint_moved` and names the versioned path. `GET /api/info` (also `/api/v1/info`) is the version-neutral discovery endpoint: its `api` (`graphersal-database/1`) names the major version of this API, `api_paths` and `openapi_files` where it lives. Compatibility: additive changes (new endpoints, new optional request fields, new response fields) come in any release, so a client must ignore response fields it does not know; a removal or other breaking change of a public endpoint goes deprecate-then-remove. Before 1.0 such a removal may come in a minor release, never in a patch release, and only after the deprecation window (at least two minor releases). The policy: https://graphersal.dev/compatibility.html\n\nThe server binds the loopback interface only and has no authentication besides the optional MCP token (a host built on graphersal-serve may add its own).\n\nConventions: answers are JSON; an error is `{\"error\": \"...\"}` with a 4xx status (422 when the engine refuses). Form-like operations (`*/define`, `*/create`, `element/*`) answer 200 with `{ok: false, errors: [{field, message, help?}]}` for refused input. A page sends `X-Graphersal-Client: <id>` with every request so the change feed can name who committed. Request bodies are JSON (`Content-Type: application/json`). The schemas below are deliberately loose (objects with the documented keys); the authoritative descriptions of every answer are the Graphersal book's pages linked from `externalDocs`.",
+    "description": "**Public, versioned.** The public management part of the HTTP API of a Graphersal server: schema writes and checks, the catalog (saved query definitions, compression rules, property indexes, export/load), scheduled jobs, the Store (checkpoints, marks, views, forks, rollback, attic, backups, compaction), memory and workload reports, the storage advisor, export and save, layers, the system journal, the run administration and the MCP statistics. Data access (queries, profiling, reads) is described in `openapi.json`.\n\nThe HTTP API is versioned in its path: the public endpoints are served under `/api/v1/` (this file and `openapi-admin.json`), the endpoints of Graphersal's own UI under `/api/ui/` (`openapi-ui.json`, not public). The former unversioned `/api/<endpoint>` aliases were removed in 0.12.0 (part of the one-time in-place fix of this API): an old path answers `404` with the problem code `endpoint_moved` and names the versioned path. `GET /api/info` (also `/api/v1/info`) is the version-neutral discovery endpoint: its `api` (`graphersal-database/1`) names the major version of this API, `api_paths` and `openapi_files` where it lives. Compatibility: additive changes (new endpoints, new optional request fields, new response fields) come in any release, so a client must ignore response fields it does not know; a removal or other breaking change of a public endpoint goes deprecate-then-remove. Before 1.0 such a removal may come in a minor release, never in a patch release, and only after the deprecation window (at least two minor releases). The policy: https://graphersal.dev/compatibility.html\n\nThe server binds the loopback interface only and has no authentication besides the optional MCP token (a host built on graphersal-serve may add its own).\n\nConventions: request and answer bodies are JSON (`Content-Type: application/json`, or any `application/*+json`; `schema/patch` also `application/merge-patch+json`); every key is snake_case (outside user data and schema documents); instants are RFC 3339 texts in UTC (`...Z`), durations integers with their unit in the key (`_ms`, `_us`, `_ns`). Query results and parameters use the typed value encoding (`TypedValue`): JSON-native where JSON is lossless, else `{\"@type\", \"@value\"}`. Every error answer is an RFC 9457 problem document (`application/problem+json`, schema `Problem`) with the HTTP status of its numeric `code`: `{type, title, status, detail, instance?, code, retryable, help?, details?}`; the codes, titles, statuses and whether a retry can help are listed in `info.x-graphersal-error-codes` (the book's page \"HTTP API Errors\", the `type` URIs) and promised (a code keeps its meaning and status; `help` and `detail` are free text that improves over time); a retryable `503` sends `Retry-After: 1`. Form-like operations (`*/define`, `*/create`) refuse input with `400` and `details.errors: [{field, message, help?}]`. A client sends `X-Graphersal-Client: <id>` with every request: its runs are keyed by it (cancel, `run_id`) and the change feed names who committed. Revisions: `ETag` on the stored schema and saved queries, `If-Match` (`412`, `5009`) and `If-None-Match: *` (`412`, `5010`) on their writes.\n\nExtensions: `x-graphersal-writes` (every operation: `true` when it may change the database; a host that grants read access only refuses it, or for a query operation runs it under the reading authorizer), `x-graphersal-query` (the query operations), `x-graphersal-client-core` (the database operations of the client core, the contract a client library is generated from), `x-graphersal-error-codes` (in `info`: the engine's code table; on a client-core operation: the codes it can answer).",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
-    }
+    },
+    "x-graphersal-error-codes": [
+      {
+        "code": 1,
+        "name": "internal_error",
+        "title": "Internal error",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 2,
+        "name": "malformed_json",
+        "title": "Malformed JSON body",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 3,
+        "name": "unsupported_media_type",
+        "title": "Unsupported media type",
+        "status": 415,
+        "retryable": false
+      },
+      {
+        "code": 4,
+        "name": "unknown_field",
+        "title": "Unknown field",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 5,
+        "name": "invalid_request_body",
+        "title": "Invalid request body",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 6,
+        "name": "body_too_large",
+        "title": "Request body too large",
+        "status": 413,
+        "retryable": false
+      },
+      {
+        "code": 7,
+        "name": "unknown_endpoint",
+        "title": "Unknown endpoint",
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "code": 8,
+        "name": "method_not_allowed",
+        "title": "Method not allowed",
+        "status": 405,
+        "retryable": false
+      },
+      {
+        "code": 9,
+        "name": "endpoint_moved",
+        "title": "Endpoint served at another path",
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "code": 10,
+        "name": "feature_off",
+        "title": "Feature switched off",
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "code": 11,
+        "name": "invalid_query_parameter",
+        "title": "Invalid query parameter",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 12,
+        "name": "not_found",
+        "title": "Not found",
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "code": 1000,
+        "name": "invalid_request",
+        "title": "Invalid request",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1001,
+        "name": "syntax_error",
+        "title": "Syntax error",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1002,
+        "name": "unknown_function",
+        "title": "Unknown function",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1003,
+        "name": "gql_semantic_error",
+        "title": "Semantic error in the GQL query",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1004,
+        "name": "invalid_parameter",
+        "title": "Invalid parameter",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1005,
+        "name": "missing_parameter",
+        "title": "Missing parameter",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1006,
+        "name": "unknown_parameter",
+        "title": "Unknown parameter",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1007,
+        "name": "invalid_argument",
+        "title": "Invalid argument",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1010,
+        "name": "unknown_saved_query",
+        "title": "Unknown saved query",
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "code": 1011,
+        "name": "invalid_saved_query",
+        "title": "Invalid saved query",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1012,
+        "name": "unknown_definition",
+        "title": "Unknown definition",
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "code": 1020,
+        "name": "invalid_schema_document",
+        "title": "Invalid schema document",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1030,
+        "name": "invalid_option",
+        "title": "Invalid option",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1040,
+        "name": "invalid_definition",
+        "title": "Invalid definition",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1041,
+        "name": "invalid_run_id",
+        "title": "Invalid run id",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1050,
+        "name": "invalid_traversal",
+        "title": "Invalid traversal",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 2000,
+        "name": "forbidden",
+        "title": "Forbidden",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2004,
+        "name": "permission_denied",
+        "title": "Permission denied",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2005,
+        "name": "host_rejected",
+        "title": "Host not allowed",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2006,
+        "name": "origin_rejected",
+        "title": "Cross-origin request refused",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2007,
+        "name": "not_offered",
+        "title": "Not offered by this server",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2008,
+        "name": "admin_token_invalid",
+        "title": "Admin token missing or invalid",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2009,
+        "name": "outside_file_root",
+        "title": "Path outside the file root",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2010,
+        "name": "read_only_request",
+        "title": "Request may only read",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 3000,
+        "name": "operation_failed",
+        "title": "Operation failed",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3001,
+        "name": "type_error",
+        "title": "Type error",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3002,
+        "name": "property_not_found",
+        "title": "Property not found",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3003,
+        "name": "unsupported",
+        "title": "Not supported",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3004,
+        "name": "merge_vertex_unresolved",
+        "title": "Merge vertex unresolved",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3005,
+        "name": "invalid_merge",
+        "title": "Invalid merge",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3006,
+        "name": "element_not_found",
+        "title": "Element not found",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3007,
+        "name": "arithmetic_error",
+        "title": "Arithmetic error",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3008,
+        "name": "invalid_value",
+        "title": "Invalid value",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3009,
+        "name": "fail_step",
+        "title": "fail() step reached",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3010,
+        "name": "script_error",
+        "title": "Script error",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3011,
+        "name": "embedder_error",
+        "title": "Embedder error",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3012,
+        "name": "file_error",
+        "title": "File error",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 4000,
+        "name": "persistence_failed",
+        "title": "Persistence failed",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 4001,
+        "name": "storage_failed",
+        "title": "Storage failed",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 4002,
+        "name": "disk_full",
+        "title": "Disk full",
+        "status": 507,
+        "retryable": true
+      },
+      {
+        "code": 4003,
+        "name": "store_damaged",
+        "title": "Store damaged",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 4004,
+        "name": "commit_failed",
+        "title": "Commit failed",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 4005,
+        "name": "rollback_failed",
+        "title": "Rollback failed",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 4006,
+        "name": "store_locked",
+        "title": "Store locked",
+        "status": 409,
+        "retryable": true
+      },
+      {
+        "code": 4007,
+        "name": "unsupported_format",
+        "title": "Unsupported format",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 4008,
+        "name": "backup_failed",
+        "title": "Backup failed",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 5000,
+        "name": "data_conflict",
+        "title": "Data conflict",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 5001,
+        "name": "schema_violation",
+        "title": "Schema violation",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 5002,
+        "name": "existing_data_violates_schema",
+        "title": "Existing data violates the schema",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 5003,
+        "name": "element_removed",
+        "title": "Element removed",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 5004,
+        "name": "duplicate_id",
+        "title": "Duplicate id",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 5005,
+        "name": "unique_violation",
+        "title": "Unique constraint violated",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 5006,
+        "name": "derived_property",
+        "title": "Derived property",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 5007,
+        "name": "invalid_property_value",
+        "title": "Invalid property value",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 5008,
+        "name": "commit_rejected",
+        "title": "Commit rejected",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 5009,
+        "name": "revision_mismatch",
+        "title": "Revision mismatch",
+        "status": 412,
+        "retryable": false
+      },
+      {
+        "code": 5010,
+        "name": "already_exists",
+        "title": "Already exists",
+        "status": 412,
+        "retryable": false
+      },
+      {
+        "code": 5011,
+        "name": "definition_conflict",
+        "title": "Definition conflict",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 5012,
+        "name": "vector_rule_failed",
+        "title": "Vector rule failed",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6000,
+        "name": "limit_exceeded",
+        "title": "Limit exceeded",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6001,
+        "name": "cancelled",
+        "title": "Cancelled",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 6002,
+        "name": "timeout",
+        "title": "Timeout",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6003,
+        "name": "memory_budget",
+        "title": "Memory budget exceeded",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6004,
+        "name": "script_limit",
+        "title": "Script limit reached",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6005,
+        "name": "result_too_large",
+        "title": "Result too large",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6006,
+        "name": "busy",
+        "title": "Busy",
+        "status": 503,
+        "retryable": true
+      },
+      {
+        "code": 6007,
+        "name": "too_many_definitions",
+        "title": "Too many definitions",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6008,
+        "name": "too_many_connections",
+        "title": "Too many connections",
+        "status": 503,
+        "retryable": true
+      },
+      {
+        "code": 7000,
+        "name": "state_conflict",
+        "title": "State conflict",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 7002,
+        "name": "loading",
+        "title": "Loading",
+        "status": 503,
+        "retryable": true
+      },
+      {
+        "code": 7003,
+        "name": "read_only",
+        "title": "Database is read-only",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 7004,
+        "name": "stopping",
+        "title": "Stopping",
+        "status": 503,
+        "retryable": true
+      },
+      {
+        "code": 7006,
+        "name": "not_saveable",
+        "title": "Nothing to save to",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 7007,
+        "name": "operation_running",
+        "title": "Operation running",
+        "status": 409,
+        "retryable": true
+      },
+      {
+        "code": 7008,
+        "name": "no_store",
+        "title": "No store",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 7009,
+        "name": "run_id_in_use",
+        "title": "Run id in use",
+        "status": 409,
+        "retryable": false
+      }
+    ]
   },
   "externalDocs": {
     "description": "The dev server in the Graphersal book",
@@ -67,7 +685,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/openapi-admin.json": {
@@ -87,7 +706,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/mcp/stats": {
@@ -96,7 +716,7 @@
           "MCP"
         ],
         "summary": "MCP usage statistics",
-        "description": "How the MCP endpoint (`--mcp`) was used since the process started, kept in memory only (nothing is written; a restart starts from zero): `{started_at, uptimeS, note, requests: {total, withoutSession, busy503}, methods: {<JSON-RPC method>: n, (notification), (other)}, sessions: {initialized, activeLast5Min, activeIsEstimate}, refusals: {queueFull, queueTimeout, clientLimit, tooManyConnections, stopping, unknownSession, unauthorized, invalidRequest}, latencyBucketsMs, tools: [..], savedQueries: [..], clients: [{name, version, initialized, requests, toolCalls}], clientsKept, clientsMax, read_only, statelessSessions}`; a tool or saved-query row is `{name, calls, errors, totalMs, meanMs, maxMs, histogram, answerChars}` (most calls first; `histogram[i]` counts calls below `latencyBucketsMs[i]`, the last entry the slower ones). 404 without `--mcp`.",
+        "description": "How the MCP endpoint (`--mcp`) was used since the process started, kept in memory only (nothing is written; a restart starts from zero): `{started_at, uptime_ms, note, requests: {total, without_session, busy503}, methods: {<JSON-RPC method>: n, (notification), (other)}, sessions: {initialized, active_last_5_min, active_is_estimate}, refusals: {queue_full, queue_timeout, client_limit, too_many_connections, stopping, unknown_session, unauthorized, invalid_request}, latency_buckets_ms, tools: [..], saved_queries: [..], clients: [{name, version, initialized, requests, tool_calls}], clients_kept, clients_max, read_only, stateless_sessions}` (`started_at` an RFC 3339 instant); a tool or saved-query row is `{name, calls, errors, total_us, mean_us, max_us, histogram, answer_chars}` (most calls first; `histogram[i]` counts calls below `latency_buckets_ms[i]`, the last entry the slower ones). 404 without `--mcp`.",
         "operationId": "getApiV1McpStats",
         "responses": {
           "200": {
@@ -110,7 +730,8 @@
           "404": {
             "$ref": "#/components/responses/E404"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/admin/runs": {
@@ -226,14 +847,9 @@
           "403": {
             "description": "The token is missing or wrong, or the server is in allow-list mode.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -241,19 +857,15 @@
           "404": {
             "description": "The run administration is off (the default): `the run administration is off: start the server with --admin-runs`.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/admin/runs/cancel": {
@@ -314,14 +926,9 @@
           "403": {
             "description": "The token is missing or wrong, or the server is in allow-list mode.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -329,22 +936,18 @@
           "404": {
             "description": "The run administration is off (the default): `the run administration is off: start the server with --admin-runs`.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
-                      "type": "string"
-                    }
-                  }
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/memory": {
@@ -364,7 +967,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/memory/report": {
@@ -373,7 +977,7 @@
           "Optimize"
         ],
         "summary": "Memory report",
-        "description": "The memory report: one row per (element, label, property) with bytes, value types, size histogram, distinct strings, compression and index use; labels; the structure's totals. Read-only. `{ok: true, report}` or `{ok: false, error}`.",
+        "description": "The memory report: one row per (element, label, property) with bytes, value types, size histogram, distinct strings, compression and index use; labels; the structure's totals. Read-only. `{ok: true, report}`; a failure is a problem document.",
         "operationId": "postApiV1MemoryReport",
         "requestBody": {
           "required": true,
@@ -427,7 +1031,8 @@
           "400": {
             "$ref": "#/components/responses/E400"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/layer/diff": {
@@ -436,7 +1041,7 @@
           "Graph"
         ],
         "summary": "Layer diff",
-        "description": "What a layered graph (`--layer`, `--layer-store`) changed against its base: added, removed (with the base's values) and modified (base value -> layer value per property) vertices and edges, the form of the DSL's `g.layer_diff()` (snake_case keys). An empty diff on a graph without layers. Read-only. `{ok: true, diff: {added, removed, modified, truncated}}` or `{ok: false, error}`.",
+        "description": "What a layered graph (`--layer`, `--layer-store`) changed against its base: added, removed (with the base's values) and modified (base value -> layer value per property) vertices and edges, the form of the DSL's `g.layer_diff()` (snake_case keys). An empty diff on a graph without layers. Read-only. `{ok: true, diff: {added, removed, modified, truncated}}`; a failure is a problem document.",
         "operationId": "postApiV1LayerDiff",
         "requestBody": {
           "required": true,
@@ -504,7 +1109,8 @@
           "400": {
             "$ref": "#/components/responses/E400"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/layer/reset": {
@@ -513,7 +1119,7 @@
           "Graph"
         ],
         "summary": "Discard a layer's changes",
-        "description": "Discards every change the served layer (`--layer`, `--layer-store`) made over its base (data, schema, catalog) in ONE commit (journaled on a layer store); the base is never written, the layer is served on, now equal to its base. No body. `{ok: true, reset: {added, modified, removed: {vertices, edges}, schema, definitions}, info}` (what was discarded, the new graph info) or `{ok: false, error}` (not a layer, a read-only graph). A writing route: refused on a read-only request.",
+        "description": "Discards every change the served layer (`--layer`, `--layer-store`) made over its base (data, schema, catalog) in ONE commit (journaled on a layer store); the base is never written, the layer is served on, now equal to its base. No body. `{ok: true, reset: {added, modified, removed: {vertices, edges}, schema, definitions}, info}` (what was discarded, the new graph info); a graph that is not a layer is `400` (`1000`), a read-only one `409` (`7003`). A writing route: refused on a read-only request.",
         "operationId": "postApiV1LayerReset",
         "responses": {
           "200": {
@@ -524,7 +1130,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/workload": {
@@ -563,7 +1170,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/journal": {
@@ -697,7 +1305,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/schema/set": {
@@ -710,13 +1319,10 @@
         "operationId": "postApiV1SchemaSet",
         "parameters": [
           {
-            "name": "If-Match",
-            "in": "header",
-            "required": false,
-            "description": "A revision from an earlier `ETag`: the write is refused with 412 (code 5009, `details.revision` = the current revision) when the document has another one. Without the header the last write wins.",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/XGraphersalClient"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           },
           {
             "name": "mode",
@@ -737,17 +1343,21 @@
           "required": false,
           "content": {
             "application/json": {
-              "schema": {}
+              "schema": {
+                "$ref": "#/components/schemas/SchemaDocument"
+              }
             }
           },
           "description": "A schema."
         },
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The graph's info after the write, with the new `revision`.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/GraphInfoWithRevision"
+                }
               }
             },
             "headers": {
@@ -759,16 +1369,59 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412Revision"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           },
-          "412": {
-            "$ref": "#/components/responses/E412Revision"
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          },
+          "507": {
+            "$ref": "#/components/responses/E507"
           }
-        }
+        },
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          3,
+          6,
+          11,
+          1020,
+          2005,
+          2006,
+          2007,
+          2010,
+          4000,
+          4001,
+          4002,
+          4004,
+          4006,
+          5002,
+          5008,
+          5009,
+          6006,
+          7002,
+          7003,
+          7004
+        ],
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/schema/patch": {
@@ -793,10 +1446,12 @@
         },
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The stored schema after the patch; `ETag`: its new revision.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SchemaDocument"
+                }
               }
             },
             "headers": {
@@ -808,27 +1463,66 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
+          },
+          "412": {
+            "$ref": "#/components/responses/E412Revision"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           },
-          "412": {
-            "$ref": "#/components/responses/E412Revision"
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          },
+          "507": {
+            "$ref": "#/components/responses/E507"
           }
         },
         "parameters": [
           {
-            "name": "If-Match",
-            "in": "header",
-            "required": false,
-            "description": "A revision from an earlier `ETag`: the write is refused with 412 (code 5009, `details.revision` = the current revision) when the document has another one. Without the header the last write wins.",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/XGraphersalClient"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
-        ]
+        ],
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          3,
+          6,
+          1020,
+          2005,
+          2006,
+          2007,
+          2010,
+          4000,
+          4001,
+          4002,
+          4004,
+          4006,
+          5002,
+          5008,
+          5009,
+          6006,
+          7002,
+          7003,
+          7004
+        ],
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/schema/validate": {
@@ -843,26 +1537,61 @@
           "required": false,
           "content": {
             "application/json": {
-              "schema": {}
+              "schema": {
+                "$ref": "#/components/schemas/SchemaDocument"
+              }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The check of the proposed schema against the data.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SchemaValidation"
+                }
               }
             }
           },
           "400": {
             "$ref": "#/components/responses/E400"
           },
-          "422": {
-            "$ref": "#/components/responses/E422"
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
           }
-        }
+        },
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          3,
+          6,
+          1020,
+          2005,
+          2006,
+          2007,
+          6006,
+          7002,
+          7004
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XGraphersalClient"
+          }
+        ],
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/schema/validate-patch": {
@@ -896,7 +1625,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/schema/diff": {
@@ -930,7 +1660,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/queries/define": {
@@ -939,55 +1670,26 @@
           "Catalog"
         ],
         "summary": "Define a saved query",
-        "description": "`{ok: true, query}` or `{ok: false, errors}` (always 200); `replaces` renames in the same commit. The answer carries the new `revision` (also as `ETag`). `If-Match` names the revision of the query written (`replaces` when given); `If-None-Match: *` creates only when absent.",
+        "description": "`{ok: true, query, revision}`; refused input is `400` `invalid_saved_query` (`1011`) with `details.errors: [{field, message, help?}]`; `replaces` renames in the same commit. The answer carries the new `revision` (also as `ETag`). `If-Match` names the revision of the query written (`replaces` when given); `If-None-Match: *` creates only when absent.",
         "operationId": "postApiV1QueriesDefine",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string"
-                  },
-                  "folder": {
-                    "type": "string"
-                  },
-                  "description": {
-                    "type": "string"
-                  },
-                  "language": {
-                    "type": "string",
-                    "enum": [
-                      "rhai",
-                      "gql"
-                    ]
-                  },
-                  "params": {
-                    "type": "array"
-                  },
-                  "body": {
-                    "type": "string"
-                  },
-                  "replaces": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "name",
-                  "body"
-                ]
+                "$ref": "#/components/schemas/SavedQueryDefinition"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The query as stored.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SavedQueryDefined"
+                }
               }
             },
             "headers": {
@@ -999,36 +1701,74 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           },
           "412": {
             "$ref": "#/components/responses/E412Revision"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          },
+          "507": {
+            "$ref": "#/components/responses/E507"
           }
         },
         "parameters": [
           {
-            "name": "If-Match",
-            "in": "header",
-            "required": false,
-            "description": "A revision from an earlier `ETag`: the write is refused with 412 (code 5009, `details.revision` = the current revision) when the document has another one. Without the header the last write wins.",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/XGraphersalClient"
           },
           {
-            "name": "If-None-Match",
-            "in": "header",
-            "required": false,
-            "description": "Only `*`: define only when no query of that name exists; otherwise 412 (code 5010).",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "*"
-              ]
-            }
+            "$ref": "#/components/parameters/IfMatch"
+          },
+          {
+            "$ref": "#/components/parameters/IfNoneMatch"
           }
-        ]
+        ],
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          1011,
+          2005,
+          2006,
+          2007,
+          2010,
+          4000,
+          4001,
+          4002,
+          4004,
+          4006,
+          5008,
+          5009,
+          5010,
+          5011,
+          6006,
+          6007,
+          7002,
+          7003,
+          7004
+        ],
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/queries/drop": {
@@ -1059,37 +1799,86 @@
         },
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "Whether the query existed (and was dropped).",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dropped": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "dropped"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
           },
           "400": {
             "$ref": "#/components/responses/E400"
           },
-          "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+          "403": {
+            "$ref": "#/components/responses/E403"
           },
-          "422": {
-            "$ref": "#/components/responses/E422"
+          "409": {
+            "$ref": "#/components/responses/E409"
           },
           "412": {
             "$ref": "#/components/responses/E412Revision"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          },
+          "507": {
+            "$ref": "#/components/responses/E507"
           }
         },
         "parameters": [
           {
-            "name": "If-Match",
-            "in": "header",
-            "required": false,
-            "description": "A revision from an earlier `ETag`: the write is refused with 412 (code 5009, `details.revision` = the current revision) when the document has another one. Without the header the last write wins.",
-            "schema": {
-              "type": "string"
-            }
+            "$ref": "#/components/parameters/XGraphersalClient"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
           }
-        ]
+        ],
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          2005,
+          2006,
+          2007,
+          2010,
+          4000,
+          4001,
+          4002,
+          4004,
+          4006,
+          5008,
+          5009,
+          5011,
+          6006,
+          7002,
+          7003,
+          7004
+        ],
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/queries/move": {
@@ -1133,13 +1922,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/catalog/export": {
@@ -1159,7 +1952,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/catalog/load": {
@@ -1205,20 +1999,21 @@
           "403": {
             "description": "With a file root (`ContextBuilder::file_root`, EXPERIMENTAL): the catalog holds a job that writes outside the root (a stored job path must be absolute and inside the root); nothing is loaded: `nothing was loaded: job '<name>' writes '<path>' (<reason>); stored job paths must be absolute, and paths must lie inside the server's file root`.",
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
           },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/compression": {
@@ -1238,7 +2033,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/compression/define": {
@@ -1247,7 +2043,7 @@
           "Catalog"
         ],
         "summary": "Define a compression rule",
-        "description": "`{ok: true, rule}` or `{ok: false, errors}` (always 200).",
+        "description": "`{ok: true, rule}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`.",
         "operationId": "postApiV1CompressionDefine",
         "requestBody": {
           "required": true,
@@ -1271,7 +2067,7 @@
                   "codec": {
                     "type": "string"
                   },
-                  "minBytes": {
+                  "min_bytes": {
                     "type": "integer"
                   },
                   "dictionary": {
@@ -1302,10 +2098,14 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/compression/estimate": {
@@ -1314,7 +2114,7 @@
           "Catalog"
         ],
         "summary": "Estimate compression",
-        "description": "What candidate rules would save on the current data; changes nothing. `{ok: true, estimate}` or `{ok: false, errors}`.",
+        "description": "What candidate rules would save on the current data; changes nothing. `{ok: true, estimate}`; refused input is `400` (`1040`) with `details.errors`.",
         "operationId": "postApiV1CompressionEstimate",
         "requestBody": {
           "required": true,
@@ -1333,7 +2133,7 @@
                     "type": "string"
                   },
                   "codec": {},
-                  "minBytes": {
+                  "min_bytes": {
                     "type": "integer"
                   },
                   "dictionary": {
@@ -1360,7 +2160,8 @@
           "400": {
             "$ref": "#/components/responses/E400"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/compression/drop-many": {
@@ -1404,13 +2205,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/compression/drop": {
@@ -1451,13 +2256,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/compression/recompress": {
@@ -1498,13 +2307,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/indexes/create": {
@@ -1513,7 +2326,7 @@
           "Catalog"
         ],
         "summary": "Create a property index",
-        "description": "`{ok: true, index}` or `{ok: false, errors}` (always 200).",
+        "description": "`{ok: true, index}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`.",
         "operationId": "postApiV1IndexesCreate",
         "requestBody": {
           "required": true,
@@ -1561,10 +2374,14 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/indexes/drop": {
@@ -1605,13 +2422,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/jobs": {
@@ -1620,7 +2441,7 @@
           "Jobs"
         ],
         "summary": "Scheduled jobs",
-        "description": "`{timeZone, store, jobs}`: the system jobs, then the jobs of users, each with schedule, enabled, nextAt, last run, run counts, `scheduled`/`reason`; a user job with action, args, path and effects.",
+        "description": "`{time_zone, store, jobs}`: the system jobs, then the jobs of users, each with schedule, enabled, `next_at` (RFC 3339), last run, run counts, `scheduled`/`reason`; a user job with action, args, path and effects.",
         "operationId": "getApiV1Jobs",
         "responses": {
           "200": {
@@ -1631,7 +2452,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/jobs/define": {
@@ -1640,7 +2462,7 @@
           "Jobs"
         ],
         "summary": "Define a job",
-        "description": "Defines or replaces a job of a user: `{ok: true, job}` or `{ok: false, errors}` (always 200). With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) a backup job's `path` is resolved under the root (a relative path is relative to the root; `..` and symbolic links are resolved) and the job stores the resolved path; a path that leaves the root is refused in `{ok: false, errors}` (still 200).",
+        "description": "Defines or replaces a job of a user: `{ok: true, job}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`. With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) a backup job's `path` is resolved under the root (a relative path is relative to the root; `..` and symbolic links are resolved) and the job stores the resolved path; a path that leaves the root is refused like other input (`400`, `details.errors`).",
         "operationId": "postApiV1JobsDefine",
         "requestBody": {
           "required": true,
@@ -1709,10 +2531,14 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/jobs/drop": {
@@ -1753,13 +2579,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/jobs/enable": {
@@ -1804,13 +2634,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/jobs/schedule": {
@@ -1857,13 +2691,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/jobs/run": {
@@ -1904,13 +2742,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/jobs/history": {
@@ -1958,7 +2800,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/advise": {
@@ -1967,7 +2810,7 @@
           "Optimize"
         ],
         "summary": "Storage advice",
-        "description": "The storage advisor's recommendations (create or drop an index, add or drop a compression rule), each with evidence, cost, memory effect, impact (ordered by it), confidence and its command; `dismissed` and `applied` outcomes. Read-only. `{ok: true, advice}` or `{ok: false, error}`.",
+        "description": "The storage advisor's recommendations (create or drop an index, add or drop a compression rule), each with evidence, cost, memory effect, impact (ordered by it), confidence and its command; `dismissed` and `applied` outcomes. Read-only. `{ok: true, advice}`; a failure is a problem document.",
         "operationId": "postApiV1Advise",
         "requestBody": {
           "required": true,
@@ -2030,7 +2873,8 @@
           "400": {
             "$ref": "#/components/responses/E400"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/advise/apply": {
@@ -2039,7 +2883,7 @@
           "Optimize"
         ],
         "summary": "Apply one or several recommendations",
-        "description": "Recomputes the advice for `spec`, finds `id` and runs its catalog command (one commit): `{ok: true, id, kind, result}` or `{ok: false, error}`. With `ids` instead of `id`: applies every recommendation named in ONE commit (all new compression rules in one pass over the data), all or nothing: `{ok: true, applied: [{id, kind, title, memory_bytes}], memory_bytes}` or `{ok: false, error}`.",
+        "description": "Recomputes the advice for `spec`, finds `id` and runs its catalog command (one commit): `{ok: true, id, kind, result}`; a failure is a problem document. With `ids` instead of `id`: applies every recommendation named in ONE commit (all new compression rules in one pass over the data), all or nothing: `{ok: true, applied: [{id, kind, title, memory_bytes}], memory_bytes}`; a failure is a problem document.",
         "operationId": "postApiV1AdviseApply",
         "requestBody": {
           "required": true,
@@ -2108,10 +2952,14 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/advise/dismiss": {
@@ -2155,10 +3003,14 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/advise/restore": {
@@ -2199,10 +3051,14 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/export": {
@@ -2247,7 +3103,8 @@
           "400": {
             "$ref": "#/components/responses/E400"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/save": {
@@ -2267,13 +3124,17 @@
               }
             }
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409Write"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/store": {
@@ -2293,7 +3154,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/store/summary": {
@@ -2313,7 +3175,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/store/details": {
@@ -2336,7 +3199,8 @@
           "409": {
             "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/store/checkpoint": {
@@ -2371,13 +3235,17 @@
               }
             }
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409Write"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/store/mark": {
@@ -2418,13 +3286,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409Write"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/store/snapshot": {
@@ -2477,16 +3349,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
-          "422": {
-            "$ref": "#/components/responses/E422"
-          },
           "404": {
             "$ref": "#/components/responses/E404"
           },
           "409": {
             "$ref": "#/components/responses/E409"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/store/view": {
@@ -2525,13 +3398,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409Write"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/store/live": {
@@ -2551,10 +3428,14 @@
               }
             }
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409Write"
+            "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/store/fork": {
@@ -2600,7 +3481,7 @@
             "$ref": "#/components/responses/E403FileRoot"
           },
           "409": {
-            "$ref": "#/components/responses/E409Write"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
@@ -2608,7 +3489,8 @@
           "500": {
             "$ref": "#/components/responses/E500FileRoot"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/store/rollback": {
@@ -2650,13 +3532,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409Write"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/store/attic/changes": {
@@ -2714,7 +3600,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/store/attic/restore": {
@@ -2755,13 +3642,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409Write"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/store/attic/fork": {
@@ -2810,7 +3701,7 @@
             "$ref": "#/components/responses/E403FileRoot"
           },
           "409": {
-            "$ref": "#/components/responses/E409Write"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
@@ -2818,7 +3709,8 @@
           "500": {
             "$ref": "#/components/responses/E500FileRoot"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/store/attic/remove": {
@@ -2859,13 +3751,17 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409Write"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/store/verify": {
@@ -2888,7 +3784,8 @@
           "409": {
             "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/store/backup": {
@@ -2933,7 +3830,7 @@
             "$ref": "#/components/responses/E403FileRoot"
           },
           "409": {
-            "$ref": "#/components/responses/E409Write"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
@@ -2941,7 +3838,8 @@
           "500": {
             "$ref": "#/components/responses/E500FileRoot"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/v1/store/compaction": {
@@ -2950,7 +3848,7 @@
           "Store"
         ],
         "summary": "Compaction advice",
-        "description": "`{compaction: {recommended, reason, reclaimableBytes, ...}}`.",
+        "description": "`{compaction: {recommended, reason, reclaimable_bytes, ...}}`.",
         "operationId": "getApiV1StoreCompaction",
         "responses": {
           "200": {
@@ -2964,7 +3862,8 @@
           "409": {
             "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/store/compact": {
@@ -2999,87 +3898,634 @@
               }
             }
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409Write"
+            "$ref": "#/components/responses/E409"
           },
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     }
   },
   "components": {
     "schemas": {
-      "Error": {
+      "Problem": {
         "type": "object",
+        "description": "An error answer: a problem document of RFC 9457 (`application/problem+json`). The codes, their status and title: the book's page `book/src/reference/errors.md` (published at https://server.graphersal.dev/docs/reference/errors.html, the `type` URIs).",
         "properties": {
-          "error": {
+          "type": {
+            "type": "string",
+            "format": "uri",
+            "description": "The error code's documentation: the errors page with the code as its anchor (`...errors.html#7501`)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Stable per code."
+          },
+          "status": {
+            "type": "integer",
+            "description": "The HTTP status (the code's)."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What happened this time, in one sentence."
+          },
+          "instance": {
+            "type": "string",
+            "description": "Not sent by the server's own errors."
+          },
+          "code": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999,
+            "description": "The error code (shared meanings use the engine's numbers; the server's own lie in x500-x999 and 9500-9999)."
+          },
+          "retryable": {
+            "type": "boolean",
+            "description": "Whether the same request can succeed later; a retryable `503` also sends `Retry-After: 1`."
+          },
+          "help": {
+            "type": "string",
+            "description": "What to do."
+          },
+          "details": {
+            "type": "object",
+            "description": "Data of the code: `revision` (5009), `state` and `name` (a database not loaded), `login` (401), `parameter` (0011), `field` (0004), `served_at` (0009), `name`."
+          },
+          "login": {
+            "type": "string",
+            "description": "A `401` only: the login page (`/`), also in `details.login`. Kept for the engine's playground until the next engine minor; read `details.login`."
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code",
+          "retryable"
+        ]
+      },
+      "GraphInfo": {
+        "type": "object",
+        "description": "The served graph: its name and kind, counts, schema mode and catalog counts.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "What was loaded (`modern`, `empty`, `store`, `file`, ...)."
+          },
+          "vertex_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "edge_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "schema_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "none",
+              "open",
+              "closed",
+              null
+            ],
+            "description": "The stored schema's mode; `null` without a stored schema."
+          },
+          "saved_queries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "compression_rules": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "property_indexes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "catalog": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Every definition kind's count by kind name."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "layer": {
+            "type": "object",
+            "description": "Only on a layered graph: the layer's facts."
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "vertex_count",
+          "edge_count",
+          "schema_mode",
+          "saved_queries",
+          "compression_rules",
+          "property_indexes",
+          "catalog",
+          "warnings"
+        ]
+      },
+      "QueryEffect": {
+        "type": "object",
+        "description": "One inferred effect of a saved query's body.",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "element": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`vertex`, `edge`, or `null` when open."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` when open."
+          },
+          "text": {
             "type": "string"
           }
         },
         "required": [
-          "error"
+          "action",
+          "element",
+          "label",
+          "text"
         ]
+      },
+      "SavedQuery": {
+        "type": "object",
+        "description": "A saved query: its entry (list) or, from `queries/get` and `queries/define`, the full form with `body`, `meta` and `revision`.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "params": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "schema": {
+                  "type": "object",
+                  "description": "The parameter's JSON Schema."
+                },
+                "default": {
+                  "description": "The default value, when the parameter has one."
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "schema",
+                "required"
+              ]
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "description": "`error`: the query cannot run (its body does not compile, its dialect is unknown, ...), `error` says why."
+          },
+          "error": {
+            "type": "string"
+          },
+          "writes": {
+            "type": "boolean",
+            "description": "A call may write."
+          },
+          "effects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueryEffect"
+            }
+          },
+          "denied_writes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueryEffect"
+            },
+            "description": "The writes of a read-only query's body that a call would refuse."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "rhai",
+              "gql"
+            ]
+          },
+          "dialect": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "body": {
+            "type": "string",
+            "description": "Full form only."
+          },
+          "meta": {
+            "description": "Full form only: the host's own data, `null` without."
+          },
+          "revision": {
+            "type": "string",
+            "description": "Full form only: also the `ETag`."
+          }
+        },
+        "required": [
+          "name",
+          "folder",
+          "description",
+          "params",
+          "status",
+          "writes",
+          "effects",
+          "denied_writes",
+          "language",
+          "dialect"
+        ]
+      },
+      "SchemaDocument": {
+        "type": "object",
+        "description": "A Graphersal schema document: the envelope (`$schema`, `meta`, `mode`, `vertices`, `edges`) around a strict subset of JSON Schema 2020-12 for each label's properties (the book's page \"Schemas\").",
+        "properties": {
+          "$schema": {
+            "type": "string"
+          },
+          "meta": {
+            "type": "object"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "none",
+              "open",
+              "closed"
+            ]
+          },
+          "vertices": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "edges": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "SchemaValidation": {
+        "type": "object",
+        "description": "A proposed schema checked against the data; nothing is applied.",
+        "properties": {
+          "compatible": {
+            "type": "boolean",
+            "description": "The data satisfies the proposed schema."
+          },
+          "diff": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "The changes from the stored schema."
+          },
+          "fill": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "The defaults the schema would fill in."
+          },
+          "violations": {
+            "type": "object",
+            "description": "`{elements_checked, groups, mode, omitted_violations, total_violations, violating_elements}`."
+          }
+        },
+        "required": [
+          "compatible",
+          "diff",
+          "violations"
+        ]
+      },
+      "SavedQueryDefinition": {
+        "type": "object",
+        "description": "A saved query to define (or replace). Refused input answers `400` `invalid_saved_query` (`1011`) with `details.errors: [{field, message, help?}]`.",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "A Rhai identifier such as `top_customers`."
+          },
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "params": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "schema": {
+                  "type": "object"
+                },
+                "default": {},
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name"
+              ]
+            }
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "rhai",
+              "gql"
+            ],
+            "default": "rhai"
+          },
+          "body": {
+            "type": "string",
+            "description": "Rhai: exactly one function named like the query, its parameters the declared ones; GQL: a query whose `$name`s are the declared parameters."
+          },
+          "meta": {
+            "description": "The host's own data, stored with the query."
+          },
+          "replaces": {
+            "type": "string",
+            "description": "Rename: the query this one replaces, dropped in the same commit."
+          }
+        },
+        "required": [
+          "name",
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "SavedQueryDefined": {
+        "type": "object",
+        "description": "The query as stored (also its revision as `ETag`).",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true,
+            "description": "Always `true` (a refusal is a problem document)."
+          },
+          "query": {
+            "$ref": "#/components/schemas/SavedQuery"
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "query",
+          "revision"
+        ]
+      },
+      "GraphInfoWithRevision": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/GraphInfo"
+          }
+        ],
+        "type": "object",
+        "description": "The graph's info after the write, with the stored schema's new `revision` (also the `ETag`).",
+        "properties": {
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision"
+        ]
+      }
+    },
+    "parameters": {
+      "XGraphersalClient": {
+        "name": "X-Graphersal-Client",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "description": "The client's id (a client library sends one UUID per instance): runs are keyed by it, so `POST /api/v1/cancel` stops this client's runs and nobody else's, `run_id` is a sequence per client, a failure's `instance` names the run, and the change feed names who committed (`by`). Without it a run is anonymous (it cannot be cancelled by id)."
+      },
+      "IfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string"
+        },
+        "description": "`\"<revision>\"`: the revision the change is based on (`*` checks nothing). Stale: `412` (code `5009`, `details.revision`: the current one)."
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "*"
+          ]
+        },
+        "description": "Only `*`: create only when nothing of that name exists; otherwise `412` (code `5010`)."
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "`\"<revision>\"`: send it back as `If-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "RetryAfter": {
+        "description": "Seconds to wait before retrying (`1`): sent with every `503`.",
+        "schema": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "responses": {
       "E400": {
-        "description": "A malformed request (missing body field, not JSON).",
+        "description": "The request is invalid: malformed JSON (`0002`), an unknown key (`0004`, `details.field`), a missing or wrongly typed field (`0005`), an invalid query, parameter, option or document (`1xxx`); field errors of a form-like operation in `details.errors: [{field, message, help?}]`.",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "E403": {
+        "description": "Refused: a `Host` or `Origin` this server does not answer (`2005`, `2006`), not offered in allow-list mode (`2007`), denied by the authorizer (`2004`), a write on a request the host marked read-only (`2010`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
       },
       "E404": {
-        "description": "Unknown endpoint, id or a disabled feature.",
+        "description": "Not found: a path no endpoint answers (`0007`), a feature switched off (`0010`), an unknown saved query or definition (`1010`, `1012`), a missing element (`0012`).",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
       },
       "E409": {
-        "description": "Not possible in the server's state (no store, a read-only view, a conflict).",
+        "description": "Not possible in the database's state: read-only (`7003`), no store (`7008`), another operation running (`7007`), a run id in use (`7009`), cancelled (`6001`), a conflict of the data (`5xxx`).",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "E412Revision": {
+        "description": "A precondition failed: `If-Match` names another revision (`5009`, `details.revision` = the current revision, absent when the document does not exist) or `If-None-Match: *` and it exists (`5010`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "E413": {
+        "description": "The body is larger than accepted (`0006`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "E415": {
+        "description": "The body's media type is not JSON (`0003`): send `Content-Type: application/json` (or `application/*+json`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
       },
       "E422": {
-        "description": "Refused by the engine (the diagnostic in `error`).",
+        "description": "The engine refused the operation: execution (`3xxx`), schema and data rules (`5xxx`), limits (`6xxx`).",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
       },
-      "E409ReadOnlyRequest": {
-        "description": "A request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL): every route that writes is refused before anything runs, with `the graph is served read-only: writes are refused. This request has read access only: ask for write access to change the data.` (`READ_ONLY_HEADLINE`, `READ_ONLY_REQUEST_HELP`).",
+      "E500": {
+        "description": "An internal or persistence failure (`0001`, `4xxx`).",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
       },
-      "E409Write": {
-        "description": "Not possible in the server's state (no store, a read-only view, a conflict), or a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL), refused before anything runs with `the graph is served read-only: writes are refused. This request has read access only: ask for write access to change the data.` (`READ_ONLY_HEADLINE`, `READ_ONLY_REQUEST_HELP`).",
+      "E503": {
+        "description": "Not now, retry (`Retry-After: 1`): the graph is loading (`7002`), the server is stopping (`7004`), the session's queue is full (`6006`).",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        }
+      },
+      "E507": {
+        "description": "The disk is full (`4002`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
@@ -3087,9 +4533,9 @@
       "E403FileRoot": {
         "description": "With a file root (`ContextBuilder::file_root`, EXPERIMENTAL): a `dir` that resolves outside it (a relative `dir` is resolved under the root; `..` and symbolic links are resolved): `'<dir>' is outside the server's file root: paths must lie inside the server's file root (a relative path is resolved under it)`. Without a `dir` the default directory next to the store is used, unchecked.",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
@@ -3097,27 +4543,11 @@
       "E500FileRoot": {
         "description": "With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) that is not an existing directory (the host's configuration): `the server's file root is not an existing directory: ask the host's operator`.",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
             }
           }
-        }
-      },
-      "E412Revision": {
-        "description": "The precondition failed: `If-Match` names another revision (code 5009, `details.revision` = the current revision, absent when the document does not exist) or `If-None-Match: *` and the query exists (code 5010). A problem document (`application/problem+json`).",
-        "content": {
-          "application/problem+json": {
-            "schema": {}
-          }
-        }
-      }
-    },
-    "headers": {
-      "ETag": {
-        "description": "The document's revision, a quoted token (`\"<32 hex>\"`): send it back as `If-Match` to write only when the document is unchanged.",
-        "schema": {
-          "type": "string"
         }
       }
     }

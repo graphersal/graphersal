@@ -64,7 +64,8 @@
             }
           }
         },
-        "x-internal": true
+        "x-internal": true,
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/openapi.json": {
@@ -85,7 +86,8 @@
             }
           }
         },
-        "x-internal": true
+        "x-internal": true,
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/graph-view": {
@@ -129,7 +131,8 @@
           "400": {
             "$ref": "#/components/responses/E400"
           }
-        }
+        },
+        "x-graphersal-writes": false
       },
       "post": {
         "tags": [
@@ -178,7 +181,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/graph-filter-query": {
@@ -215,7 +219,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/neighbourhood": {
@@ -289,7 +294,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/sample": {
@@ -362,7 +368,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/meta-graph": {
@@ -386,7 +393,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/layout": {
@@ -454,7 +462,8 @@
           "404": {
             "$ref": "#/components/responses/E404"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/layout/step": {
@@ -502,7 +511,8 @@
           "404": {
             "$ref": "#/components/responses/E404"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/layout/cancel": {
@@ -547,7 +557,8 @@
           "404": {
             "$ref": "#/components/responses/E404"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/element/edit": {
@@ -595,7 +606,8 @@
           "400": {
             "$ref": "#/components/responses/E400"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/element/update": {
@@ -604,7 +616,7 @@
           "Elements"
         ],
         "summary": "Update an element",
-        "description": "Writes the changed and removed top-level properties as ONE commit: `{ok: true, changed, element}` or `{ok: false, errors}` (always 200).",
+        "description": "Writes the changed and removed top-level properties as ONE commit: `{ok: true, changed, element}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`.",
         "operationId": "postApiUiElementUpdate",
         "x-internal": true,
         "requestBody": {
@@ -653,10 +665,14 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/ui/element/labels": {
@@ -707,7 +723,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/element/create": {
@@ -716,7 +733,7 @@
           "Elements"
         ],
         "summary": "Create an element",
-        "description": "Creates a vertex or an edge as ONE commit: `{ok: true, created, element, drawn}` or `{ok: false, errors}` (always 200).",
+        "description": "Creates a vertex or an edge as ONE commit: `{ok: true, created, element, drawn}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`.",
         "operationId": "postApiUiElementCreate",
         "x-internal": true,
         "requestBody": {
@@ -773,10 +790,14 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/ui/element/delete": {
@@ -785,7 +806,7 @@
           "Elements"
         ],
         "summary": "Delete an element",
-        "description": "Deletes a vertex with its edges, or an edge, as ONE commit: `{ok: true, deleted, edges}` or `{ok: false, errors}`.",
+        "description": "Deletes a vertex with its edges, or an edge, as ONE commit: `{ok: true, deleted, edges}`; refused input is `400` (`1040`) with `details.errors`.",
         "operationId": "postApiUiElementDelete",
         "x-internal": true,
         "requestBody": {
@@ -825,10 +846,14 @@
           "400": {
             "$ref": "#/components/responses/E400"
           },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
           "409": {
-            "$ref": "#/components/responses/E409ReadOnlyRequest"
+            "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/ui/completions": {
@@ -849,7 +874,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/token-values": {
@@ -870,7 +896,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/queries/preview": {
@@ -879,7 +906,7 @@
           "Catalog"
         ],
         "summary": "Preview a call",
-        "description": "The call run as a dry run and rolled back: `{ok: true, changes}` or `{ok: false, error}`.",
+        "description": "The call run as a dry run and rolled back: `{ok: true, changes}`; a failure is a problem document.",
         "operationId": "postApiUiQueriesPreview",
         "x-internal": true,
         "requestBody": {
@@ -915,7 +942,8 @@
           "400": {
             "$ref": "#/components/responses/E400"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/queries/call-text": {
@@ -963,7 +991,8 @@
           "422": {
             "$ref": "#/components/responses/E422"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/ai/conversations": {
@@ -990,7 +1019,8 @@
           "404": {
             "$ref": "#/components/responses/E404"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/ai/conversations/{id}/messages": {
@@ -1052,7 +1082,8 @@
           "409": {
             "$ref": "#/components/responses/E409"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/api/ui/ai/conversations/{id}/events": {
@@ -1099,7 +1130,8 @@
           "404": {
             "$ref": "#/components/responses/E404"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/ai/conversations/{id}/stop": {
@@ -1137,7 +1169,8 @@
           "404": {
             "$ref": "#/components/responses/E404"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/ai/conversations/{id}": {
@@ -1175,7 +1208,8 @@
           "404": {
             "$ref": "#/components/responses/E404"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/execute": {
@@ -1265,7 +1299,9 @@
             "$ref": "#/components/responses/E400"
           }
         },
-        "x-internal": true
+        "x-internal": true,
+        "x-graphersal-writes": true,
+        "x-graphersal-query": true
       }
     },
     "/api/ui/element": {
@@ -1313,7 +1349,8 @@
             "$ref": "#/components/responses/E400"
           }
         },
-        "x-internal": true
+        "x-internal": true,
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/schema": {
@@ -1334,7 +1371,8 @@
             }
           }
         },
-        "x-internal": true
+        "x-internal": true,
+        "x-graphersal-writes": false
       }
     },
     "/api/ui/schema/view": {
@@ -1367,23 +1405,13 @@
             "$ref": "#/components/responses/E400"
           }
         },
-        "x-internal": true
+        "x-internal": true,
+        "x-graphersal-writes": false
       }
     }
   },
   "components": {
     "schemas": {
-      "Error": {
-        "type": "object",
-        "properties": {
-          "error": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "error"
-        ]
-      },
       "GraphFilter": {
         "type": "object",
         "properties": {
@@ -1426,65 +1454,268 @@
           }
         },
         "description": "The Graph panel's filter."
+      },
+      "Problem": {
+        "type": "object",
+        "description": "An error answer: a problem document of RFC 9457 (`application/problem+json`). The codes, their status and title: the book's page `book/src/reference/errors.md` (published at https://server.graphersal.dev/docs/reference/errors.html, the `type` URIs).",
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri",
+            "description": "The error code's documentation: the errors page with the code as its anchor (`...errors.html#7501`)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Stable per code."
+          },
+          "status": {
+            "type": "integer",
+            "description": "The HTTP status (the code's)."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What happened this time, in one sentence."
+          },
+          "instance": {
+            "type": "string",
+            "description": "Not sent by the server's own errors."
+          },
+          "code": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999,
+            "description": "The error code (shared meanings use the engine's numbers; the server's own lie in x500-x999 and 9500-9999)."
+          },
+          "retryable": {
+            "type": "boolean",
+            "description": "Whether the same request can succeed later; a retryable `503` also sends `Retry-After: 1`."
+          },
+          "help": {
+            "type": "string",
+            "description": "What to do."
+          },
+          "details": {
+            "type": "object",
+            "description": "Data of the code: `revision` (5009), `state` and `name` (a database not loaded), `login` (401), `parameter` (0011), `field` (0004), `served_at` (0009), `name`."
+          },
+          "login": {
+            "type": "string",
+            "description": "A `401` only: the login page (`/`), also in `details.login`. Kept for the engine's playground until the next engine minor; read `details.login`."
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code",
+          "retryable"
+        ]
+      },
+      "Profile": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "description": "The traversal metrics of a profiled run (`options.profile`), of the optimized plan.",
+        "properties": {
+          "duration_ns": {
+            "type": "integer",
+            "description": "The whole run."
+          },
+          "metrics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepMetrics"
+            }
+          },
+          "optimizer_rules_applied": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "query_memory": {
+            "type": "object",
+            "properties": {
+              "peak_bytes": {
+                "type": "integer"
+              },
+              "limit_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "limit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "tracked",
+                  "estimated"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "StepMetrics": {
+        "type": "object",
+        "description": "The metrics of one step of the optimized plan.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path_recording": {
+            "type": "string"
+          },
+          "duration_ns": {
+            "type": "integer"
+          },
+          "percent_duration": {
+            "type": "number"
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "traverser_count": {
+                "type": "integer"
+              },
+              "element_count": {
+                "type": "integer"
+              }
+            }
+          },
+          "calls": {
+            "type": "integer"
+          },
+          "count_in": {
+            "type": "integer"
+          },
+          "timing": {
+            "type": "object",
+            "properties": {
+              "min_duration_ns": {
+                "type": "integer"
+              },
+              "max_duration_ns": {
+                "type": "integer"
+              }
+            }
+          },
+          "loops": {
+            "type": "object",
+            "properties": {
+              "total_loops": {
+                "type": "integer"
+              },
+              "max_depth": {
+                "type": "integer"
+              },
+              "avg_loops_per_traverser": {
+                "type": "number"
+              }
+            }
+          },
+          "memory": {
+            "type": "object",
+            "properties": {
+              "bytes_materialized": {
+                "type": "integer"
+              },
+              "bytes_retained": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "alloc_count": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "tracked",
+                  "estimated"
+                ]
+              }
+            }
+          },
+          "nested": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepMetrics"
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "`\"<revision>\"`: send it back as `If-Match`.",
+        "schema": {
+          "type": "string"
+        }
       }
     },
     "responses": {
       "E400": {
-        "description": "A malformed request (missing body field, not JSON).",
+        "description": "The request is invalid: malformed JSON (`0002`), an unknown key (`0004`, `details.field`), a missing or wrongly typed field (`0005`), an invalid query, parameter, option or document (`1xxx`); field errors of a form-like operation in `details.errors: [{field, message, help?}]`.",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
       },
       "E403": {
-        "description": "Another client's resource.",
+        "description": "Refused: a `Host` or `Origin` this server does not answer (`2005`, `2006`), not offered in allow-list mode (`2007`), denied by the authorizer (`2004`), a write on a request the host marked read-only (`2010`).",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
       },
       "E404": {
-        "description": "Unknown endpoint, id or a disabled feature.",
+        "description": "Not found: a path no endpoint answers (`0007`), a feature switched off (`0010`), an unknown saved query or definition (`1010`, `1012`), a missing element (`0012`).",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
       },
       "E409": {
-        "description": "Not possible in the server's state (no store, a read-only view, a conflict).",
+        "description": "Not possible in the database's state: read-only (`7003`), no store (`7008`), another operation running (`7007`), a run id in use (`7009`), cancelled (`6001`), a conflict of the data (`5xxx`).",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
       },
       "E422": {
-        "description": "Refused by the engine (the diagnostic in `error`).",
+        "description": "The engine refused the operation: execution (`3xxx`), schema and data rules (`5xxx`), limits (`6xxx`).",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
-            }
-          }
-        }
-      },
-      "E409ReadOnlyRequest": {
-        "description": "A request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL): every route that writes is refused before anything runs, with `the graph is served read-only: writes are refused. This request has read access only: ask for write access to change the data.` (`READ_ONLY_HEADLINE`, `READ_ONLY_REQUEST_HELP`).",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
