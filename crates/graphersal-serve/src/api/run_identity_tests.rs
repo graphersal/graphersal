@@ -226,11 +226,11 @@ fn the_run_id_is_echoed_and_absent_without_one() {
         &context,
         post(
             "/api/v1/gql",
-            br#"{"query": "RETURN 1 AS one", "runId": 7}"#,
+            br#"{"query": "RETURN 1 AS one", "run_id": 7}"#,
         ),
     );
+    assert_eq!(gql.status(), 200, "{}", text(&gql));
     assert_eq!(body_json(&gql)["run_id"], 7, "{}", text(&gql));
-    assert_eq!(body_json(&gql)["ok"], true);
     let without = handle(&context, post("/api/ui/execute", br#"{"script": "1"}"#));
     assert!(body_json(&without).get("run_id").is_none());
 }

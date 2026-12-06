@@ -76,13 +76,27 @@ fn gql(context: &Arc<Context>, body: Value) -> Value {
     body_json(&answer)
 }
 
+/// `POST /api/v1/gql` with `body`, answered with a problem document of `status`: the problem.
+fn gql_failure(context: &Arc<Context>, body: Value, status: u16) -> Value {
+    let answer = gql_request(context, &body);
+    assert_eq!(answer.status(), status, "{body}: {}", text(&answer));
+    let content_type = answer
+        .headers()
+        .iter()
+        .find(|(name, _)| name == "Content-Type")
+        .map(|(_, value)| value.as_str());
+    assert_eq!(content_type, Some("application/problem+json"), "{body}");
+    let problem = body_json(&answer);
+    assert_eq!(problem["status"], status, "{problem}");
+    problem
+}
+
 /// The number of `city` vertices, read over `POST /api/v1/gql`.
 fn cities(context: &Arc<Context>) -> i64 {
     let answer = gql(
         context,
         json!({ "query": "MATCH (c:city) RETURN count(c) AS n" }),
     );
-    assert_eq!(answer["ok"], true, "{answer}");
     answer["results"][0]["n"]
         .as_i64()
         .unwrap_or_else(|| panic!("a count: {answer}"))
@@ -112,8 +126,8 @@ fn a_read_with_parameters_answers_every_row_as_json() {
     assert_eq!(
         answer,
         json!({
-            "ok": true,
             "results": [{"name": "josh"}, {"name": "peter"}],
+            "columns": ["name"],
             "mutated": false,
             "changes": unchanged(),
             "counters": zero_counters(),
@@ -161,9 +175,13 @@ fn a_write_commits_and_says_what_it_changed() {
             "params": { "name": "Rome" },
         }),
     );
-    assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(answer["mutated"], true, "{answer}");
     assert_eq!(answer["changes"]["data"], true, "{answer}");
+    assert_eq!(
+        answer["columns"],
+        json!([]),
+        "a write without RETURN: {answer}"
+    );
     assert_eq!(cities(&context), 1);
     // The change feed names the commit.
     let changes = handle(
@@ -179,72 +197,87 @@ fn a_write_commits_and_says_what_it_changed() {
 }
 
 #[test]
-fn a_failing_query_rolls_its_writes_back_and_answers_status_200() {
+fn a_failing_query_rolls_its_writes_back_and_answers_its_problem() {
     let context = context();
     // The INSERT runs, then the division fails: nothing of the run is kept.
-    let answer = gql(
+    let answer = gql_failure(
         &context,
         json!({ "query": "INSERT (c:city {name: 'Oslo'}) WITH c RETURN 1 / 0 AS x" }),
+        422,
     );
-    assert_eq!(answer["ok"], false, "{answer}");
-    assert_eq!(answer["mutated"], false, "{answer}");
-    assert_eq!(answer["changes"], unchanged(), "{answer}");
-    assert!(answer["error"]["message"].is_string(), "{answer}");
+    assert_eq!(answer["code"], 3007, "{answer}");
+    assert!(answer.get("mutated").is_none(), "nothing kept: {answer}");
+    assert!(answer["detail"].is_string(), "{answer}");
     assert_eq!(cities(&context), 0);
 }
 
 #[test]
 fn a_syntax_error_answers_the_message_with_help() {
     let context = context();
-    let answer = gql(&context, json!({ "query": "MATCH (p:person RETURN p" }));
-    assert_eq!(answer["ok"], false, "{answer}");
-    let message = answer["error"]["message"].as_str().unwrap_or_default();
+    let answer = gql_failure(
+        &context,
+        json!({ "query": "MATCH (p:person RETURN p" }),
+        400,
+    );
+    assert_eq!(answer["code"], 1001, "{answer}");
+    let message = answer["detail"].as_str().unwrap_or_default();
     assert!(message.contains("GQL syntax error"), "{answer}");
-    let help = answer["error"]["help"].as_str().unwrap_or_default();
+    let help = answer["help"].as_str().unwrap_or_default();
     assert!(help.contains("MATCH"), "{answer}");
-    assert_eq!(answer["changes"], unchanged());
 }
 
 #[test]
 fn a_parameter_the_query_reads_but_the_request_lacks_fails_the_query() {
     let context = context();
-    let answer = gql(
+    let answer = gql_failure(
         &context,
         json!({ "query": "MATCH (p:person) WHERE p.age > $min RETURN p.name", "params": {} }),
+        400,
     );
-    assert_eq!(answer["ok"], false, "{answer}");
-    let message = answer["error"]["message"].as_str().unwrap_or_default();
+    let message = answer["detail"].as_str().unwrap_or_default();
     assert!(message.contains("$min"), "{answer}");
 }
 
 #[test]
 fn a_malformed_body_is_a_400() {
     let context = context();
-    for (body, expected) in [
-        (json!({}), "expected {\"query\""),
-        (json!({ "query": "" }), "expected {\"query\""),
-        (json!({ "query": 5 }), "expected {\"query\""),
+    for (body, expected, code) in [
+        (json!({}), "\"query\" is required", 5),
+        (json!({ "query": "" }), "\"query\" is required", 5),
+        (json!({ "query": 5 }), "\"query\" is required", 5),
         (
             json!({ "query": "RETURN 1", "params": [1] }),
             "\"params\" is a JSON object",
+            5,
         ),
         (
             json!({ "query": "RETURN 1", "params": "x" }),
             "\"params\" is a JSON object",
+            5,
         ),
         (
             json!({ "query": "RETURN 1", "options": { "nope": true } }),
-            "invalid options",
+            "unknown field \"options.nope\"",
+            4,
         ),
-        (json!({ "query": "RETURN 1", "runId": "" }), "run_id"),
+        (
+            json!({ "query": "RETURN 1", "options": { "limit": "x" } }),
+            "invalid options",
+            1030,
+        ),
+        (json!({ "query": "RETURN 1", "run_id": "" }), "run_id", 1041),
+        (
+            json!({ "query": "RETURN 1", "runId": 1 }),
+            "unknown field \"runId\"",
+            4,
+        ),
     ] {
         let answer = gql_request(&context, &body);
         assert_eq!(answer.status(), 400, "{body}: {}", text(&answer));
-        let error = body_json(&answer)["detail"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
+        let problem = body_json(&answer);
+        let error = problem["detail"].as_str().unwrap_or_default().to_string();
         assert!(error.contains(expected), "{body}: {error}");
+        assert_eq!(problem["code"], code, "{body}: {problem}");
     }
     let not_json = handle(&context, post("/api/v1/gql", b"MATCH (n) RETURN n"));
     assert_eq!(not_json.status(), 400, "{}", text(&not_json));
@@ -263,11 +296,11 @@ fn a_request_marked_read_only_reads_and_its_writes_are_denied() {
     let mut marked = post("/api/v1/gql", body.as_bytes());
     marked.mark_read_only();
     let answer = handle(&context, marked);
-    assert_eq!(answer.status(), 200, "{}", text(&answer));
+    assert_eq!(answer.status(), 403, "{}", text(&answer));
     let answer = body_json(&answer);
-    assert_eq!(answer["ok"], false, "{answer}");
-    assert_eq!(answer["mutated"], false, "{answer}");
-    let message = answer["error"]["message"].as_str().unwrap_or_default();
+    assert_eq!(answer["code"], 2004, "{answer}");
+    assert!(answer.get("mutated").is_none(), "{answer}");
+    let message = answer["detail"].as_str().unwrap_or_default();
     assert!(message.contains("denied"), "{answer}");
     assert_eq!(cities(&context), 0);
     // A read on a marked request is answered.
@@ -310,13 +343,14 @@ fn toggled_store_context(name: &str) -> Arc<Context> {
 fn the_servers_read_only_mode_refuses_a_write_and_answers_reads() {
     let context = toggled_store_context("gql-read-only");
     context.set_read_only(true).expect("read-only turns on");
-    let answer = gql(
+    let answer = gql_failure(
         &context,
         json!({ "query": "INSERT (:city {name: 'Rome'})" }),
+        409,
     );
-    assert_eq!(answer["ok"], false, "{answer}");
-    assert_eq!(answer["mutated"], false, "{answer}");
-    let message = answer["error"]["message"].as_str().unwrap_or_default();
+    assert_eq!(answer["code"], 7003, "{answer}");
+    assert!(answer.get("mutated").is_none(), "{answer}");
+    let message = answer["detail"].as_str().unwrap_or_default();
     assert!(message.contains(crate::READ_ONLY_HEADLINE), "{answer}");
     assert_eq!(cities(&context), 0);
     context.set_read_only(false).expect("read-only turns off");
@@ -324,7 +358,7 @@ fn the_servers_read_only_mode_refuses_a_write_and_answers_reads() {
         &context,
         json!({ "query": "INSERT (:city {name: 'Rome'})" }),
     );
-    assert_eq!(written["ok"], true, "{written}");
+    assert_eq!(written["mutated"], true, "{written}");
     assert_eq!(cities(&context), 1);
 }
 
@@ -352,7 +386,6 @@ fn the_profile_option_adds_the_metrics() {
             "options": { "profile": true },
         }),
     );
-    assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(answer["results"].as_array().map(Vec::len), Some(4));
     let metrics = answer["profile"]["metrics"]
         .as_array()
@@ -374,11 +407,11 @@ fn the_profile_option_adds_the_metrics() {
     let plain = gql(&context, json!({ "query": "MATCH (p:person) RETURN p" }));
     assert!(plain.get("profile").is_none(), "{plain}");
     // A failing query with the option: the field is there (null or the partial metrics).
-    let failed = gql(
+    let failed = gql_failure(
         &context,
         json!({ "query": "MATCH (p:person RETURN p", "options": { "profile": true } }),
+        400,
     );
-    assert_eq!(failed["ok"], false);
     assert!(failed.get("profile").is_some(), "{failed}");
 }
 
@@ -405,10 +438,10 @@ fn a_run_is_registered_as_a_gql_run_with_its_call_text() {
         json!({
             "query": "MATCH (p:person) WHERE p.age > $min RETURN p.name",
             "params": { "min": 30 },
-            "runId": 1,
+            "run_id": 1,
         }),
     );
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["run_id"], 1, "{answer}");
     let runs = recorder.0.lock().expect("the recorder").clone();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].kind(), RunKind::Gql);

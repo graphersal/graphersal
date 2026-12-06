@@ -831,11 +831,11 @@ fn timing_of_the_client_path_against_the_call_text() {
             let text = s.run_gql_text(
                 query,
                 &params,
-                &options,
+                &query_options_of(&options),
                 crate::playground_authorizer(),
                 &cancel,
             );
-            std::hint::black_box(text.into_bytes());
+            std::hint::black_box(text.into_body().into_bytes());
         });
         println!(
             "{what}: engine (gql_with().to_list()) {engine:.3} ms, call text + serialization \
@@ -844,36 +844,40 @@ fn timing_of_the_client_path_against_the_call_text() {
     }
 }
 
-/// Every in-band error of an API run carries the error's code (stage A of the API fix): the
-/// class a host answers it with, never re-parsed from the text.
+/// Every failure of an API run is answered with its code's status and its problem document
+/// (stages A and D of the API fix): the class a host answers it with, never re-parsed from the
+/// text.
 #[test]
-fn in_band_errors_carry_their_code() {
+fn failures_are_answered_with_their_codes_status() {
     let mut s = modern();
     let cancel = CancelToken::new();
     let mut code_of = |query: &str, params: Value| {
-        let text = s.run_gql_text(
+        let answer = s.run_gql_text(
             query,
             &params,
-            &RunOptions::default(),
+            &QueryOptions::default(),
             crate::playground_authorizer(),
             &cancel,
         );
-        let answer: Value = serde_json::from_str(&text).expect("JSON");
-        assert_eq!(answer["ok"], false, "{answer}");
-        answer["error"]["code"].as_u64().unwrap_or(0)
+        let problem = answer.problem().expect("a failure").clone();
+        assert_eq!(answer.status(), problem.status());
+        let body = answer.to_value();
+        assert_eq!(body["status"], problem.status(), "{body}");
+        assert!(body.get("ok").is_none(), "{body}");
+        (problem.code().code(), problem.status())
     };
-    assert_eq!(code_of("MATCH (n RETRUN n", Value::Null), 1001);
-    assert_eq!(code_of("MATCH (n) RETURN m", Value::Null), 1003);
-    assert_eq!(code_of("RETURN $x", serde_json::json!([1])), 1004);
+    assert_eq!(code_of("MATCH (n RETRUN n", Value::Null), (1001, 400));
+    assert_eq!(code_of("MATCH (n) RETURN m", Value::Null), (1003, 400));
+    assert_eq!(code_of("RETURN $x", serde_json::json!([1])), (1004, 400));
     let cancelled = CancelToken::new();
     cancelled.cancel();
-    let text = s.run_gql_text(
+    let answer = s.run_gql_text(
         "MATCH (n) RETURN n",
         &Value::Null,
-        &RunOptions::default(),
+        &QueryOptions::default(),
         crate::playground_authorizer(),
         &cancelled,
     );
-    let answer: Value = serde_json::from_str(&text).expect("JSON");
-    assert_eq!(answer["error"]["code"], 6001, "{answer}");
+    assert_eq!(answer.status(), 409);
+    assert_eq!(answer.to_value()["code"], 6001);
 }

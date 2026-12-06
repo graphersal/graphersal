@@ -674,11 +674,12 @@ fn a_gql_query_with_parameters_runs_over_http() {
     let answer = post(port, "/api/v1/gql", &read.to_string());
     assert_eq!(answer.status, 200, "{}", answer.body);
     let answer = answer.json();
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer.get("ok").is_none(), "{answer}");
     assert_eq!(
         answer["results"],
         serde_json::json!([{"name": "josh"}, {"name": "peter"}])
     );
+    assert_eq!(answer["columns"], serde_json::json!(["name"]), "{answer}");
     let write =
         serde_json::json!({ "query": "INSERT (:city {name: $name})", "params": {"name": "Rome"} });
     let answer = post(port, "/api/v1/gql", &write.to_string()).json();
@@ -688,10 +689,11 @@ fn a_gql_query_with_parameters_runs_over_http() {
 
     let read_only = start(&["--graph", "modern", "--read-only"]);
     let answer = post(read_only.port, "/api/v1/gql", &write.to_string());
-    assert_eq!(answer.status, 200, "{}", answer.body);
+    // The refusal is a problem document with the status of its code.
+    assert_eq!(answer.status, 409, "{}", answer.body);
     let answer = answer.json();
-    assert_eq!(answer["ok"], false, "{answer}");
-    assert_eq!(answer["mutated"], false, "{answer}");
+    assert_eq!(answer["code"], 7003, "{answer}");
+    assert!(answer.get("mutated").is_none(), "{answer}");
     assert_eq!(
         get(read_only.port, "/api/v1/graph").json()["vertexCount"],
         6

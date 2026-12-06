@@ -151,6 +151,12 @@ impl ScriptExecution {
         self.columns.as_deref()
     }
 
+    /// How many results the run answered (the length of [`Self::results`], `0` for a failed
+    /// run), without copying them: a host checks a result cap with it before it writes them.
+    pub fn result_count(&self) -> usize {
+        self.items.len()
+    }
+
     /// Records whether and what the run changed (see [`crate::Execution::mutated`] and
     /// [`crate::Execution::changes`]).
     pub(crate) fn with_mutated(

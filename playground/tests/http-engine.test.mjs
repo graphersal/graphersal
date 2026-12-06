@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HttpEngine, hostHeaders } from '../js/engine/http-engine.js';
+import { isProblemDocument, queryAnswer } from '../js/engine/engine.js';
 
 const HOST = { protocol: 'graphersal/1', server: 'graphersal-dev' };
 import { createReadyGate } from '../js/ready.js';
@@ -415,11 +416,17 @@ test('info() passes the UI profile and the read-only flag on', async () => {
 });
 
 test('runSavedQuery posts {name, params} to /api/v1/query; a refusal rejects with the server text', async () => {
-  const answer = { ok: true, results: [{ name: 'marko' }], mutated: false, changes: { data: false, schema: false, definitions: false } };
+  const answer = {
+    results: [{ name: 'marko' }], columns: ['name'], mutated: false,
+    changes: { data: false, schema: false, definitions: false },
+    counters: { vertices_created: 0, vertices_deleted: 0, edges_created: 0, edges_deleted: 0, properties_set: 0, labels_changed: 0 },
+    commit_seq: null,
+  };
   const { fetch, calls } = fakeFetch({
     'POST /api/v1/query': (init) => {
       const body = JSON.parse(init.body);
-      if (body.name === 'hidden') return [403, { error: 'the saved query "hidden" is not offered by this server' }];
+      if (body.name === 'hidden') return [403, { type: 'https://graphersal.dev/http/errors.html#2007', title: 'Not offered', status: 403, detail: 'the saved query "hidden" is not offered by this server', code: 2007, retryable: false }];
+      if (body.name === 'broken') return [422, { type: 'https://graphersal.dev/http/errors.html#3007', title: 'Arithmetic error', status: 422, detail: 'division by zero', code: 3007, retryable: false, help: 'Check the divisor.' }];
       return [200, answer];
     },
   });
@@ -431,6 +438,19 @@ test('runSavedQuery posts {name, params} to /api/v1/query; a refusal rejects wit
   assert.deepEqual(JSON.parse(call.init.body), { name: 'people', params: { min_age: 30, project: 'p' } });
   assert.deepEqual(JSON.parse((await engine.runSavedQuery('people'), calls.at(-1).init.body)), { name: 'people', params: {} });
   await assert.rejects(engine.runSavedQuery('hidden', {}), (e) => e.status === 403 && /not offered by this server/.test(e.message));
+  // The query's own failure: the status of its code, its problem document on the error.
+  await assert.rejects(engine.runSavedQuery('broken', {}), (e) => e.status === 422 && e.problem.code === 3007
+    && e.problem.help === 'Check the divisor.' && e.message === 'division by zero\nCheck the divisor.');
+});
+
+test('queryAnswer passes the envelope and throws a problem document like a refusal', () => {
+  const envelope = { results: [1], mutated: false, changes: {}, counters: null, commit_seq: null };
+  assert.equal(queryAnswer(envelope), envelope);
+  assert.equal(isProblemDocument(envelope), false);
+  const problem = { type: 'x', title: 'Unknown saved query', status: 404, detail: 'no query "q"', code: 1010, retryable: false };
+  assert.equal(isProblemDocument(problem), true);
+  assert.throws(() => queryAnswer(problem), (e) => e.status === 404 && e.problem === problem && e.message === 'no query "q"');
+  assert.throws(() => queryAnswer({ ...problem, help: 'Define it.' }), (e) => e.message === 'no query "q"\nDefine it.');
 });
 
 test('info() names the API mode: allow-list only when the server says so', async () => {

@@ -706,9 +706,11 @@ export class HttpEngine extends Engine {
   }
 
   /**
-   * `POST /api/query`: also the only query endpoint of a server in allow-list mode
-   * (`info().apiMode`). A refusal of the server (403: a saved query it does not offer; 400: a
-   * malformed call) rejects like every request, with the server's text and `status`.
+   * `POST /api/v1/query`: also the only query endpoint of a server in allow-list mode
+   * (`info().apiMode`). Resolves to the one answer envelope (`{results, columns?, mutated,
+   * changes, counters, commit_seq}`); every failure (a refusal of the server, 403 for a saved
+   * query it does not offer, and the query's own failure with the status of its code) rejects
+   * like every request, with the problem's text, `status` and `problem`.
    */
   async runSavedQuery(name, params) {
     return this.request('POST', 'query', JSON.stringify({ name, params: params || {} }));

@@ -56,6 +56,23 @@ fn a_curated_query_per_class_fails_with_its_code() {
     }
 }
 
+/// The refusals of a saved query's arguments keep their own classes (a `ScriptError` raised in
+/// a script carries its code as the payload's tag).
+#[test]
+fn the_argument_refusals_of_a_saved_query_have_their_codes() {
+    let define = r#"g.define_query(#{name: "q", params: #{n: "integer"}, body: "fn q(n) { n }"});"#;
+    for (call, code) in [
+        ("g.query(\"q\")", ErrorCode::MISSING_PARAMETER),
+        (
+            "g.query(\"q\", #{n: 1, m: 2})",
+            ErrorCode::UNKNOWN_PARAMETER,
+        ),
+        ("g.query(\"q\", #{n: \"x\"})", ErrorCode::INVALID_ARGUMENT),
+    ] {
+        assert_eq!(code_of(&format!("{define} {call}")), code, "{call}");
+    }
+}
+
 #[test]
 fn a_denied_write_is_permission_denied() {
     let err = script::eval_value_with_limits(

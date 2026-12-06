@@ -5,7 +5,7 @@
 //! every call that may write or that a reader does not run (a saved query written in Rhai).
 
 use super::*;
-use crate::{RunOptions, Session, SessionPresets};
+use crate::{ApiAnswer, QueryOptions, Session, SessionPresets};
 use graphersal::auth::{AccessPolicy, ActionKind, Authorizer, ResourceKind};
 use graphersal::exec::CancelToken;
 use std::sync::Arc;
@@ -59,8 +59,9 @@ fn playground() -> Arc<dyn Authorizer> {
     crate::playground_authorizer()
 }
 
-fn value(text: &str) -> Value {
-    serde_json::from_str(text).expect("the answer is JSON")
+/// The answer's status and body (`{status, body}`): a reader answers both as the session does.
+fn value(answer: &ApiAnswer) -> Value {
+    json!({"status": answer.status(), "body": answer.to_value()})
 }
 
 /// `value` without the timings of a profile.
@@ -83,19 +84,16 @@ fn normalized(mut value: Value) -> Value {
             _ => {}
         }
     }
-    if let Some(profile) = value.get_mut("profile") {
+    if let Some(profile) = value["body"].get_mut("profile") {
         strip(profile);
     }
     value
 }
 
 /// The reading GQL calls of the tests: rows of every kind, parameters, errors, a profile.
-fn reading_gql() -> Vec<(&'static str, Value, RunOptions)> {
-    let plain = RunOptions::default;
-    let profiled = || RunOptions {
-        profile: true,
-        ..RunOptions::default()
-    };
+fn reading_gql() -> Vec<(&'static str, Value, QueryOptions)> {
+    let plain = QueryOptions::default;
+    let profiled = || QueryOptions::new().with_profile(true);
     vec![
         (
             "MATCH (p:person) RETURN p.name AS name ORDER BY name",
@@ -185,7 +183,7 @@ fn a_gql_call_that_may_write_runs_nowhere_on_a_reader() {
         let answer = reader.run_gql_text_reading(
             query,
             &json!(null),
-            &RunOptions::default(),
+            &QueryOptions::default(),
             reading(),
             &cancel,
         );
@@ -213,9 +211,21 @@ fn a_reader_answers_gql_saved_queries_that_read_and_hands_back_every_other() {
         ("unknown", json!(null)),
         ("older", json!([1])),
     ] {
-        let on_session = session.run_saved_query_text(name, &params, playground(), &cancel);
+        let on_session = session.run_saved_query_text(
+            name,
+            &params,
+            &QueryOptions::default(),
+            playground(),
+            &cancel,
+        );
         let on_reader = reader
-            .run_saved_query_text_reading(name, &params, reading(), &cancel)
+            .run_saved_query_text_reading(
+                name,
+                &params,
+                &QueryOptions::default(),
+                reading(),
+                &cancel,
+            )
             .unwrap_or_else(|| panic!("a reader runs {name} {params}"));
         assert_eq!(value(&on_session), value(&on_reader), "{name} {params}");
     }
@@ -226,7 +236,13 @@ fn a_reader_answers_gql_saved_queries_that_read_and_hands_back_every_other() {
         ("add_person", json!({"name": "ann"})),
         ("rhai_names", json!(null)),
     ] {
-        let answer = reader.run_saved_query_text_reading(name, &params, reading(), &cancel);
+        let answer = reader.run_saved_query_text_reading(
+            name,
+            &params,
+            &QueryOptions::default(),
+            reading(),
+            &cancel,
+        );
         assert!(answer.is_none(), "{name}: {answer:?}");
     }
     assert_eq!(session.save_graphson().expect("saved"), before);
@@ -264,16 +280,28 @@ fn reader_calls_count_in_the_workload_statistics_like_the_sessions() {
     let mut reader = reader_of(&host);
     for _ in 0..2 {
         for (name, params) in [("older", json!(null)), ("older", json!({"min": "x"}))] {
-            on_session.run_saved_query_text(name, &params, playground(), &cancel);
+            on_session.run_saved_query_text(
+                name,
+                &params,
+                &QueryOptions::default(),
+                playground(),
+                &cancel,
+            );
             reader
-                .run_saved_query_text_reading(name, &params, reading(), &cancel)
+                .run_saved_query_text_reading(
+                    name,
+                    &params,
+                    &QueryOptions::default(),
+                    reading(),
+                    &cancel,
+                )
                 .expect("read");
         }
         let query = "MATCH (p:person) RETURN p.name";
         on_session.run_gql_text(
             query,
             &json!(null),
-            &RunOptions::default(),
+            &QueryOptions::default(),
             playground(),
             &cancel,
         );
@@ -281,7 +309,7 @@ fn reader_calls_count_in_the_workload_statistics_like_the_sessions() {
             .run_gql_text_reading(
                 query,
                 &json!(null),
-                &RunOptions::default(),
+                &QueryOptions::default(),
                 reading(),
                 &cancel,
             )
@@ -314,11 +342,11 @@ fn a_reader_reports_no_change_while_another_thread_commits() {
                 let answer = writer.run_gql_text(
                     "INSERT (:tick {n: 1})",
                     &json!(null),
-                    &RunOptions::default(),
+                    &QueryOptions::default(),
                     playground(),
                     &cancel,
                 );
-                assert!(answer.contains("\"mutated\":true"), "{answer}");
+                assert_eq!(answer.to_value()["mutated"], true, "{answer:?}");
                 written += 1;
                 commits.store(written, std::sync::atomic::Ordering::Relaxed);
             }
@@ -339,13 +367,13 @@ fn a_reader_reports_no_change_while_another_thread_commits() {
             .run_gql_text_reading(
                 "MATCH (t:tick) RETURN count(*) AS c",
                 &json!(null),
-                &RunOptions::default(),
+                &QueryOptions::default(),
                 reading(),
                 &cancel,
             )
             .expect("a read");
-        let answer = value(&answer);
-        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(answer.status(), 200, "{answer:?}");
+        let answer = answer.to_value();
         assert_eq!(answer["mutated"], false, "{answer}");
         assert_eq!(
             answer["changes"],
@@ -369,7 +397,7 @@ fn a_reader_answers_cancelled_and_denied_calls_like_the_session() {
     let on_session = session.run_gql_text(
         query,
         &json!(null),
-        &RunOptions::default(),
+        &QueryOptions::default(),
         playground(),
         &cancelled,
     );
@@ -377,7 +405,7 @@ fn a_reader_answers_cancelled_and_denied_calls_like_the_session() {
         .run_gql_text_reading(
             query,
             &json!(null),
-            &RunOptions::default(),
+            &QueryOptions::default(),
             reading(),
             &cancelled,
         )
@@ -389,6 +417,7 @@ fn a_reader_answers_cancelled_and_denied_calls_like_the_session() {
     let on_session = session.run_saved_query_text(
         "older",
         &json!(null),
+        &QueryOptions::default(),
         crate::authorizer_for(false, Some(&policy)),
         &cancel,
     );
@@ -396,11 +425,12 @@ fn a_reader_answers_cancelled_and_denied_calls_like_the_session() {
         .run_saved_query_text_reading(
             "older",
             &json!(null),
+            &QueryOptions::default(),
             crate::authorizer_for(true, Some(&policy)),
             &cancel,
         )
         .expect("answered");
-    assert_eq!(value(&on_session)["ok"], false, "{on_session}");
+    assert_eq!(value(&on_session)["status"], 403, "{on_session:?}");
     assert_eq!(value(&on_session), value(&on_reader));
 }
 
@@ -414,7 +444,7 @@ fn a_reader_never_runs_a_gremlin_text() {
             text: "g.v().count()",
             params: Vec::new(),
         },
-        &RunOptions::default(),
+        &QueryOptions::default(),
         reading(),
         &CancelToken::new(),
         || "failed".to_string(),

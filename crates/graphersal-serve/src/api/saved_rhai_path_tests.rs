@@ -100,6 +100,17 @@ fn answer(response: &Response) -> Value {
     serde_json::from_str(&text).expect("a JSON answer")
 }
 
+/// The problem document of a failed call (status 400 or above, the code's).
+fn failure(response: &Response) -> Value {
+    let text = String::from_utf8_lossy(response.body()).into_owned();
+    assert!(response.status() >= 400, "{text}");
+    let problem: Value = serde_json::from_str(&text).expect("a JSON answer");
+    assert_eq!(problem["status"], response.status(), "{problem}");
+    assert!(problem["code"].is_u64(), "{problem}");
+    assert!(problem.get("mutated").is_none(), "nothing kept: {problem}");
+    problem
+}
+
 fn unchanged() -> Value {
     json!({"data": false, "schema": false, "definitions": false})
 }
@@ -118,7 +129,7 @@ fn one_vertex_created() -> Value {
 
 /// The answer of a read that succeeded with `results`.
 fn read(results: Value) -> Value {
-    json!({"ok": true, "results": results, "mutated": false, "changes": unchanged(),
+    json!({"results": results, "mutated": false, "changes": unchanged(),
            "counters": zero_counters(), "commit_seq": null})
 }
 
@@ -217,19 +228,18 @@ fn typed_arguments_of_every_json_type_and_dates_reach_the_body() {
             "datetime"
         ]))
     );
-    // Not a date: the call's error, in band.
+    // Not a date: the call's problem.
     for bad in [
         json!("yesterday"),
         json!(20240228),
         json!("2024-05-01T09:30:00+02:00"),
     ] {
-        let refused = answer(&call(
+        let refused = failure(&call(
             &context,
             &json!({"name": "on_day", "params": {"day": bad}}),
         ));
-        assert_eq!(refused["ok"], false, "{bad}: {refused}");
         assert!(
-            refused["error"]["message"]
+            refused["detail"]
                 .as_str()
                 .is_some_and(|m| m.contains("day")),
             "{refused}"
@@ -240,7 +250,8 @@ fn typed_arguments_of_every_json_type_and_dates_reach_the_body() {
 #[test]
 fn defaults_and_refused_arguments() {
     let context = builder().build();
-    let ask = |params: Value| answer(&call(&context, &json!({"name": "older", "params": params})));
+    let ask_call = |params: Value| call(&context, &json!({"name": "older", "params": params}));
+    let ask = |params: Value| answer(&ask_call(params));
     let defaulted = answer(&call(&context, &json!({"name": "older"})));
     assert_eq!(defaulted, read(json!(["josh", "peter"])));
     assert_eq!(ask(json!(null)), defaulted);
@@ -254,15 +265,14 @@ fn defaults_and_refused_arguments() {
         json!({"age": 200}),
         json!({"years": 28}),
     ] {
-        let refused = ask(params.clone());
-        assert_eq!(refused["ok"], false, "{params}: {refused}");
-        assert_eq!(refused["mutated"], false);
-        assert!(refused["error"]["message"].is_string(), "{refused}");
+        let refused = failure(&ask_call(params.clone()));
+        assert!(refused["detail"].is_string(), "{params}: {refused}");
     }
-    let missing = answer(&call(&context, &json!({"name": "add"})));
-    assert_eq!(missing["ok"], false, "{missing}");
-    let unknown = answer(&call(&context, &json!({"name": "nope"})));
-    assert_eq!(unknown["ok"], false, "{unknown}");
+    let missing = failure(&call(&context, &json!({"name": "add"})));
+    assert_eq!(missing["status"], 400, "{missing}");
+    let unknown = failure(&call(&context, &json!({"name": "nope"})));
+    assert_eq!(unknown["code"], 1010, "{unknown}");
+    assert_eq!(unknown["status"], 404, "{unknown}");
     // Parameters that are no object are a 400 before anything runs.
     assert_eq!(
         call(&context, &json!({"name": "older", "params": [28]})).status(),
@@ -285,18 +295,17 @@ fn a_writing_query_commits_feeds_the_changes_and_is_refused_when_read_only() {
     assert!(added["commit_seq"].is_u64(), "{added}");
     assert_eq!(
         added,
-        json!({"ok": true, "results": ["Rome"], "mutated": true,
+        json!({"results": ["Rome"], "mutated": true,
                "changes": {"data": true, "schema": false, "definitions": false},
                "counters": one_vertex_created(), "commit_seq": added["commit_seq"]})
     );
     assert!(version(&context) > before);
-    // A request the host marked read-only: the write is denied in band, nothing changes.
+    // A request the host marked read-only: the write is denied (403), nothing changes.
     let body = json!({"name": "add", "params": {"name": "Bern"}}).to_string();
     let mut marked = request(Method::Post, "/api/v1/query", &body);
     marked.mark_read_only();
-    let denied = answer(&handle(&context, marked));
-    assert_eq!(denied["ok"], false, "{denied}");
-    assert_eq!(denied["mutated"], false, "{denied}");
+    let denied = failure(&handle(&context, marked));
+    assert_eq!(denied["status"], 403, "{denied}");
     let cities = handle(
         &context,
         request(
@@ -326,7 +335,7 @@ fn the_allow_list_mode_keeps_its_rules_for_rhai_queries() {
         &context,
         &json!({"name": "add", "params": {"name": "Oslo"}}),
     ));
-    assert_eq!(added["ok"], true, "{added}");
+    assert_eq!(added["mutated"], true, "{added}");
     // Not selected, or no such query: 403 alike.
     for name in ["answer", "nope"] {
         assert_eq!(
@@ -335,15 +344,15 @@ fn the_allow_list_mode_keeps_its_rules_for_rhai_queries() {
             "{name}"
         );
     }
-    // A policy that denies the write: in band.
+    // A policy that denies the write: 403.
     let reading = builder()
         .api_allow_list(selection.clone(), AccessPolicy::read_only())
         .build();
-    let denied = answer(&call(
+    let denied = failure(&call(
         &reading,
         &json!({"name": "add", "params": {"name": "Oslo"}}),
     ));
-    assert_eq!(denied["ok"], false, "{denied}");
+    assert_eq!(denied["status"], 403, "{denied}");
     // A policy without `Execute` on saved queries: the call is refused before it runs.
     let no_execute = builder()
         .api_allow_list(
@@ -351,10 +360,10 @@ fn the_allow_list_mode_keeps_its_rules_for_rhai_queries() {
             AccessPolicy::allow_all().deny(ActionKind::Execute, ResourceKind::Definition),
         )
         .build();
-    let refused = answer(&call(&no_execute, &json!({"name": "names"})));
-    assert_eq!(refused["ok"], false, "{refused}");
+    let refused = failure(&call(&no_execute, &json!({"name": "names"})));
+    assert_eq!(refused["status"], 403, "{refused}");
     assert!(
-        refused["error"]["message"]
+        refused["detail"]
             .as_str()
             .is_some_and(|m| m.contains("Execute")),
         "{refused}"

@@ -40,7 +40,8 @@ export function listKind(kind) {
 
 /**
  * Whether an engine answer says the catalog changed: `execute`'s and `runSavedQuery`'s
- * `changes.definitions` (graphersal_session's `Changes`).
+ * `changes.definitions` (graphersal_session's `Changes`; a failed `runSavedQuery` rejects, so
+ * only a success's envelope comes here).
  */
 export function definitionsChanged(answer) {
   return !!(answer && answer.changes && answer.changes.definitions === true);

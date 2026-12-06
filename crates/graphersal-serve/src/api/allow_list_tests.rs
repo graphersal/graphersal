@@ -129,7 +129,7 @@ fn the_query_endpoint_runs_any_saved_query_in_full_mode() {
     let people = query(&context, json!({"name": "people"}));
     assert_eq!(people.status(), 200);
     let answer = body_json(&people);
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer.get("ok").is_none(), "{answer}");
     let mut names: Vec<&str> = answer["results"]
         .as_array()
         .expect("results")
@@ -146,42 +146,56 @@ fn the_query_endpoint_runs_any_saved_query_in_full_mode() {
         &context,
         json!({"name": "add_note", "params": {"text": "hi", "project": "p"}}),
     ));
-    assert_eq!(added["ok"], true, "{added}");
-    assert_eq!(added["mutated"], true);
+    assert_eq!(added["mutated"], true, "{added}");
     assert_eq!(added["changes"]["data"], true);
     assert_eq!(notes(&context), 1);
     let counted = body_json(&query(
         &context,
-        json!({"name": "count_notes", "params": {"project": "p"}, "runId": 1}),
+        json!({"name": "count_notes", "params": {"project": "p"}, "run_id": 1}),
     ));
     assert_eq!(counted["results"], json!([1]), "{counted}");
+    assert_eq!(counted["run_id"], 1, "{counted}");
 
-    // The engine's refusals are answers (200, `ok: false`) with the error JSON of a run.
+    // The engine's refusals are problem documents with the status of their code.
     let unknown = query(&context, json!({"name": "nope"}));
-    assert_eq!(unknown.status(), 200);
+    assert_eq!(unknown.status(), 404);
     let unknown = body_json(&unknown);
-    assert_eq!(unknown["ok"], false);
+    assert_eq!(unknown["code"], 1010, "{unknown}");
     assert!(
-        unknown["error"]["message"]
+        unknown["detail"]
             .as_str()
             .is_some_and(|m| m.contains("nope")),
         "{unknown}"
     );
-    let missing = body_json(&query(&context, json!({"name": "count_notes"})));
-    assert_eq!(missing["ok"], false, "a missing parameter: {missing}");
+    let missing = query(&context, json!({"name": "count_notes"}));
+    assert_eq!(
+        missing.status(),
+        400,
+        "a missing parameter: {}",
+        body_json(&missing)
+    );
+    assert_eq!(body_json(&missing)["code"], 1005);
 
     // Malformed calls are 400; another method is 405.
     for (body, text) in [
-        (json!({}), "expected {\"name\""),
-        (json!({"name": ""}), "expected {\"name\""),
-        (json!({"name": 3}), "expected {\"name\""),
+        (json!({}), "\"name\" is required"),
+        (json!({"name": ""}), "\"name\" is required"),
+        (json!({"name": 3}), "\"name\" is required"),
         (
             json!({"name": "people", "params": [1]}),
             "\"params\" is a JSON object",
         ),
         (
-            json!({"name": "people", "runId": "5"}),
+            json!({"name": "people", "run_id": "5"}),
             "run_id must be an integer",
+        ),
+        (
+            json!({"name": "people", "runId": 5}),
+            "unknown field \"runId\"",
+        ),
+        (
+            json!({"name": "people", "options": {"offset": 1}}),
+            "unknown field \"options.offset\"",
         ),
     ] {
         let refused = query(&context, body.clone());
@@ -291,8 +305,7 @@ fn allow_list_mode_runs_a_selected_query_under_the_policy_and_refuses_the_rest()
     );
     assert_eq!(added.status(), 200);
     let added = body_json(&added);
-    assert_eq!(added["ok"], true, "{added}");
-    assert_eq!(added["mutated"], true);
+    assert_eq!(added["mutated"], true, "{added}");
     let feed_after = body_json(&handle(
         &context,
         request(Method::Get, "/api/v1/changes", b""),
@@ -321,13 +334,13 @@ fn allow_list_mode_runs_a_selected_query_under_the_policy_and_refuses_the_rest()
     }
 
     // A selected query whose effect the policy does not allow is refused by the engine before
-    // it runs: an answer with the engine's error, nothing changed.
+    // it runs: its problem (403), nothing changed.
     let forbidden = query(&context, json!({"name": "forget_all"}));
-    assert_eq!(forbidden.status(), 200);
+    assert_eq!(forbidden.status(), 403);
     let forbidden = body_json(&forbidden);
-    assert_eq!(forbidden["ok"], false, "{forbidden}");
-    assert_eq!(forbidden["mutated"], false);
-    let message = forbidden["error"]["message"].as_str().unwrap_or("");
+    assert_eq!(forbidden["code"], 2004, "{forbidden}");
+    assert!(forbidden.get("mutated").is_none(), "{forbidden}");
+    let message = forbidden["detail"].as_str().unwrap_or("");
     assert!(message.contains("Permission denied"), "{forbidden}");
     let counted = body_json(&query(
         &context,

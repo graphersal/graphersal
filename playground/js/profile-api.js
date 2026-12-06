@@ -18,7 +18,7 @@
 //       current engine, under the engine's rules (the dev server's read-only mode, its access
 //       policy). Resolves to the query's results (what `to_list()` returns, as the engine's
 //       JSON values); rejects with a ProfileQueryError ({message, help}) when the engine
-//       refuses or the query fails. On the dev server the call is `POST /api/query` {name,
+//       refuses or the query fails. On the dev server the call is `POST /api/v1/query` {name,
 //       params} (the only query endpoint of a server in allow-list mode, which runs only its
 //       selected saved queries under its access policy); on WebAssembly the worker's
 //       `runSavedQuery`; the server binds no parameter.

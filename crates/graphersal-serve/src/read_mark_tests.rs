@@ -159,14 +159,15 @@ fn a_marked_saved_query_runs_under_the_reading_authorizer() {
     assert_answered(&defined, "define");
     let call = br#"{"name": "add_one"}"#;
     let refused = handle(&context, marked(post("/api/v1/query", call)));
-    assert_answered(&refused, "marked query");
+    // The run's refusal: 403 permission_denied (the title says it).
+    assert_eq!(refused.status(), 403, "{}", text(&refused));
     let answer = body_json(&refused);
-    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(answer["code"], 2004, "{answer}");
     assert!(answer.to_string().contains("Permission denied"), "{answer}");
     assert_eq!(vertices(&context), 6);
     let ran = handle(&context, post("/api/v1/query", call));
     assert_answered(&ran, "query");
-    assert_eq!(body_json(&ran)["ok"], true, "{}", text(&ran));
+    assert!(body_json(&ran)["results"].is_array(), "{}", text(&ran));
     assert_eq!(vertices(&context), 7);
 }
 

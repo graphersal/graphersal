@@ -1424,10 +1424,11 @@ export async function runSavedQuery(name, args) {
 
 /**
  * The profile API's `query(name, params)` (js/profile-api.js): calls the saved query through
- * the current engine's `runSavedQuery` (dev server: `POST /api/query`; WebAssembly: the
- * worker's `runSavedQuery`) and answers `{ok, results}` or `{ok: false, error: {message,
- * help}}` (a refusal of the server included); a run that changed the graph updates the graph
- * info like a run of the workspace.
+ * the current engine's `runSavedQuery` (dev server: `POST /api/v1/query`; WebAssembly: the
+ * worker's `runSavedQuery`, the same body) and answers `{ok, results}` or `{ok: false, error:
+ * {message, help}}` (a failure is a rejected call carrying the problem document, a refusal of
+ * the server included); a run that changed the graph updates the graph info like a run of the
+ * workspace.
  * Not a tab's run: no history, no result panel.
  */
 export async function profileQuery(name, params) {
@@ -1436,21 +1437,20 @@ export async function profileQuery(name, params) {
   let res;
   const infoTicket = catalogSync.ticket();
   try {
-    // The dev server's `POST /api/query` (the only query endpoint in allow-list mode), the
-    // WebAssembly engine's `runSavedQuery`: one answer for both.
+    // The dev server's `POST /api/v1/query` (the only query endpoint in allow-list mode), the
+    // WebAssembly engine's `runSavedQuery`: one answer for both, a failure rejects with its
+    // problem document.
     res = await state.engine.runSavedQuery(name, params);
   } catch (err) {
+    const problem = err && err.problem;
+    if (problem) return { ok: false, error: { message: problem.detail || `The saved query "${name}" failed.`, help: problem.help || '' } };
     return { ok: false, error: { message: err && err.message ? err.message : String(err), help: '' } };
   }
-  if (!res) return { ok: false, error: { message: `The saved query "${name}" failed.`, help: '' } };
+  if (!res || !Array.isArray(res.results)) return { ok: false, error: { message: `The saved query "${name}" failed.`, help: '' } };
   // The workspace shows the served graph only when it attached it (never in allow-list mode).
   if (state.graph) await catalogSync.answered(res, infoTicket);
   if (res.mutated) state.graphVersion++;
   if (changedData(res)) state.dataVersion++;
-  if (!res.ok) {
-    const error = res.error || {};
-    return { ok: false, error: { message: error.message || `The saved query "${name}" failed.`, help: error.help || '' } };
-  }
   // The answer carries the typed value encoding; profile modules get plain value JSON, as
   // they always have (js/typed-values.js).
   return { ok: true, results: Array.isArray(res.results) ? res.results.map(untypedValue) : [] };

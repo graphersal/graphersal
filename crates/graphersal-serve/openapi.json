@@ -294,7 +294,7 @@
           "Queries"
         ],
         "summary": "Run a saved query",
-        "description": "One run of the saved query `name` with the named arguments `params` (an object; absent or null: none), as ONE unit like `POST /api/ui/execute` but without the display: `{ok: true, results, mutated, changes}` (`results`: every result as JSON, never cut; `changes`: `{data, schema, definitions}`) or `{ok: false, error: {message, help?, ...}, mutated, changes}` with status 200 (an unknown query, a parameter its schema refuses, a write the authorizer denies). The server binds no parameter: the caller passes every one. The playground profile API's `query(name, params)` calls it. A full server runs any saved query under the playground's authorizer; a server in allow-list mode (`GET /api/v1/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) runs only the saved queries its host selected, under the host's access policy, and answers 403 `the saved query \"<name>\" is not offered by this server` for any other name (an unknown one included). On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) it runs under the reading authorizer: a saved query that would write fails with a permission error and changes nothing. The failure is `{ok: false, error}` with status 200.\n\n**Profiling.** `POST /api/v1/query` takes no `options` and answers no profile. To profile a saved query, read its text (`GET /api/v1/queries/get?name=<name>`) and run that text with `options.profile`: a Gremlin (Rhai) body through `POST /api/ui/execute` (its parameters bound as `let` statements first), a GQL body through `POST /api/v1/gql` with the same `params`.",
+        "description": "One run of the saved query `name` with the named arguments `params` (an object; absent or null: none), as ONE unit like `POST /api/ui/execute` but without the display, answered with the one query envelope `{results, columns?, mutated, changes, counters, commit_seq, run_id?, profile?}` (`results`: every result in the typed value encoding, never cut; `columns` for a query written in GQL; `changes`: `{data, schema, definitions}`), or the problem document of the failure with the status of its code (an unknown query 404, a parameter its schema refuses 400, a write the authorizer denies 403). The server binds no parameter: the caller passes every one. The playground profile API's `query(name, params)` calls it. A full server runs any saved query under the playground's authorizer; a server in allow-list mode (`GET /api/v1/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) runs only the saved queries its host selected, under the host's access policy, and answers 403 `the saved query \"<name>\" is not offered by this server` for any other name (an unknown one included). On a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) it runs under the reading authorizer: a saved query that would write fails with a permission error and changes nothing. Its options are those of `POST /api/v1/gql` (`profile`, `profile_types`, `spelling`, `limit`, `timeout_ms`).\n\n**Profiling.** `options.profile` adds `profile`, the traversal metrics of a saved query whose body returns a traversal (a GQL body always does), as for `POST /api/v1/gql`.",
         "operationId": "postApiV1Query",
         "requestBody": {
           "required": true,
@@ -314,23 +314,68 @@
                     ],
                     "description": "The named arguments (parameter name -> value)."
                   },
-                  "runId": {
+                  "options": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "description": "The query options (snake_case keys): `profile`, `profile_types`, `spelling`, `limit`, `timeout_ms`. An unknown key (the display options of `POST /api/ui/execute` included) is a 400 `unknown_field` (0004) naming it in `details.field`.",
+                    "properties": {
+                      "profile": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "Collect the traversal metrics of the run (see **Profiling** above)."
+                      },
+                      "profile_types": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "memory"
+                          ]
+                        },
+                        "description": "Extra metric sections: `[\"memory\"]` adds each step's `memory` section. Ignored without `profile`."
+                      },
+                      "spelling": {
+                        "type": "string",
+                        "enum": [
+                          "snake",
+                          "camel"
+                        ],
+                        "default": "snake",
+                        "description": "The spelling of step names in the profile and in error messages."
+                      },
+                      "limit": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "The most results the answer may hold: a run that answers more fails with 422 `result_too_large` (6005) and a write is rolled back."
+                      },
+                      "timeout_ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "The run's time budget in milliseconds: its traversals' `evaluationTimeout` and its script budget become the smaller of this and the server's presets (never above them); past it 422 `timeout` (6002)."
+                      }
+                    },
+                    "additionalProperties": false
+                  },
+                  "run_id": {
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991,
-                    "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
+                    "description": "The client's own id of this run (an increasing sequence per `X-Graphersal-Client`): echoed as `run_id` in the answer, named in a failure's `instance`; `POST /api/v1/cancel` with it cancels exactly this run."
                   }
                 },
                 "required": [
                   "name"
-                ]
+                ],
+                "additionalProperties": false
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The one query envelope: `{results, columns?, mutated, changes, counters, commit_seq, run_id?, profile?}` (`columns` for GQL only). A failed run answers the status of its error code with a problem document (`application/problem+json`; `instance` the run, `profile` the partial metrics when asked).",
             "content": {
               "application/json": {
                 "schema": {}
@@ -359,7 +404,7 @@
           "Queries"
         ],
         "summary": "Run a GQL query",
-        "description": "One run of the GQL query `query` with the parameters `params` (an object: `$name` in the query reads the entry `name`; absent or null: none), for GQL users who send the query text and its parameters directly instead of a script (`POST /api/ui/execute` with `g.gql(\"..\")`) or a saved query (`POST /api/v1/query`). Parameters are typed from JSON as in the playground's GQL tabs and the MCP `gql` tool: an integer stays an integer, a number with a fraction a float, a string a string, an array a list, an object a map; a value is never spliced into the query text. It runs as ONE unit like `POST /api/ui/execute`: a write (`INSERT`, `SET`, `REMOVE`, `DELETE`, `MERGE`) commits when the run succeeds and is rolled back completely when it fails. The answer is that of `POST /api/v1/query`: `{ok: true, results, mutated, changes}` (`results`: one JSON object per row, column name -> value, every row, never cut; `changes`: `{data, schema, definitions}`) or `{ok: false, error: {message, help?, ...}, mutated, changes}` with status 200 (a syntax error, a parameter the query reads but `params` lacks, a write the authorizer denies, a write refused because the server is read-only). With `options.profile` both answers also carry `profile`: the traversal metrics of the run, as `execution.profile` of `POST /api/ui/execute` (on a failure the partial metrics or null). It runs under the playground's authorizer; on a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) under the reading authorizer: a query that would write fails with a permission error and changes nothing. A server in allow-list mode (`GET /api/v1/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) does not offer it (403). Stop it with `POST /api/v1/cancel` and its `runId`; the run administration lists it with kind `gql`.\n\n**Profiling.** Set `options.profile: true` to get the traversal metrics of the run together with its results (the HTTP form of Gremlin's `.profile()`, without giving up the results). The metrics describe the OPTIMIZED physical plan: each entry of `metrics` is one step as it really ran after the optimizer's rules (a pushed-down filter shows inside its source step, e.g. `v(labels: [\"person\"])`; the rules that fired are listed in `optimizer_rules_applied`). Per step: `name` (the step with its arguments, in the spelling of `options.spelling`), `id` (its position), `duration_ns` and `percent_duration` (its share of the whole run; a lazy pipeline interleaves its steps, so the time is attributed where it was spent), `counts` (`traverser_count`: traversers it emitted, `element_count`: the elements they stand for, bulk expanded), `calls`, `count_in` (traversers it received), `timing` (`min_duration_ns`, `max_duration_ns`), `loops` (only for `repeat`: `total_loops`, `max_depth`, `avg_loops_per_traverser`), `path_recording` (only for a step that records path history, what it records), `memory` (only with `profile_types: [\"memory\"]`: `bytes_materialized`, `bytes_retained`, `alloc_count` and `source`: `tracked` when the host installs the counting allocator, as `graphersal --server` does (`GET /api/v1/info` `memoryTracked`), else `estimated`), and `nested` (the metrics of the child traversals of `repeat`, `union`, `where`, ...). Beside `metrics`: `duration_ns` (the whole run) and `query_memory` (`peak_bytes` of the materialized data, the limit it ran under: `limit_bytes` and the option that sets it, `limit`; `source`). `profile_types` takes `\"memory\"` (the only extra section today); an unknown type fails the run with an error naming the known ones; without `profile` it is ignored. Profiling never changes the results, but measuring memory costs a little time. The metrics are a diagnostic: their numbers vary from run to run, and new keys may appear in any release (ignore keys you do not know). For `POST /api/v1/gql` the metrics are the answer's `profile` (absent without `options.profile`), of the GQL query's lowered pipeline: GQL compiles into the same traversal steps, so the metrics read like those of Gremlin. On a failed run `profile` is the partial metrics or null.",
+        "description": "One run of the GQL query `query` with the parameters `params` (an object: `$name` in the query reads the entry `name`; absent or null: none), for GQL users who send the query text and its parameters directly instead of a script (`POST /api/ui/execute` with `g.gql(\"..\")`) or a saved query (`POST /api/v1/query`). Parameters are typed from JSON as in the playground's GQL tabs and the MCP `gql` tool: an integer stays an integer, a number with a fraction a float, a string a string, an array a list, an object a map; a value is never spliced into the query text. It runs as ONE unit like `POST /api/ui/execute`: a write (`INSERT`, `SET`, `REMOVE`, `DELETE`, `MERGE`) commits when the run succeeds and is rolled back completely when it fails. The answer is the one query envelope of `POST /api/v1/query`: `{results, columns, mutated, changes, counters, commit_seq, run_id?, profile?}` (`results`: one JSON object per row, column name -> value, every row, never cut; `columns`: the `RETURN` names in order; `changes`: `{data, schema, definitions}`), or the problem document of the failure with the status of its code (a syntax error or a parameter the query reads but `params` lacks 400, a write the authorizer denies 403, a write refused because the server is read-only 409, a failing expression 422). With `options.profile` the answer (and a failure's problem document) carries `profile`: the traversal metrics of the run, as `execution.profile` of `POST /api/ui/execute` (on a failure the partial metrics, in the problem document). It runs under the playground's authorizer; on a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) under the reading authorizer: a query that would write fails with a permission error and changes nothing. A server in allow-list mode (`GET /api/v1/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) does not offer it (403). Stop it with `POST /api/v1/cancel` and its `run_id`; the run administration lists it with kind `gql`.\n\n**Profiling.** Set `options.profile: true` to get the traversal metrics of the run together with its results (the HTTP form of Gremlin's `.profile()`, without giving up the results). The metrics describe the OPTIMIZED physical plan: each entry of `metrics` is one step as it really ran after the optimizer's rules (a pushed-down filter shows inside its source step, e.g. `v(labels: [\"person\"])`; the rules that fired are listed in `optimizer_rules_applied`). Per step: `name` (the step with its arguments, in the spelling of `options.spelling`), `id` (its position), `duration_ns` and `percent_duration` (its share of the whole run; a lazy pipeline interleaves its steps, so the time is attributed where it was spent), `counts` (`traverser_count`: traversers it emitted, `element_count`: the elements they stand for, bulk expanded), `calls`, `count_in` (traversers it received), `timing` (`min_duration_ns`, `max_duration_ns`), `loops` (only for `repeat`: `total_loops`, `max_depth`, `avg_loops_per_traverser`), `path_recording` (only for a step that records path history, what it records), `memory` (only with `profile_types: [\"memory\"]`: `bytes_materialized`, `bytes_retained`, `alloc_count` and `source`: `tracked` when the host installs the counting allocator, as `graphersal --server` does (`GET /api/v1/info` `memoryTracked`), else `estimated`), and `nested` (the metrics of the child traversals of `repeat`, `union`, `where`, ...). Beside `metrics`: `duration_ns` (the whole run) and `query_memory` (`peak_bytes` of the materialized data, the limit it ran under: `limit_bytes` and the option that sets it, `limit`; `source`). `profile_types` takes `\"memory\"` (the only extra section today); an unknown type fails the run with an error naming the known ones; without `profile` it is ignored. Profiling never changes the results, but measuring memory costs a little time. The metrics are a diagnostic: their numbers vary from run to run, and new keys may appear in any release (ignore keys you do not know). For `POST /api/v1/gql` the metrics are the answer's `profile` (absent without `options.profile`), of the GQL query's lowered pipeline: GQL compiles into the same traversal steps, so the metrics read like those of Gremlin. On a failed run the problem document carries `profile`, the partial metrics.",
         "operationId": "postApiV1Gql",
         "requestBody": {
           "required": true,
@@ -385,7 +430,7 @@
                       "object",
                       "null"
                     ],
-                    "description": "The RunOptions of `POST /api/ui/execute` (snake_case keys); here only `profile` (boolean), `profile_types` (e.g. `[\"memory\"]`) and `spelling` (`\"snake\"` or `\"camel\"`, of the step names in the profile and errors) matter. An unknown key is a 400.",
+                    "description": "The query options (snake_case keys): `profile`, `profile_types`, `spelling`, `limit`, `timeout_ms`. An unknown key (the display options of `POST /api/ui/execute` included) is a 400 `unknown_field` (0004) naming it in `details.field`.",
                     "properties": {
                       "profile": {
                         "type": "boolean",
@@ -410,19 +455,31 @@
                         ],
                         "default": "snake",
                         "description": "The spelling of step names in the profile and in error messages."
+                      },
+                      "limit": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "The most results the answer may hold: a run that answers more fails with 422 `result_too_large` (6005) and a write is rolled back."
+                      },
+                      "timeout_ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "The run's time budget in milliseconds: its traversals' `evaluationTimeout` and its script budget become the smaller of this and the server's presets (never above them); past it 422 `timeout` (6002)."
                       }
-                    }
+                    },
+                    "additionalProperties": false
                   },
-                  "runId": {
+                  "run_id": {
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991,
-                    "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
+                    "description": "The client's own id of this run (an increasing sequence per `X-Graphersal-Client`): echoed as `run_id` in the answer, named in a failure's `instance`; `POST /api/v1/cancel` with it cancels exactly this run."
                   }
                 },
                 "required": [
                   "query"
-                ]
+                ],
+                "additionalProperties": false
               },
               "example": {
                 "query": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name",
@@ -435,7 +492,7 @@
         },
         "responses": {
           "200": {
-            "description": "JSON answer: `{ok, results | error, mutated, changes, profile?}`.",
+            "description": "The one query envelope: `{results, columns?, mutated, changes, counters, commit_seq, run_id?, profile?}` (`columns` for GQL only). A failed run answers the status of its error code with a problem document (`application/problem+json`; `instance` the run, `profile` the partial metrics when asked).",
             "content": {
               "application/json": {
                 "schema": {
@@ -447,7 +504,6 @@
                   }
                 },
                 "example": {
-                  "ok": true,
                   "results": [
                     {
                       "name": "josh"
@@ -456,12 +512,24 @@
                       "name": "peter"
                     }
                   ],
+                  "columns": [
+                    "name"
+                  ],
                   "mutated": false,
                   "changes": {
                     "data": false,
                     "schema": false,
                     "definitions": false
-                  }
+                  },
+                  "counters": {
+                    "vertices_created": 0,
+                    "vertices_deleted": 0,
+                    "edges_created": 0,
+                    "edges_deleted": 0,
+                    "properties_set": 0,
+                    "labels_changed": 0
+                  },
+                  "commit_seq": null
                 }
               }
             }
@@ -488,7 +556,7 @@
           "Queries"
         ],
         "summary": "Run a Gremlin text with parameters",
-        "description": "One run of the Gremlin text `query` (a script of the Rhai DSL, as `POST /api/ui/execute` takes it: `g.V().has(\"person\", \"name\", who).values(\"age\")`) with the parameters `params` (an object; absent or null: none), for Gremlin clients that send a statement and its values, as TinkerPop's Gremlin Server takes `{gremlin, bindings}`. Each entry of `params` is a script variable of its name (`who` above), and all of them are the map `params` (`params.who`); a value is never spliced into the text, so a value that looks like code stays data. A name must be an identifier (ASCII letters, digits, `_`, not starting with a digit) and not a global of the DSL (`g`, `__`, `P`, `T`, `params`, ...): anything else fails the run. Parameters are typed from JSON as for `POST /api/v1/gql`: an integer stays an integer, a number with a fraction a float, a string a string (never read as a date or an id), an array a list, an object a map. The text is parsed once per server thread: sent again with other values, its compiled form is reused, so a client sends a fixed text and varies `params`. It runs as ONE unit like `POST /api/ui/execute`: every write of the text commits when the run succeeds and is rolled back completely when it fails. The answer is that of `POST /api/v1/gql`: `{ok: true, results, mutated, changes}` or `{ok: false, error: {message, help?, position?, ...}, mutated, changes}` with status 200 (a syntax error, a variable the text reads but `params` lacks, a parameter name it may not take, a script limit, a write the authorizer denies, a write refused because the server is read-only). When the text's value is a traversal not run yet (no terminal step: `g.V().has(..).values(\"age\")`), the server runs it and `results` holds every result, never cut; a value the text computed (`.to_list()`, `.next()`, a map, a number) is answered as it is (a list's items as `results`). With `options.profile` both answers also carry `profile`. It runs under the playground's authorizer; on a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) under the reading authorizer: a text that would write fails with a permission error and changes nothing. A server in allow-list mode (`GET /api/v1/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) does not offer it (403), like `POST /api/v1/gql`. Stop it with `POST /api/v1/cancel` and its `runId`; the run administration lists it with kind `query` and the text as its `text` (without the parameters).\n\n**Profiling.** Set `options.profile: true` to get the traversal metrics of the run together with its results (the HTTP form of Gremlin's `.profile()`, without giving up the results). The metrics describe the OPTIMIZED physical plan: each entry of `metrics` is one step as it really ran after the optimizer's rules (a pushed-down filter shows inside its source step, e.g. `v(labels: [\"person\"])`; the rules that fired are listed in `optimizer_rules_applied`). Per step: `name` (the step with its arguments, in the spelling of `options.spelling`), `id` (its position), `duration_ns` and `percent_duration` (its share of the whole run; a lazy pipeline interleaves its steps, so the time is attributed where it was spent), `counts` (`traverser_count`: traversers it emitted, `element_count`: the elements they stand for, bulk expanded), `calls`, `count_in` (traversers it received), `timing` (`min_duration_ns`, `max_duration_ns`), `loops` (only for `repeat`: `total_loops`, `max_depth`, `avg_loops_per_traverser`), `path_recording` (only for a step that records path history, what it records), `memory` (only with `profile_types: [\"memory\"]`: `bytes_materialized`, `bytes_retained`, `alloc_count` and `source`: `tracked` when the host installs the counting allocator, as `graphersal --server` does (`GET /api/v1/info` `memoryTracked`), else `estimated`), and `nested` (the metrics of the child traversals of `repeat`, `union`, `where`, ...). Beside `metrics`: `duration_ns` (the whole run) and `query_memory` (`peak_bytes` of the materialized data, the limit it ran under: `limit_bytes` and the option that sets it, `limit`; `source`). `profile_types` takes `\"memory\"` (the only extra section today); an unknown type fails the run with an error naming the known ones; without `profile` it is ignored. Profiling never changes the results, but measuring memory costs a little time. The metrics are a diagnostic: their numbers vary from run to run, and new keys may appear in any release (ignore keys you do not know). For `POST /api/v1/gremlin` the metrics are the answer's `profile` (absent without `options.profile`): collected when the text's value is a traversal without a terminal step (the server runs it with the metrics); a text whose value is computed (it ends in `.to_list()`, `.next()`, or is no traversal) answers `profile: null`. On a failed run `profile` is the partial metrics or null.",
+        "description": "One run of the Gremlin text `query` (a script of the Rhai DSL, as `POST /api/ui/execute` takes it: `g.V().has(\"person\", \"name\", who).values(\"age\")`) with the parameters `params` (an object; absent or null: none), for Gremlin clients that send a statement and its values, as TinkerPop's Gremlin Server takes `{gremlin, bindings}`. Each entry of `params` is a script variable of its name (`who` above), and all of them are the map `params` (`params.who`); a value is never spliced into the text, so a value that looks like code stays data. A name must be an identifier (ASCII letters, digits, `_`, not starting with a digit) and not a global of the DSL (`g`, `__`, `P`, `T`, `params`, ...): anything else fails the run. Parameters are typed from JSON as for `POST /api/v1/gql`: an integer stays an integer, a number with a fraction a float, a string a string (never read as a date or an id), an array a list, an object a map. The text is parsed once per server thread: sent again with other values, its compiled form is reused, so a client sends a fixed text and varies `params`. It runs as ONE unit like `POST /api/ui/execute`: every write of the text commits when the run succeeds and is rolled back completely when it fails. The answer is that of `POST /api/v1/gql` without `columns`, a failure the problem document with the status of its code (a syntax error or a parameter name it may not take 400, a write the authorizer denies 403, a write refused because the server is read-only 409, a script error or a script limit 422; `details.position` where the text failed). When the text's value is a traversal not run yet (no terminal step: `g.V().has(..).values(\"age\")`), the server runs it and `results` holds every result, never cut; a value the text computed (`.to_list()`, `.next()`, a map, a number) is answered as it is (a list's items as `results`). With `options.profile` the answer (and a failure's problem document) carries `profile`. It runs under the playground's authorizer; on a request the host marked read-only (`Request::mark_read_only`, EXPERIMENTAL) under the reading authorizer: a text that would write fails with a permission error and changes nothing. A server in allow-list mode (`GET /api/v1/info` `apiMode: \"allow-list\"`, EXPERIMENTAL) does not offer it (403), like `POST /api/v1/gql`. Stop it with `POST /api/v1/cancel` and its `run_id`; the run administration lists it with kind `query` and the text as its `text` (without the parameters).\n\n**Profiling.** Set `options.profile: true` to get the traversal metrics of the run together with its results (the HTTP form of Gremlin's `.profile()`, without giving up the results). The metrics describe the OPTIMIZED physical plan: each entry of `metrics` is one step as it really ran after the optimizer's rules (a pushed-down filter shows inside its source step, e.g. `v(labels: [\"person\"])`; the rules that fired are listed in `optimizer_rules_applied`). Per step: `name` (the step with its arguments, in the spelling of `options.spelling`), `id` (its position), `duration_ns` and `percent_duration` (its share of the whole run; a lazy pipeline interleaves its steps, so the time is attributed where it was spent), `counts` (`traverser_count`: traversers it emitted, `element_count`: the elements they stand for, bulk expanded), `calls`, `count_in` (traversers it received), `timing` (`min_duration_ns`, `max_duration_ns`), `loops` (only for `repeat`: `total_loops`, `max_depth`, `avg_loops_per_traverser`), `path_recording` (only for a step that records path history, what it records), `memory` (only with `profile_types: [\"memory\"]`: `bytes_materialized`, `bytes_retained`, `alloc_count` and `source`: `tracked` when the host installs the counting allocator, as `graphersal --server` does (`GET /api/v1/info` `memoryTracked`), else `estimated`), and `nested` (the metrics of the child traversals of `repeat`, `union`, `where`, ...). Beside `metrics`: `duration_ns` (the whole run) and `query_memory` (`peak_bytes` of the materialized data, the limit it ran under: `limit_bytes` and the option that sets it, `limit`; `source`). `profile_types` takes `\"memory\"` (the only extra section today); an unknown type fails the run with an error naming the known ones; without `profile` it is ignored. Profiling never changes the results, but measuring memory costs a little time. The metrics are a diagnostic: their numbers vary from run to run, and new keys may appear in any release (ignore keys you do not know). For `POST /api/v1/gremlin` the metrics are the answer's `profile` (absent without `options.profile`): collected when the text's value is a traversal without a terminal step (the server runs it with the metrics); a text whose value is computed (it ends in `.to_list()`, `.next()`, or is no traversal) answers `profile: null`. On a failed run the problem document carries `profile`, the partial metrics.",
         "operationId": "postApiV1Gremlin",
         "requestBody": {
           "required": true,
@@ -514,7 +582,7 @@
                       "object",
                       "null"
                     ],
-                    "description": "The RunOptions of `POST /api/ui/execute` (snake_case keys); here only `profile` (boolean), `profile_types` (e.g. `[\"memory\"]`) and `spelling` (`\"snake\"` or `\"camel\"`, of the step names in the profile and errors) matter. An unknown key is a 400.",
+                    "description": "The query options (snake_case keys): `profile`, `profile_types`, `spelling`, `limit`, `timeout_ms`. An unknown key (the display options of `POST /api/ui/execute` included) is a 400 `unknown_field` (0004) naming it in `details.field`.",
                     "properties": {
                       "profile": {
                         "type": "boolean",
@@ -539,19 +607,31 @@
                         ],
                         "default": "snake",
                         "description": "The spelling of step names in the profile and in error messages."
+                      },
+                      "limit": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "The most results the answer may hold: a run that answers more fails with 422 `result_too_large` (6005) and a write is rolled back."
+                      },
+                      "timeout_ms": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "The run's time budget in milliseconds: its traversals' `evaluationTimeout` and its script budget become the smaller of this and the server's presets (never above them); past it 422 `timeout` (6002)."
                       }
-                    }
+                    },
+                    "additionalProperties": false
                   },
-                  "runId": {
+                  "run_id": {
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991,
-                    "description": "The page's own id of this run: `POST /api/v1/cancel` with it cancels exactly this run."
+                    "description": "The client's own id of this run (an increasing sequence per `X-Graphersal-Client`): echoed as `run_id` in the answer, named in a failure's `instance`; `POST /api/v1/cancel` with it cancels exactly this run."
                   }
                 },
                 "required": [
                   "query"
-                ]
+                ],
+                "additionalProperties": false
               },
               "example": {
                 "query": "g.V().has(\"person\", \"name\", who).values(\"age\")",
@@ -564,7 +644,7 @@
         },
         "responses": {
           "200": {
-            "description": "JSON answer: `{ok, results | error, mutated, changes, profile?}`.",
+            "description": "The one query envelope: `{results, columns?, mutated, changes, counters, commit_seq, run_id?, profile?}` (`columns` for GQL only). A failed run answers the status of its error code with a problem document (`application/problem+json`; `instance` the run, `profile` the partial metrics when asked).",
             "content": {
               "application/json": {
                 "schema": {
@@ -576,7 +656,6 @@
                   }
                 },
                 "example": {
-                  "ok": true,
                   "results": [
                     29
                   ],
@@ -585,7 +664,16 @@
                     "data": false,
                     "schema": false,
                     "definitions": false
-                  }
+                  },
+                  "counters": {
+                    "vertices_created": 0,
+                    "vertices_deleted": 0,
+                    "edges_created": 0,
+                    "edges_deleted": 0,
+                    "properties_set": 0,
+                    "labels_changed": 0
+                  },
+                  "commit_seq": null
                 }
               }
             }

@@ -99,10 +99,14 @@ pub(crate) fn script_map_to_rhai_map(
     Ok(out)
 }
 
-/// Wraps a [`crate::error::ScriptError`] into a script runtime error carrying the full diagnostic report.
+/// Wraps a [`crate::error::ScriptError`] into a script runtime error carrying the full diagnostic
+/// report, its code as the payload's tag (`script::error_code_of` reads it back: a missing
+/// argument of a saved query is `1005`, not the generic script error).
 pub(crate) fn script_error_from_script(err: crate::error::ScriptError) -> Box<rhai::EvalAltResult> {
-    Box::new(rhai::EvalAltResult::ErrorRuntime(
-        Dynamic::from(crate::error::format_diagnostic(&err)),
+    let code = err.code();
+    crate::script::dynamic::coded_runtime_error(
+        crate::error::format_diagnostic(&err),
+        code,
         rhai::Position::NONE,
-    ))
+    )
 }

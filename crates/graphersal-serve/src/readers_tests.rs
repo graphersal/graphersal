@@ -108,6 +108,28 @@ fn gql(context: &Arc<Context>, body: Value) -> Value {
     body_json(&answer)
 }
 
+/// `POST /api/v1/gql` with `body`, answered with any status: `{status, body}`.
+fn gql_any(context: &Arc<Context>, body: Value) -> Value {
+    let body = body.to_string();
+    let answer = handle(context, post("/api/v1/gql", body.as_bytes()));
+    json!({"status": answer.status(), "body": body_json(&answer)})
+}
+
+/// `POST /api/v1/gql` with `body`, answered with a failure: its problem document.
+fn gql_failure(context: &Arc<Context>, body: Value) -> Value {
+    let answer = gql_any(context, body);
+    let status = answer["status"].as_u64().unwrap_or(0);
+    assert!(status >= 400, "{answer}");
+    assert_eq!(answer["body"]["status"], status, "{answer}");
+    answer["body"].clone()
+}
+
+/// `POST /api/v1/query` with `body`, answered with any status: `{status, body}`.
+fn query_any(context: &Arc<Context>, body: Value) -> Value {
+    let answer = query_request(context, &body);
+    json!({"status": answer.status(), "body": body_json(&answer)})
+}
+
 /// `POST /api/v1/query` with `body`, answered.
 fn query_request(context: &Arc<Context>, body: &Value) -> Response {
     let body = body.to_string();
@@ -126,7 +148,7 @@ fn cities(context: &Arc<Context>) -> i64 {
         context,
         json!({ "query": "MATCH (c:city) RETURN count(c) AS n" }),
     );
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer["results"].is_array(), "{answer}");
     answer["results"][0]["n"]
         .as_i64()
         .unwrap_or_else(|| panic!("a count: {answer}"))
@@ -137,7 +159,7 @@ fn add_city(context: &Arc<Context>, name: &str) -> Value {
         context,
         json!({ "query": "INSERT (:city {name: $name})", "params": {"name": name} }),
     );
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer["results"].is_array(), "{answer}");
     assert_eq!(answer["mutated"], true, "{answer}");
     answer
 }
@@ -180,6 +202,12 @@ fn normalized(mut value: Value) -> Value {
         }
     }
     if let Some(profile) = value.get_mut("profile") {
+        strip(profile);
+    }
+    if let Some(profile) = value
+        .get_mut("body")
+        .and_then(|body| body.get_mut("profile"))
+    {
         strip(profile);
     }
     value
@@ -271,14 +299,14 @@ fn writes_run_on_the_session_thread_by_hint_or_handed_back_by_a_reader() {
         &context,
         json!({"name": "add_city", "params": {"name": "Oslo"}}),
     );
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer["results"].is_array(), "{answer}");
     assert_eq!(answer["mutated"], true, "{answer}");
     assert_eq!(answer["results"], json!([{"name": "Oslo"}]));
     assert_eq!(started(&context), 1);
     assert_eq!(cities(&context), 2);
     // A Rhai saved query (several statements, one unit): the session thread too.
     let names = query(&context, json!({"name": "rhai_names"}));
-    assert_eq!(names["ok"], true, "{names}");
+    assert!(names["results"].is_array(), "{names}");
     // The hand-back at the context: `read` declines, `write` runs on the session thread.
     let (read_on, write_on) = context
         .call_reading(
@@ -290,7 +318,7 @@ fn writes_run_on_the_session_thread_by_hint_or_handed_back_by_a_reader() {
     assert_eq!(write_on, "graphersal-session");
     // A reading saved query runs on a reader.
     let ages = query(&context, json!({"name": "ages"}));
-    assert_eq!(ages["ok"], true, "{ages}");
+    assert!(ages["results"].is_array(), "{ages}");
     assert_eq!(ages["mutated"], false, "{ages}");
     assert_eq!(ages["results"][0], json!({"name": "josh", "age": 32}));
 }
@@ -444,12 +472,11 @@ fn readers_apply_presets_changed_at_run_time() {
     let all = json!({ "query": "MATCH (p) RETURN p.name AS name" });
     let on = modern().readers(2).build();
     let off = modern().build();
-    assert_eq!(gql(&on, all.clone())["ok"], true);
+    assert!(gql(&on, all.clone())["results"].is_array());
     on.set_presets(capped()).expect("presets set");
     off.set_presets(capped()).expect("presets set");
-    let refused = gql(&on, all.clone());
-    assert_eq!(refused["ok"], false, "{refused}");
-    assert_eq!(refused, gql(&off, all));
+    let refused = gql_failure(&on, all.clone());
+    assert_eq!(refused, gql_failure(&off, all));
     assert!(started(&on) >= 1);
 }
 
@@ -465,9 +492,10 @@ fn marks_policies_and_the_read_only_toggle_hold_on_readers() {
     let write = json!({"query": "INSERT (:city {name: 'x'})"}).to_string();
     let mut marked = post("/api/v1/gql", write.as_bytes());
     marked.mark_read_only();
-    let answer = body_json(&handle(&context, marked));
-    assert_eq!(answer["ok"], false, "{answer}");
-    assert_eq!(answer["mutated"], false, "{answer}");
+    let denied = handle(&context, marked);
+    assert_eq!(denied.status(), 403, "{}", text(&denied));
+    let answer = body_json(&denied);
+    assert!(answer.get("mutated").is_none(), "{answer}");
     assert_eq!(cities(&context), 0);
 
     // Allow-list mode: the same answers with and without readers.
@@ -499,19 +527,19 @@ fn marks_policies_and_the_read_only_toggle_hold_on_readers() {
             })
             .expect("defined");
         let ages = query(&context, json!({"name": "ages"}));
-        assert_eq!(ages["ok"], true, "{ages}");
+        assert!(ages["results"].is_array(), "{ages}");
         assert_eq!(ages["results"].as_array().map(Vec::len), Some(4));
         let hidden = query_request(&context, &json!({"name": "hidden"}));
         assert_eq!(hidden.status(), 403, "{}", text(&hidden));
         let unknown = query_request(&context, &json!({"name": "nope"}));
         assert_eq!(unknown.status(), 403, "{}", text(&unknown));
         // The read-only policy denies the write (handed back to the session thread).
-        let denied = query(
+        let denied = query_any(
             &context,
             json!({"name": "add_city", "params": {"name": "x"}}),
         );
-        assert_eq!(denied["ok"], false, "{denied}");
-        assert_eq!(denied["mutated"], false, "{denied}");
+        assert_eq!(denied["status"], 403, "{denied}");
+        assert!(denied["body"].get("mutated").is_none(), "{denied}");
         assert_eq!(started(&context), usize::from(readers > 0));
     }
 
@@ -522,8 +550,8 @@ fn marks_policies_and_the_read_only_toggle_hold_on_readers() {
         .build();
     context.set_read_only(true).expect("read-only on");
     assert_eq!(cities(&context), 0);
-    let refused = gql(&context, json!({"query": "INSERT (:city {name: 'x'})"}));
-    assert_eq!(refused["ok"], false, "{refused}");
+    let refused = gql_failure(&context, json!({"query": "INSERT (:city {name: 'x'})"}));
+    assert_eq!(refused["status"], 409, "{refused}");
     assert!(
         refused.to_string().contains(READ_ONLY_HEADLINE),
         "{refused}"
@@ -557,9 +585,9 @@ fn a_cancel_reaches_a_reading_call_waiting_for_a_reader() {
     let queued = |run_id: u64| {
         let context = context.clone();
         std::thread::spawn(move || {
-            gql(
+            gql_failure(
                 &context,
-                json!({"query": "MATCH (p:person) RETURN p.name", "runId": run_id}),
+                json!({"query": "MATCH (p:person) RETURN p.name", "run_id": run_id}),
             )
         })
     };
@@ -583,7 +611,7 @@ fn a_cancel_reaches_a_reading_call_waiting_for_a_reader() {
     blocker.join().expect("the blocker").expect("answered");
     for call in [by_id, by_all] {
         let answer = call.join().expect("the call");
-        assert_eq!(answer["ok"], false, "{answer}");
+        assert_eq!(answer["code"], 6001, "{answer}");
         assert!(
             answer.to_string().to_lowercase().contains("cancel"),
             "{answer}"
@@ -611,11 +639,16 @@ fn reading_answers_are_the_same_with_and_without_readers() {
                "options": {"profile": true}}),
         json!({"query": "MATCH (p:person RETURN p"}),
         json!({"query": "MATCH (p {name: $missing}) RETURN p"}),
+        // The options of the one envelope: a limit kept and one exceeded (6005), a timeout.
+        json!({"query": "MATCH (p:person) RETURN p.name AS name", "options": {"limit": 4}}),
+        json!({"query": "MATCH (p:person) RETURN p.name AS name", "options": {"limit": 3}}),
+        json!({"query": "MATCH (p:person) RETURN p.name AS name",
+               "options": {"timeout_ms": 60000}}),
     ];
     for call in gql_calls {
         assert_eq!(
-            normalized(gql(&on, call.clone())),
-            normalized(gql(&off, call.clone())),
+            normalized(gql_any(&on, call.clone())),
+            normalized(gql_any(&off, call.clone())),
             "{call}"
         );
     }
@@ -624,10 +657,11 @@ fn reading_answers_are_the_same_with_and_without_readers() {
         json!({"name": "ages", "params": {"nope": 1}}),
         json!({"name": "rhai_names"}),
         json!({"name": "unknown"}),
+        json!({"name": "ages", "options": {"limit": 1}}),
     ] {
         assert_eq!(
-            query(&on, call.clone()),
-            query(&off, call.clone()),
+            query_any(&on, call.clone()),
+            query_any(&off, call.clone()),
             "{call}"
         );
     }
@@ -664,7 +698,7 @@ fn reader_calls_count_in_the_workload_statistics_like_the_sessions() {
         define_queries(context);
         for _ in 0..3 {
             query(context, json!({"name": "ages"}));
-            query(context, json!({"name": "ages", "params": {"nope": 1}}));
+            query_any(context, json!({"name": "ages", "params": {"nope": 1}}));
             gql(
                 context,
                 json!({"query": "MATCH (p:person) WHERE p.age > $a RETURN p.name",
@@ -742,8 +776,8 @@ fn readers_and_a_writer_never_deadlock() {
             let mut calls = 0;
             while Instant::now() < until {
                 let query = reads[(worker + calls) % reads.len()];
-                let answer = gql(&context, json!({ "query": query }));
-                if answer["ok"] != true {
+                let answer = gql_any(&context, json!({ "query": query }));
+                if answer["status"] != 200 {
                     let _ = done_tx.send(Err(answer.to_string()));
                     return;
                 }
@@ -763,19 +797,19 @@ fn readers_and_a_writer_never_deadlock() {
         std::thread::spawn(move || {
             let mut writes = 0;
             while Instant::now() < until {
-                let answer = gql(
+                let answer = gql_any(
                     &context,
                     json!({"query": "INSERT (:city {n: $n})", "params": {"n": writes}}),
                 );
-                let set = gql(
+                let set = gql_any(
                     &context,
                     json!({"query": "MATCH (c:city) SET c.seen = true"}),
                 );
-                let saved = query(
+                let saved = query_any(
                     &context,
                     json!({"name": "add_city", "params": {"name": "w"}}),
                 );
-                if answer["ok"] != true || set["ok"] != true || saved["ok"] != true {
+                if answer["status"] != 200 || set["status"] != 200 || saved["status"] != 200 {
                     let _ = done_tx.send(Err(format!("{answer} {set} {saved}")));
                     return;
                 }

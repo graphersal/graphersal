@@ -740,8 +740,14 @@ fn timing_of_a_rhai_saved_query_against_the_call_text() {
             std::hint::black_box(answer.to_string().into_bytes());
         });
         let client = time(&mut || {
-            let text = s.run_saved_query_text(name, &params, playground(), &cancel);
-            std::hint::black_box(text.into_bytes());
+            let text = s.run_saved_query_text(
+                name,
+                &params,
+                &QueryOptions::default(),
+                playground(),
+                &cancel,
+            );
+            std::hint::black_box(text.into_body().into_bytes());
         });
         println!("{what}: call text + serialization {call_text:.3} ms, client path {client:.3} ms");
     }
