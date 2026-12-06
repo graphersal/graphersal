@@ -134,7 +134,7 @@ mod tests {
             assert: |res| {
                 assert_eq!(res.len(), 2);
                 for path in res {
-                    let ElementProperty::Array(path) = path else { panic!("{res:?}") };
+                    let Some(path) = path.as_array() else { panic!("{res:?}") };
                     assert_eq!(path.len(), 2);
                 }
             },

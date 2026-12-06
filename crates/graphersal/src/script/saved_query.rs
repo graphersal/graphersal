@@ -770,6 +770,7 @@ fn host_non_data(value: &ElementProperty) -> Option<&'static str> {
             ElementProperty::Vertex(_) => return Some("Vertex"),
             ElementProperty::Edge(_) => return Some("Edge"),
             ElementProperty::Array(items) => stack.extend(items.iter()),
+            ElementProperty::Path(path) => stack.extend(path.objects().iter()),
             ElementProperty::Object(map) => stack.extend(map.values()),
             ElementProperty::Map(map) => {
                 for (key, item) in map.iter() {

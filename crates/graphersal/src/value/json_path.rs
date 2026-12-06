@@ -562,7 +562,8 @@ fn value_kind(value: &ElementProperty) -> &'static str {
         ElementProperty::Vector(_) => "vector",
         ElementProperty::Blob(_) => "blob",
         ElementProperty::Object(_) => "object",
-        ElementProperty::Array(_) => "array",
+        // A path is the list of its objects.
+        ElementProperty::Array(_) | ElementProperty::Path(_) => "array",
         ElementProperty::Vertex(_) => "vertex",
         ElementProperty::Edge(_) => "edge",
         ElementProperty::Map(_) => "map",

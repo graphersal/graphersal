@@ -92,7 +92,9 @@ fn type_index(value: &ElementProperty) -> usize {
             TemporalKind::OffsetTime => 11,
         },
         ElementProperty::Vector(_) => 12,
-        ElementProperty::Array(_) => 13,
+        // A path is the list of its objects (never stored; counted as a list should a storage
+        // hold one anyway).
+        ElementProperty::Array(_) | ElementProperty::Path(_) => 13,
         // A blob reference is never element data (refused by the write checks): counted with
         // the objects should a storage hold one anyway.
         ElementProperty::Object(_) | ElementProperty::Map(_) | ElementProperty::Blob(_) => 14,

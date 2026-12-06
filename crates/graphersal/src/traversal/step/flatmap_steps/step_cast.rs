@@ -609,7 +609,7 @@ fn read_value<S: GraphStorage>(
             // `id` and `label` are not stored as properties; every step that reads them renders
             // them as strings.
             if !kind.reads_property() {
-                return Ok((Some(source.into_node_property(context.storage)?), origin));
+                return Ok((Some(source.into_stream_property(context.storage)?), origin));
             }
             let value = context
                 .storage
@@ -623,7 +623,7 @@ fn read_value<S: GraphStorage>(
         TraverserValue::EdgeProperty(prop, edge_index, kind) => {
             let origin = ValueSource::Edge(*edge_index, Some(prop.clone()));
             if !kind.reads_property() {
-                return Ok((Some(source.into_node_property(context.storage)?), origin));
+                return Ok((Some(source.into_stream_property(context.storage)?), origin));
             }
             let value = context
                 .storage

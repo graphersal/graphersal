@@ -200,7 +200,9 @@ fn write_literal(out: &mut String, value: &ElementProperty) {
         ElementProperty::Vector(value) => out.push_str(&value.literal(Some(MAX_LITERAL_ITEMS))),
         // No literal makes a blob reference: its text as a string.
         ElementProperty::Blob(blob) => out.push_str(&rhai_string(&blob.to_string())),
-        ElementProperty::Array(items) => {
+        // A path is written as the list of its objects.
+        ElementProperty::Array(_) | ElementProperty::Path(_) => {
+            let items = value.list_items();
             out.push('[');
             for (i, item) in items.iter().take(MAX_LITERAL_ITEMS).enumerate() {
                 if i > 0 {

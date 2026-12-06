@@ -86,6 +86,22 @@ impl<S: GraphStorage> core::hash::Hash for TraverserPathStep<S> {
 }
 
 impl<S: GraphStorage> TraverserPath<S> {
+    /// A path of `steps` (object, labels), first position first; an empty label list is a
+    /// position without labels.
+    pub(crate) fn from_labeled(
+        steps: impl IntoIterator<Item = (TraverserValue<S>, Vec<CompactString>)>,
+    ) -> Self {
+        Self {
+            steps: steps
+                .into_iter()
+                .map(|(value, labels)| TraverserPathStep {
+                    value,
+                    label: (!labels.is_empty()).then_some(labels),
+                })
+                .collect(),
+        }
+    }
+
     /// A path of `objects`, first position first, with no step labels.
     #[cfg(feature = "gql")]
     pub(crate) fn from_objects(objects: impl IntoIterator<Item = TraverserValue<S>>) -> Self {

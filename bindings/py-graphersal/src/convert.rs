@@ -133,6 +133,15 @@ pub(crate) fn property_to_pyobject(py: Python<'_>, value: &ElementProperty) -> P
                 .collect::<PyResult<Vec<_>>>()?;
             PyList::new(py, items)?.into_any().unbind()
         }
+        // A path is the list of its objects, as before paths kept their labels.
+        ElementProperty::Path(path) => {
+            let items = path
+                .objects()
+                .iter()
+                .map(|item| property_to_pyobject(py, item))
+                .collect::<PyResult<Vec<_>>>()?;
+            PyList::new(py, items)?.into_any().unbind()
+        }
         ElementProperty::Object(map) => {
             let dict = PyDict::new(py);
             for (key, item) in map.iter() {

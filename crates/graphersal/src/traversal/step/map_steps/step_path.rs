@@ -204,12 +204,12 @@ mod tests {
 
     #[cfg(feature = "script")]
     fn names(value: &ElementProperty) -> Vec<String> {
-        match value {
-            ElementProperty::Array(items) => items
+        match value.as_array() {
+            Some(items) => items
                 .iter()
                 .map(|item| item.as_string().unwrap_or_default().to_string())
                 .collect(),
-            other => panic!("expected a path array, got {other:?}"),
+            None => panic!("expected a path array, got {value:?}"),
         }
     }
 

@@ -335,6 +335,7 @@ impl<'a> Scalar<'a> {
             | ElementProperty::Map(_)
             | ElementProperty::Blob(_)
             | ElementProperty::Array(_)
+            | ElementProperty::Path(_)
             | ElementProperty::Vertex(_)
             | ElementProperty::Edge(_) => None,
         }
@@ -398,7 +399,7 @@ pub(crate) fn values_equal<S: crate::graph::GraphStorage>(
         return Ok(a == b);
     }
     let storage: &S = context.storage;
-    Ok(a.into_node_property(storage)? == b.into_node_property(storage)?)
+    Ok(a.into_stream_property(storage)? == b.into_stream_property(storage)?)
 }
 
 /// Whether `value` is a handle to a graph element (a vertex, an edge, a `properties()`
@@ -604,7 +605,7 @@ impl<T: Into<PValue> + Debug + Clone> P<T> {
             | TraverserValue::Array(_) => None,
             other => {
                 let storage: &S = context.storage;
-                match other.into_node_property(storage)? {
+                match other.into_stream_property(storage)? {
                     ElementProperty::Null => Some(PValue::Null),
                     ElementProperty::Boolean(b) => Some(PValue::Boolean(b)),
                     ElementProperty::Number(n) => Some(PValue::Number(n)),
@@ -825,8 +826,8 @@ impl<T: Into<PValue> + Debug + Clone> P<T> {
                     ) => *arg_value == bucket,
                     _ => {
                         let storage: &S = context.storage;
-                        arg_value.into_node_property(storage)?
-                            == bucket.into_node_property(storage)?
+                        arg_value.into_stream_property(storage)?
+                            == bucket.into_stream_property(storage)?
                     }
                 };
                 return Ok(match self {
@@ -1244,7 +1245,7 @@ impl<T: Into<PValue> + Debug + Clone> P<T> {
                     return Ok(target.matches(&ValueType::String));
                 }
                 if !kind.reads_property() {
-                    let value = arg_value.into_node_property(context.storage)?;
+                    let value = arg_value.into_stream_property(context.storage)?;
                     return Ok(type_of(&value).is_some_and(|observed| target.matches(&observed)));
                 }
                 let observed = context
@@ -1263,7 +1264,7 @@ impl<T: Into<PValue> + Debug + Clone> P<T> {
                     return Ok(target.matches(&ValueType::String));
                 }
                 if !kind.reads_property() {
-                    let value = arg_value.into_node_property(context.storage)?;
+                    let value = arg_value.into_stream_property(context.storage)?;
                     return Ok(type_of(&value).is_some_and(|observed| target.matches(&observed)));
                 }
                 let observed = context
@@ -1277,7 +1278,7 @@ impl<T: Into<PValue> + Debug + Clone> P<T> {
             TraverserValue::Array(_) => match target {
                 GType::List => Ok(true),
                 GType::Value(ValueType::Array(_)) => {
-                    let value = arg_value.into_node_property(context.storage)?;
+                    let value = arg_value.into_stream_property(context.storage)?;
                     Ok(type_of(&value).is_some_and(|observed| target.matches(&observed)))
                 }
                 _ => Ok(false),
@@ -1286,7 +1287,7 @@ impl<T: Into<PValue> + Debug + Clone> P<T> {
             TraverserValue::Object(_) | TraverserValue::Record { .. } => match target {
                 GType::Map => Ok(true),
                 GType::Value(ValueType::Object) => {
-                    let value = arg_value.into_node_property(context.storage)?;
+                    let value = arg_value.into_stream_property(context.storage)?;
                     Ok(type_of(&value).is_some_and(|observed| target.matches(&observed)))
                 }
                 _ => Ok(false),
@@ -1456,9 +1457,9 @@ fn side_effect_member_matches<S: crate::graph::GraphStorage>(
         return Ok(arg == member);
     }
     if materialized.is_none() {
-        *materialized = Some(arg.into_node_property(storage)?);
+        *materialized = Some(arg.into_stream_property(storage)?);
     }
-    let member = member.into_node_property(storage)?;
+    let member = member.into_stream_property(storage)?;
     Ok(materialized.as_ref() == Some(&member))
 }
 

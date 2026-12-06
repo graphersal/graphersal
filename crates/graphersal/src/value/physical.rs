@@ -196,6 +196,11 @@ pub(crate) fn lower(value: &ElementProperty) -> PhysicalValue<'_> {
         // never an element property; the serialized `ChangeSet` reads it through `Tagged`).
         ElementProperty::Blob(blob) => crate::value::blob::lower(blob),
         ElementProperty::Array(items) => PhysicalValue::Array(items.iter().map(lower).collect()),
+        // The untyped form of a path is the plain list of its objects (its labels are kept only
+        // by the Rust value and the typed API encoding).
+        ElementProperty::Path(path) => {
+            PhysicalValue::Array(path.objects().iter().map(lower).collect())
+        }
         ElementProperty::Object(map) => lower_map(map),
         ElementProperty::Vertex(vertex) => lower_vertex(vertex),
         ElementProperty::Edge(edge) => lower_edge(edge),
@@ -1099,7 +1104,10 @@ mod serde_glue {
                     map.serialize_entry(VALUE_KEY, format_canonical(*value).as_str())?;
                     map.end()
                 }
-                ElementProperty::Array(items) => {
+                // A path as the list of its objects (a path is never stored, so a `ChangeSet`
+                // never holds one).
+                ElementProperty::Array(_) | ElementProperty::Path(_) => {
+                    let items = self.0.list_items();
                     let mut seq = serializer.serialize_seq(Some(items.len()))?;
                     for item in items {
                         seq.serialize_element(&Tagged(item))?;

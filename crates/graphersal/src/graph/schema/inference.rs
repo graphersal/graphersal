@@ -118,9 +118,10 @@ impl Observed {
                     })
                     .or_insert(Some(dimension));
             }
-            ElementProperty::Array(items) => {
+            // A path is the list of its objects.
+            ElementProperty::Array(_) | ElementProperty::Path(_) => {
                 let slot = self.array.get_or_insert(None);
-                for item in items {
+                for item in value.list_items() {
                     slot.get_or_insert_with(Box::default).observe(item);
                 }
             }

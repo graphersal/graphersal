@@ -279,7 +279,7 @@ fn resolve_vertex<S: GraphStorage>(
             if kind.is_value() => {}
         other => return Err(not_a_vertex(kind_of(other))),
     }
-    let id: CompactString = match value.into_node_property(context.storage)? {
+    let id: CompactString = match value.into_stream_property(context.storage)? {
         // A vertex value (`constant(v)`, a side effect holding one): the vertex of its id.
         ElementProperty::Vertex(vertex) => return resolve_vertex_value(context, vertex.id()),
         ElementProperty::Edge(_) => return Err(not_a_vertex("edge")),
@@ -393,7 +393,7 @@ impl<'g, S: GraphStorage + 'g> StepAddE<'g, S> {
                 reason: "an array is not allowed as the 'label' argument for add_e(); pass a single string".to_string(),
             })),
             AddLabel::Traversal(child) => match child.first(context, parent)? {
-                Some(found) => match found.value.into_node_property(context.storage)? {
+                Some(found) => match found.value.into_stream_property(context.storage)? {
                     ElementProperty::String(text) => Ok(Some(text.to_string())),
                     other => Err(Box::new(TraverserError::cast_exception_str(
                         &["string"],

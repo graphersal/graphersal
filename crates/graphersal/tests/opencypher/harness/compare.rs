@@ -85,6 +85,10 @@ pub fn to_tck<S: GraphStorage>(graph: &S, value: &ElementProperty) -> TckValue {
         ElementProperty::Array(items) => {
             TckValue::List(items.iter().map(|v| to_tck(graph, v)).collect())
         }
+        // A path value (labels are not compared) is the list of its objects, as before.
+        ElementProperty::Path(path) => {
+            TckValue::List(path.objects().iter().map(|v| to_tck(graph, v)).collect())
+        }
         ElementProperty::Object(object) => TckValue::Map(
             object
                 .iter()

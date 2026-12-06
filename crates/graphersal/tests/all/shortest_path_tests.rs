@@ -9,7 +9,7 @@ use graphersal::prelude::*;
 
 /// One path as text: vertex ids joined by `-`, an edge as `[label]` between them.
 fn render(value: &ElementProperty) -> String {
-    let ElementProperty::Array(items) = value else {
+    let Some(items) = value.as_array() else {
         panic!("expected a path, got {value:?}");
     };
     items

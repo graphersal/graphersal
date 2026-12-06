@@ -122,9 +122,10 @@ pub fn type_of(prop: &ElementProperty) -> Option<ValueType> {
         ElementProperty::Uuid(_) => Some(ValueType::Uuid),
         ElementProperty::Temporal(value) => Some(ValueType::of_temporal(value.kind())),
         ElementProperty::Vector(value) => Some(ValueType::Vector(value.element())),
-        ElementProperty::Array(arr) => {
+        // A path is the list of its objects.
+        ElementProperty::Array(_) | ElementProperty::Path(_) => {
             let mut variants = Vec::new();
-            for item in arr.iter() {
+            for item in prop.list_items() {
                 flatten_union(&mut variants, type_of(item)?);
             }
             // No item, no item type: the empty union.

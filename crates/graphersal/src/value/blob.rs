@@ -307,6 +307,10 @@ pub(crate) fn collect_blobs(value: &crate::value::ElementProperty, out: &mut Vec
     match value {
         ElementProperty::Blob(blob) => out.push((**blob).clone()),
         ElementProperty::Array(items) => items.iter().for_each(|item| collect_blobs(item, out)),
+        ElementProperty::Path(path) => path
+            .objects()
+            .iter()
+            .for_each(|item| collect_blobs(item, out)),
         ElementProperty::Object(map) => map.values().for_each(|item| collect_blobs(item, out)),
         ElementProperty::Map(map) => map.values().for_each(|item| collect_blobs(item, out)),
         ElementProperty::Null

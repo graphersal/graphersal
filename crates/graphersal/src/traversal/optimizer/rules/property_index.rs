@@ -102,6 +102,7 @@ fn exact_value(value: &crate::ElementProperty) -> bool {
         | P::Blob(_)
         | P::Object(_)
         | P::Array(_)
+        | P::Path(_)
         | P::Vertex(_)
         | P::Edge(_)
         | P::Map(_) => false,

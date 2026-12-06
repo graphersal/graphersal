@@ -382,7 +382,7 @@ pub(crate) fn vector_of<S: GraphStorage>(
     value: &TraverserValue<S>,
 ) -> TraverserResult<Vector> {
     let held = match value {
-        TraverserValue::Array(_) => Ok(Cow::Owned(value.into_node_property(context.storage)?)),
+        TraverserValue::Array(_) => Ok(Cow::Owned(value.into_stream_property(context.storage)?)),
         _ => held_value(context, value)?,
     };
     match held {

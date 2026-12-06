@@ -23,7 +23,7 @@
 //! The vector (derived) rules are checked through the view ([`WriteView::derived_rules`]) at
 //! the point `TraversalGraph` runs `check_derived_*`: right after the property-value check of
 //! every property write (after the element lookup, which changes nothing: the refusal needs a
-//! live element), and for a create right after `check_properties`. The same
+//! live element), and for a create right after `normalize_properties`. The same
 //! [`GraphError::DerivedProperty`] in the same precedence.
 //!
 //! Unique property indexes are checked through the view ([`WriteView::check_unique_vertex`],
@@ -42,7 +42,7 @@ use crate::graph::schema::defaults::{CreateContext, fill_defaults};
 use crate::graph::schema::{ElementKind, GraphSchema, SchemaMode, SchemaValidator};
 use crate::graph::vector_rules::VectorRules;
 use crate::graph::write_checks::{
-    check_label, check_properties, check_property_value, normalize_vertex_labels,
+    check_label, normalize_properties, normalize_property_value, normalize_vertex_labels,
     path_property_name, remove_path, single_segment_name, write_path,
 };
 use crate::graph::{EdgeHandle, GraphNodeType, GraphStorage, TraversalGraph, VertexHandle};
@@ -183,10 +183,10 @@ pub(crate) enum PathRemoval {
 pub(crate) fn insert_vertex<V: WriteView>(
     view: &V,
     labels: Vec<CompactString>,
-    mut properties: PropertyMap,
+    properties: PropertyMap,
 ) -> Result<(Vec<CompactString>, PropertyMap), GraphError> {
     let labels = normalize_vertex_labels(labels)?;
-    check_properties(&properties)?;
+    let mut properties = normalize_properties(properties)?;
     check_derived_map(view, ElementKind::Vertex, &labels, &properties)?;
     SchemaValidator::validate_vertex(&view.schema(), &labels, &mut properties)?;
     // (compression, see the module docs)
@@ -221,13 +221,13 @@ pub(crate) fn insert_edge<V: WriteView>(
     label: Option<&str>,
     from: V::Vertex,
     to: V::Vertex,
-    mut properties: PropertyMap,
+    properties: PropertyMap,
 ) -> Result<PropertyMap, GraphError> {
     let (Some((source_labels, _)), Some((target_labels, _))) = (view.vertex(from), view.vertex(to))
     else {
         return Err(GraphError::vertex_removed());
     };
-    check_properties(&properties)?;
+    let mut properties = normalize_properties(properties)?;
     if view.derived_rules().is_some() {
         // The label as the slice the rules take (only with rules: no allocation otherwise).
         let labels: Vec<CompactString> = label.map(CompactString::from).into_iter().collect();
@@ -430,7 +430,7 @@ pub(crate) fn set_vertex_property<V: WriteView>(
     key: &str,
     value: ElementProperty,
 ) -> Result<ElementProperty, GraphError> {
-    check_property_value(key, &value)?;
+    let value = normalize_property_value(key, value)?;
     let Some((labels, _)) = view.vertex(vertex) else {
         return Err(GraphError::vertex_removed());
     };
@@ -449,7 +449,7 @@ pub(crate) fn set_edge_property<V: WriteView>(
     key: &str,
     value: ElementProperty,
 ) -> Result<ElementProperty, GraphError> {
-    check_property_value(key, &value)?;
+    let value = normalize_property_value(key, value)?;
     let Some(current) = view.edge(edge) else {
         return Err(GraphError::edge_removed());
     };
@@ -485,7 +485,7 @@ pub(crate) fn set_vertex_property_path<V: WriteView>(
     value: ElementProperty,
 ) -> Result<(CompactString, ElementProperty), GraphError> {
     let name = path_property_name(path)?;
-    check_property_value(name, &value)?;
+    let value = normalize_property_value(name, value)?;
     let Some((labels, properties)) = view.vertex(vertex) else {
         return Err(GraphError::vertex_removed());
     };
@@ -508,7 +508,7 @@ pub(crate) fn set_edge_property_path<V: WriteView>(
     value: ElementProperty,
 ) -> Result<(CompactString, ElementProperty), GraphError> {
     let name = path_property_name(path)?;
-    check_property_value(name, &value)?;
+    let value = normalize_property_value(name, value)?;
     let Some(current) = view.edge(edge) else {
         return Err(GraphError::edge_removed());
     };

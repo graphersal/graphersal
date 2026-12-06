@@ -51,6 +51,14 @@ pub(crate) fn property_exceeds_depth(value: &ElementProperty, max: usize) -> boo
             ElementProperty::Array(items) => {
                 stack.extend(items.iter().filter(|c| is_container(c)).map(|c| (c, child)));
             }
+            ElementProperty::Path(path) => {
+                stack.extend(
+                    path.objects()
+                        .iter()
+                        .filter(|c| is_container(c))
+                        .map(|c| (c, child)),
+                );
+            }
             ElementProperty::Object(_) | ElementProperty::Vertex(_) | ElementProperty::Edge(_) => {
                 stack.extend(
                     current

@@ -1817,6 +1817,7 @@ impl IndexKey {
             | ElementProperty::Blob(_)
             | ElementProperty::Object(_)
             | ElementProperty::Array(_)
+            | ElementProperty::Path(_)
             | ElementProperty::Vertex(_)
             | ElementProperty::Edge(_)
             | ElementProperty::Map(_) => None,

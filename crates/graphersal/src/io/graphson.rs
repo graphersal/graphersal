@@ -2264,9 +2264,10 @@ fn write_typed(value: &ElementProperty, out: &mut String) -> Result<(), Physical
             }
             out.push_str("]}");
         }
-        ElementProperty::Array(items) => {
+        // A path is never stored: should one reach an export, it is the list of its objects.
+        ElementProperty::Array(_) | ElementProperty::Path(_) => {
             out.push_str("{\"@type\":\"g:List\",\"@value\":[");
-            for (i, item) in items.iter().enumerate() {
+            for (i, item) in value.list_items().iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }

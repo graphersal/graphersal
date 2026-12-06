@@ -320,7 +320,7 @@ pub(crate) fn kind_of<S: GraphStorage>(
     value: &TraverserValue<S>,
 ) -> Result<Kind, crate::error::GraphError> {
     let of_property = |property: &ElementProperty| match property {
-        ElementProperty::Array(_) => Kind::List,
+        ElementProperty::Array(_) | ElementProperty::Path(_) => Kind::List,
         ElementProperty::Object(_) | ElementProperty::Map(_) => Kind::Map,
         ElementProperty::Null
         | ElementProperty::String(_)

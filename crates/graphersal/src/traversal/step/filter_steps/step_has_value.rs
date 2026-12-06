@@ -70,7 +70,7 @@ impl StepHasValue {
     fn matches_scalar_or_nested(&self, value: &ElementProperty) -> bool {
         match value {
             ElementProperty::Null => false,
-            ElementProperty::Array(_) => false,
+            ElementProperty::Array(_) | ElementProperty::Path(_) => false,
             ElementProperty::String(_)
             | ElementProperty::Compressed(_)
             | ElementProperty::Deduped(_)
@@ -361,7 +361,7 @@ impl<B: Into<PValue> + Debug + Clone + Send + Sync> StepHasValueP<B> {
     ) -> TraverserResult<bool> {
         match value {
             ElementProperty::Null => Ok(false),
-            ElementProperty::Array(_) => Ok(false),
+            ElementProperty::Array(_) | ElementProperty::Path(_) => Ok(false),
             ElementProperty::String(_)
             | ElementProperty::Compressed(_)
             | ElementProperty::Deduped(_)
@@ -638,7 +638,7 @@ impl StepHasValueAny {
     fn matches_scalar_or_nested(&self, value: &ElementProperty) -> bool {
         match value {
             ElementProperty::Null => false,
-            ElementProperty::Array(_) => false,
+            ElementProperty::Array(_) | ElementProperty::Path(_) => false,
             ElementProperty::String(_)
             | ElementProperty::Compressed(_)
             | ElementProperty::Deduped(_)
