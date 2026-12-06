@@ -31,7 +31,7 @@ pub(crate) fn group_key<'g, S: GraphStorage + 'g>(
         Some(
             handle @ (TraverserValue::VertexProperty(_, _, _)
             | TraverserValue::EdgeProperty(_, _, _)),
-        ) => Some(handle.into_node_property(context.storage)?.into()),
+        ) => Some(handle.into_stream_property(context.storage)?.into()),
         other => other,
     })
 }

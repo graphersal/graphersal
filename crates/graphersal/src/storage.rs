@@ -9,7 +9,9 @@
 //!
 //! The write checks the contract requires are public functions here, the ones
 //! [`TraversalGraph`] and the trait's defaults call: [`check_property_value`] /
-//! [`check_properties`] (element references are not property values), [`check_label`] /
+//! [`check_properties`] (element references are not property values; their
+//! [`normalize_property_value`] / [`normalize_properties`] forms, which [`TraversalGraph`]
+//! runs, also store a path value as the plain list of its objects), [`check_label`] /
 //! [`normalize_vertex_labels`] (vertex labels), and the JSONPath write helpers
 //! [`path_property_name`], [`write_path`], [`write_path_in`], [`remove_path`],
 //! [`remove_path_in`] over the public [`JsonPathSegment`]s. They are the minimum; a storage may
@@ -226,8 +228,9 @@ pub use crate::graph::property_index::{
 pub use crate::graph::schema::defaults::CreateContext;
 pub use crate::graph::schema::{ElementKind, GraphSchema, PropertySchema, SchemaInferer};
 pub use crate::graph::write_checks::{
-    check_label, check_properties, check_property_value, normalize_vertex_labels,
-    path_property_name, remove_path, remove_path_in, write_path, write_path_in,
+    check_label, check_properties, check_property_value, normalize_properties,
+    normalize_property_value, normalize_vertex_labels, path_property_name, remove_path,
+    remove_path_in, write_path, write_path_in,
 };
 pub use crate::graph::{
     AnyGraph, BaseRef, ChangeSet, ChangeSetBuilder, CommitClock, CommitHook, CommitHooks,

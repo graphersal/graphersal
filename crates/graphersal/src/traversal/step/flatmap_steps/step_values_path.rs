@@ -238,7 +238,7 @@ fn read_path_properties<S: GraphStorage>(
     }
     if let Some(leaf) = TraverserValue::resolve_json_path(context, &source.value, path.segments())?
     {
-        let leaf = leaf.into_node_property(context.storage)?;
+        let leaf = leaf.into_stream_property(context.storage)?;
         output.push(Traverser::with_parts(
             TraverserValue::PathProperty(Box::new((CompactString::new(path.to_string()), leaf))),
             source.path,

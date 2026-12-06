@@ -263,7 +263,7 @@ fn type_bit(value: &ElementProperty) -> u16 {
             TemporalKind::OffsetTime => 11,
         },
         ElementProperty::Vector(_) => 12,
-        ElementProperty::Array(_) => 13,
+        ElementProperty::Array(_) | ElementProperty::Path(_) => 13,
         ElementProperty::Object(_) | ElementProperty::Map(_) | ElementProperty::Blob(_) => 14,
         ElementProperty::Vertex(_) | ElementProperty::Edge(_) => 15,
     };

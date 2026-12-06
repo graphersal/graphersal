@@ -8,8 +8,8 @@ use graphersal::prelude::*;
 
 /// Names of the objects of a materialized path (`path().by("name")`).
 fn strings(value: &ElementProperty) -> Vec<String> {
-    match value {
-        ElementProperty::Array(items) => items
+    match value.as_array() {
+        Some(items) => items
             .iter()
             .map(|item| match item {
                 ElementProperty::Number(n) => n.to_string(),
@@ -22,8 +22,8 @@ fn strings(value: &ElementProperty) -> Vec<String> {
 
 /// Ids of the objects of a materialized path of elements.
 fn ids(value: &ElementProperty) -> Vec<String> {
-    match value {
-        ElementProperty::Array(items) => items
+    match value.as_array() {
+        Some(items) => items
             .iter()
             .map(|item| match item {
                 ElementProperty::Vertex(v) => v.id().to_string(),
@@ -217,7 +217,7 @@ fn edge_paths() {
         .unwrap();
     assert_eq!(paths.len(), 3);
     for path in &paths {
-        let ElementProperty::Array(objects) = path else {
+        let Some(objects) = path.as_array() else {
             panic!("expected a path");
         };
         assert_eq!(objects.len(), 3);
@@ -257,7 +257,7 @@ fn a_barrier_starts_a_new_path() {
         .to_list()
         .unwrap();
     assert_eq!(paths.len(), 1);
-    let ElementProperty::Array(objects) = &paths[0] else {
+    let Some(objects) = paths[0].as_array() else {
         panic!("expected a path");
     };
     assert_eq!(objects.len(), 1);

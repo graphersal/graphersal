@@ -124,11 +124,11 @@ pub(crate) fn graph_listing<S: GraphStorage>(
     let keep = keep.unwrap_or(usize::MAX);
     let mut vertices = Vec::with_capacity(graph.vertex_count()?.min(keep));
     for vertex in graph.vertices()?.take(keep) {
-        vertices.push(TraverserValue::<S>::Vertex(vertex).into_node_property(graph)?);
+        vertices.push(TraverserValue::<S>::Vertex(vertex).into_stream_property(graph)?);
     }
     let mut edges = Vec::with_capacity(graph.edge_count()?.min(keep));
     for edge in graph.edges()?.take(keep) {
-        edges.push(TraverserValue::<S>::Edge(edge).into_node_property(graph)?);
+        edges.push(TraverserValue::<S>::Edge(edge).into_stream_property(graph)?);
     }
     let mut map = PropertyMap::default();
     map.insert(

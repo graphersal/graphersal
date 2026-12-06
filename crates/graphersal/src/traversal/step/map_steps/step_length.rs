@@ -46,7 +46,7 @@ fn string_length_of(value: &ElementProperty) -> TraverserResult<Option<usize>> {
         ElementProperty::Compressed(text) => Ok(Some(text.with_text(char_count))),
         ElementProperty::Deduped(text) => Ok(Some(char_count(text.as_str()))),
         ElementProperty::Object(_) | ElementProperty::Map(_) => Err(not_a_string("object")),
-        ElementProperty::Array(_) => Err(not_a_string("array")),
+        ElementProperty::Array(_) | ElementProperty::Path(_) => Err(not_a_string("array")),
         ElementProperty::Vertex(_) => Err(not_a_string("vertex")),
         ElementProperty::Edge(_) => Err(not_a_string("edge")),
         ElementProperty::Number(_) => Err(not_a_string("number")),

@@ -1530,7 +1530,10 @@ impl QueryParam {
 fn storable(value: &ElementProperty) -> bool {
     match value {
         ElementProperty::Vertex(_) | ElementProperty::Edge(_) | ElementProperty::Map(_) => false,
-        ElementProperty::Array(items) => items.iter().all(storable),
+        // A path is stored as the list of its objects.
+        ElementProperty::Array(_) | ElementProperty::Path(_) => {
+            value.list_items().iter().all(storable)
+        }
         ElementProperty::Object(map) => map.values().all(storable),
         ElementProperty::Null
         | ElementProperty::String(_)

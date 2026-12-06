@@ -447,6 +447,7 @@ fn transition<S: GraphStorage>(
                 | ElementProperty::Object(_)
                 | ElementProperty::Map(_)
                 | ElementProperty::Array(_)
+                | ElementProperty::Path(_)
                 | ElementProperty::Vertex(_)
                 | ElementProperty::Edge(_) => None,
             });

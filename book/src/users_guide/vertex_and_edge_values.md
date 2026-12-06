@@ -106,3 +106,10 @@ graph.query('g.V(v).values("name").toList()', params={"v": v})   # ['marko']
 A terminal returns `ElementProperty::Vertex(Box<VertexValue>)` and
 `ElementProperty::Edge(Box<EdgeValue>)`: `id()`, `label()`, `labels()` (vertex), `out_v()` /
 `in_v()` (edge, each a `VertexRef`) and `properties()`.
+
+A path (`path()`, a GQL path variable) is `ElementProperty::Path(Box<PathValue>)`: `objects()`
+and, per position, the step labels attached there, `labels()` (an empty list for a position
+without one; a GQL path has none). It is the list of its objects everywhere else: `==`, hashing
+and ordering ignore the labels (a path equals the `ElementProperty::Array` of its objects),
+`as_array()` gives its objects, and the untyped JSON, the tables, a script value and the Python
+binding show the plain list. A property write stores it as that list: a path is never stored.

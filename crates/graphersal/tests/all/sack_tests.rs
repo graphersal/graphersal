@@ -207,8 +207,8 @@ fn start_steps_get_the_initial_sack() {
 #[test]
 fn the_sack_is_absent_from_a_path_unless_read() {
     let paths = run(|g| g.with_sack(7).v("1").sack().path());
-    match &paths[0] {
-        ElementProperty::Array(items) => assert_eq!(items.last(), Some(&int(7))),
+    match paths[0].as_array() {
+        Some(items) => assert_eq!(items.last(), Some(&int(7))),
         other => panic!("{other:?}"),
     }
 }

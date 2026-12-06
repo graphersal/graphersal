@@ -339,7 +339,7 @@ fn aggregate_reads_labels_and_starts_fresh_paths() {
     // so a full path after it holds the row map only.
     let paths = build().path().to_list().unwrap();
     for path in paths {
-        let ElementProperty::Array(objects) = path else {
+        let Some(objects) = path.as_array() else {
             panic!("not a path: {path:?}");
         };
         assert_eq!(objects.len(), 1, "{objects:?}");
@@ -659,7 +659,7 @@ fn group_and_path_bindings_assemble_in_text_order() {
         let k = edges.len() as i64;
         assert_eq!(row[1].1, int(k), "{row:?}");
         assert_eq!(row[2].1, int(k), "{row:?}");
-        let ElementProperty::Array(objects) = &row[3].1 else {
+        let Some(objects) = row[3].1.as_array() else {
             panic!("not a path: {row:?}");
         };
         // a, then edge and vertex per hop; a zero-length match is the one vertex a.
@@ -733,7 +733,7 @@ fn reversed_groups_and_missing_anchors() {
         .unwrap();
     assert_eq!(rows.len(), 1, "{rows:?}");
     let row = row(rows[0].clone());
-    let ElementProperty::Array(objects) = &row[0].1 else {
+    let Some(objects) = row[0].1.as_array() else {
         panic!("not a path: {row:?}");
     };
     let ids: Vec<String> = objects

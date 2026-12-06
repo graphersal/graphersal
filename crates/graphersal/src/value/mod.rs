@@ -51,6 +51,7 @@ pub mod operator;
 /// [`TraverserPath`], the path a traverser took through the graph.
 pub mod path;
 pub(crate) mod path_arena;
+pub mod path_value;
 pub(crate) mod physical;
 /// [`Pop`], the `Pop.first/last/all/mixed` label-occurrence token of `select`.
 pub mod pop;
@@ -98,6 +99,7 @@ pub use number::Number;
 pub use operator::Operator;
 pub(crate) use path::TraverserPath;
 pub(crate) use path_arena::{PathArena, PathRef};
+pub use path_value::PathValue;
 pub use pop::Pop;
 #[cfg(feature = "script")]
 pub(crate) use predicate::TextRegex;
@@ -156,6 +158,13 @@ pub enum ElementProperty {
     /// An edge returned as a value: id, label, endpoints and properties kept apart (never
     /// storable as a property).
     Edge(Box<EdgeValue>),
+    /// A path returned as a value (`path()`, a GQL path): its objects and, per position, the
+    /// step labels attached there ([`PathValue`]). Never storable as a property: a write
+    /// flattens it to the plain [`ElementProperty::Array`] of its objects. For equality,
+    /// hashing and ordering, and in every untyped output (value JSON, tables, script values),
+    /// it is that list; the labels are kept for the Rust value and the typed API encoding.
+    /// Boxed so `ElementProperty` stays 32 bytes.
+    Path(Box<PathValue>),
     /// A map with at least one non-string key (`{29: 1}`, `{["josh"]: 1}`), insertion-ordered.
     ///
     /// Invariant: a `Map` always has a non-string key; a map whose keys are all strings is an
@@ -206,6 +215,7 @@ impl Clone for ElementProperty {
             ElementProperty::Array(items) => ElementProperty::Array(items.clone()),
             ElementProperty::Vertex(map) => ElementProperty::Vertex(map.clone()),
             ElementProperty::Edge(map) => ElementProperty::Edge(map.clone()),
+            ElementProperty::Path(path) => ElementProperty::Path(path.clone()),
             ElementProperty::Map(map) => ElementProperty::Map(map.clone()),
             ElementProperty::Compressed(text) => clone_compressed(text),
             ElementProperty::Deduped(text) => ElementProperty::Deduped(text.clone()),
@@ -241,6 +251,9 @@ impl PartialEq for ElementProperty {
             (E::Blob(a), E::Blob(b)) => a == b,
             (E::Object(a), E::Object(b)) => a == b,
             (E::Array(a), E::Array(b)) => a == b,
+            // A path is the list of its objects (`PathValue`): labels are not compared.
+            (E::Path(a), E::Path(b)) => a.objects() == b.objects(),
+            (E::Path(a), E::Array(b)) | (E::Array(b), E::Path(a)) => a.objects() == b.as_slice(),
             (E::Vertex(a), E::Vertex(b)) => a == b,
             (E::Edge(a), E::Edge(b)) => a == b,
             (E::Map(a), E::Map(b)) => a == b,
@@ -257,6 +270,7 @@ impl PartialEq for ElementProperty {
                 | E::Array(_)
                 | E::Vertex(_)
                 | E::Edge(_)
+                | E::Path(_)
                 | E::Map(_)
                 | E::Compressed(_)
                 | E::Deduped(_),
@@ -341,6 +355,12 @@ impl ElementProperty {
                 }
                 ElementProperty::Array(items)
             }
+            ElementProperty::Path(mut path) => {
+                path.objects_mut()
+                    .iter_mut()
+                    .for_each(ElementProperty::make_logical);
+                ElementProperty::Path(path)
+            }
             ElementProperty::Object(mut map) => {
                 map.values_mut().for_each(ElementProperty::make_logical);
                 ElementProperty::Object(map)
@@ -408,6 +428,10 @@ impl ElementProperty {
             ElementProperty::Array(items) => items
                 .iter()
                 .any(|item| item.holds_compressed_within(depth + 1)),
+            ElementProperty::Path(path) => path
+                .objects()
+                .iter()
+                .any(|item| item.holds_compressed_within(depth + 1)),
             ElementProperty::Object(map) => map
                 .values()
                 .any(|value| value.holds_compressed_within(depth + 1)),
@@ -442,6 +466,7 @@ impl ElementProperty {
             match current {
                 ElementProperty::Compressed(_) | ElementProperty::Deduped(_) => return true,
                 ElementProperty::Array(items) => stack.extend(items.iter()),
+                ElementProperty::Path(path) => stack.extend(path.objects().iter()),
                 ElementProperty::Object(map) => stack.extend(map.values()),
                 ElementProperty::Vertex(vertex) => stack.extend(vertex.properties().values()),
                 ElementProperty::Edge(edge) => stack.extend(edge.properties().values()),
@@ -504,15 +529,35 @@ impl ElementProperty {
     ///
     /// Vertices and edges are stream values, not property values: storage rejects any value for
     /// which this returns `Some`.
+    ///
+    /// A path ([`ElementProperty::Path`]) is not refused: its objects are checked like a list's
+    /// (a write stores it as that list, [`Self::write_refusal`]).
     pub(crate) fn element_ref_kind(&self) -> Option<&'static str> {
+        self.write_refusal(&mut false)
+    }
+
+    /// [`Self::element_ref_kind`], also telling whether a path is inside (`holds_path` set to
+    /// `true`; never reset): the one walk of the write check, which then flattens the paths
+    /// ([`Self::flatten_paths`]).
+    pub(crate) fn write_refusal(&self, holds_path: &mut bool) -> Option<&'static str> {
         match self {
             ElementProperty::Vertex(_) => Some("vertex"),
             ElementProperty::Edge(_) => Some("edge"),
             ElementProperty::Map(_) => Some("map with a non-string key"),
             // Reserved for catalog payloads (model definitions) in this version.
             ElementProperty::Blob(_) => Some("blob reference"),
-            ElementProperty::Array(items) => items.iter().find_map(Self::element_ref_kind),
-            ElementProperty::Object(map) => map.values().find_map(Self::element_ref_kind),
+            ElementProperty::Array(items) => {
+                items.iter().find_map(|item| item.write_refusal(holds_path))
+            }
+            ElementProperty::Path(path) => {
+                *holds_path = true;
+                path.objects()
+                    .iter()
+                    .find_map(|item| item.write_refusal(holds_path))
+            }
+            ElementProperty::Object(map) => map
+                .values()
+                .find_map(|value| value.write_refusal(holds_path)),
             ElementProperty::Null
             | ElementProperty::String(_)
             | ElementProperty::Compressed(_)
@@ -522,6 +567,42 @@ impl ElementProperty {
             | ElementProperty::Uuid(_)
             | ElementProperty::Temporal(_)
             | ElementProperty::Vector(_) => None,
+        }
+    }
+
+    /// Replaces every path inside `self` (or `self`) by the plain [`ElementProperty::Array`] of
+    /// its objects, the form a path is stored in. Walks only into lists, paths and string-keyed
+    /// maps: the containers a stored value may have.
+    pub(crate) fn flatten_paths(&mut self) {
+        match self {
+            ElementProperty::Path(_) => {
+                *self = std::mem::replace(self, ElementProperty::Null).into_list_if_path();
+                self.flatten_paths();
+            }
+            ElementProperty::Array(items) => items.iter_mut().for_each(Self::flatten_paths),
+            ElementProperty::Object(map) => map.values_mut().for_each(Self::flatten_paths),
+            ElementProperty::Null
+            | ElementProperty::String(_)
+            | ElementProperty::Number(_)
+            | ElementProperty::Boolean(_)
+            | ElementProperty::Uuid(_)
+            | ElementProperty::Temporal(_)
+            | ElementProperty::Vector(_)
+            | ElementProperty::Blob(_)
+            | ElementProperty::Vertex(_)
+            | ElementProperty::Edge(_)
+            | ElementProperty::Map(_)
+            | ElementProperty::Compressed(_)
+            | ElementProperty::Deduped(_) => {}
+        }
+    }
+
+    /// A path as the plain [`ElementProperty::Array`] of its objects (its labels dropped), any
+    /// other value unchanged. Only the top level: a nested path stays.
+    pub(crate) fn into_list_if_path(self) -> ElementProperty {
+        match self {
+            ElementProperty::Path(path) => ElementProperty::Array(path.into_objects()),
+            other => other,
         }
     }
 
@@ -540,10 +621,27 @@ impl ElementProperty {
         key.hash(state);
     }
 
-    /// This value as an array, or `None` if it isn't one.
+    /// This value as an array, or `None` if it isn't one. A path is the list of its objects:
+    /// for an [`ElementProperty::Path`] this is [`PathValue::objects`] ([`Self::as_path`]
+    /// gives the labels too).
     pub fn as_array(&self) -> Option<&Vec<ElementProperty>> {
         match self {
             ElementProperty::Array(val) => Some(val),
+            ElementProperty::Path(path) => Some(path.objects_vec()),
+            _ => None,
+        }
+    }
+
+    /// The items of a list ([`ElementProperty::Array`], or the objects of an
+    /// [`ElementProperty::Path`]); empty for any other value. For an arm matching both.
+    pub(crate) fn list_items(&self) -> &[ElementProperty] {
+        self.as_array().map_or(&[], Vec::as_slice)
+    }
+
+    /// This value as a path (objects and step labels), or `None` if it isn't one.
+    pub fn as_path(&self) -> Option<&PathValue> {
+        match self {
+            ElementProperty::Path(value) => Some(value),
             _ => None,
         }
     }
@@ -696,6 +794,15 @@ impl ElementProperty {
                         .map(ElementProperty::estimated_heap_bytes)
                         .sum::<u64>()
             }
+            ElementProperty::Path(path) => {
+                std::mem::size_of::<PathValue>() as u64
+                    + path.own_heap_bytes()
+                    + path
+                        .objects()
+                        .iter()
+                        .map(ElementProperty::estimated_heap_bytes)
+                        .sum::<u64>()
+            }
             // The box holds the map's inline part; its entries and index are heap of their own.
             ElementProperty::Object(element) => {
                 std::mem::size_of::<PropertyMap>() as u64 + estimated_element_heap_bytes(element)
@@ -761,7 +868,8 @@ fn type_rank(value: &ElementProperty) -> u8 {
         | ElementProperty::Compressed(_)
         | ElementProperty::Deduped(_) => 5,
         ElementProperty::Uuid(_) => 6,
-        ElementProperty::Array(_) => 7,
+        // A path is the list of its objects.
+        ElementProperty::Array(_) | ElementProperty::Path(_) => 7,
         ElementProperty::Object(_) => 8,
         ElementProperty::Map(_) => 9,
         ElementProperty::Vertex(_) => 10,
@@ -864,23 +972,13 @@ pub(crate) fn compare_element_property(
         // By kind, dimension, then the components.
         (ElementProperty::Vector(a), ElementProperty::Vector(b)) => a.cmp(b),
         (ElementProperty::Blob(a), ElementProperty::Blob(b)) => a.cmp(b),
-        (ElementProperty::Array(a), ElementProperty::Array(b)) => {
-            let mut left = a.iter();
-            let mut right = b.iter();
-            loop {
-                return match (left.next(), right.next()) {
-                    (Some(a_value), Some(b_value)) => {
-                        match compare_element_property(a_value, b_value) {
-                            Ordering::Equal => continue,
-                            other => other,
-                        }
-                    }
-                    (Some(_), None) => Ordering::Greater,
-                    (None, Some(_)) => Ordering::Less,
-                    (None, None) => Ordering::Equal,
-                };
-            }
+        (ElementProperty::Array(a), ElementProperty::Array(b)) => compare_lists(a, b),
+        // A path orders as the list of its objects (`PathValue`).
+        (ElementProperty::Path(a), ElementProperty::Path(b)) => {
+            compare_lists(a.objects(), b.objects())
         }
+        (ElementProperty::Path(a), ElementProperty::Array(b)) => compare_lists(a.objects(), b),
+        (ElementProperty::Array(a), ElementProperty::Path(b)) => compare_lists(a, b.objects()),
         (ElementProperty::Object(a), ElementProperty::Object(b)) => compare_elements(a, b),
         (ElementProperty::Map(a), ElementProperty::Map(b)) => {
             // Entry-wise in insertion order, key first, then value; the shorter prefix sorts first.
@@ -910,6 +1008,25 @@ pub(crate) fn compare_element_property(
             compare_elements_by_id((a.id(), a.properties()), (b.id(), b.properties()))
         }
         (a, b) => type_rank(a).cmp(&type_rank(b)),
+    }
+}
+
+/// Element-wise comparison of two lists (via [`compare_element_property`]), then by length when
+/// one is a prefix of the other.
+fn compare_lists(a: &[ElementProperty], b: &[ElementProperty]) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let mut left = a.iter();
+    let mut right = b.iter();
+    loop {
+        return match (left.next(), right.next()) {
+            (Some(a_value), Some(b_value)) => match compare_element_property(a_value, b_value) {
+                Ordering::Equal => continue,
+                other => other,
+            },
+            (Some(_), None) => Ordering::Greater,
+            (None, Some(_)) => Ordering::Less,
+            (None, None) => Ordering::Equal,
+        };
     }
 }
 
@@ -973,6 +1090,8 @@ impl fmt::Debug for ElementProperty {
                 edge.in_v().id()
             ),
             ElementProperty::Array(array) => write!(f, "{:?}", array),
+            // As the list of its objects, like every untyped form of a path.
+            ElementProperty::Path(path) => write!(f, "{:?}", path.objects()),
             ElementProperty::Number(value) => write!(f, "{}", value),
             ElementProperty::Boolean(value) => write!(f, "{}", value),
             ElementProperty::Uuid(value) => write!(f, "{}", uuid::format_canonical(*value)),
@@ -1179,6 +1298,12 @@ impl std::hash::Hash for ElementProperty {
             ElementProperty::Array(val) => {
                 state.write_u8(6);
                 val.hash(state);
+            }
+            // As the list of its objects (equality ignores the labels); a `Vec` hashes as its
+            // slice.
+            ElementProperty::Path(path) => {
+                state.write_u8(6);
+                path.objects().hash(state);
             }
             ElementProperty::Vertex(val) => {
                 state.write_u8(7);
@@ -1537,6 +1662,13 @@ impl<S: GraphStorage> From<&ElementProperty> for TraverserValue<S> {
             ElementProperty::Array(value) => {
                 TraverserValue::Array(value.iter().map(|r| r.into()).collect())
             }
+            // A path value becomes a path again, labels kept.
+            ElementProperty::Path(path) => TraverserValue::Path(TraverserPath::from_labeled(
+                path.objects()
+                    .iter()
+                    .zip(path.labels())
+                    .map(|(object, labels)| (TraverserValue::from(object), labels.clone())),
+            )),
             ElementProperty::Object(obj) => TraverserValue::Object(
                 obj.iter()
                     .map(|(k, v)| (TraverserValue::from(k.clone()), TraverserValue::from(v)))
@@ -1577,6 +1709,16 @@ impl<S: GraphStorage> From<ElementProperty> for TraverserValue<S> {
             }
             ElementProperty::Array(array) => {
                 TraverserValue::Array(array.into_iter().map(|r| r.into()).collect())
+            }
+            // A path value becomes a path again, labels kept.
+            ElementProperty::Path(path) => {
+                let (objects, labels) = path.into_parts();
+                TraverserValue::Path(TraverserPath::from_labeled(
+                    objects
+                        .into_iter()
+                        .zip(labels)
+                        .map(|(object, labels)| (TraverserValue::from(object), labels)),
+                ))
             }
             ElementProperty::Object(obj) => TraverserValue::Object(
                 obj.into_iter()
@@ -1659,10 +1801,35 @@ impl<S: GraphStorage> TraverserValue<S> {
         }
     }
 
-    /// Materializes this lazy value into an owned [`ElementProperty`], reading from `storage`.
+    /// Materializes this lazy value into an owned [`ElementProperty`], reading from `storage`:
+    /// the value a terminal (`to_list()`, `next()`, `execute()`) returns. A path becomes an
+    /// [`ElementProperty::Path`] keeping its step labels, also nested in a list or a map.
     pub fn into_node_property(&self, storage: &S) -> TraverserResult<ElementProperty> {
+        self.materialize::<true>(storage)
+    }
+
+    /// Materializes this value for a step that computes with it (a reducing operator, an
+    /// order key, a property write, a predicate): exactly [`Self::into_node_property`],
+    /// except that a path becomes the plain [`ElementProperty::Array`] of its objects, as
+    /// every path did before paths kept their labels. A step therefore never sees an
+    /// [`ElementProperty::Path`], so its behaviour does not change, and a property write never
+    /// receives one from a traversal.
+    pub(crate) fn into_stream_property(&self, storage: &S) -> TraverserResult<ElementProperty> {
+        self.materialize::<false>(storage)
+    }
+
+    /// The materialization behind [`Self::into_node_property`] (`LABELS`: a path keeps its
+    /// labels) and [`Self::into_stream_property`] (a path is a plain list).
+    fn materialize<const LABELS: bool>(&self, storage: &S) -> TraverserResult<ElementProperty> {
         match self {
-            TraverserValue::Computed(value, _) => Ok(value.to_logical()),
+            TraverserValue::Computed(value, _) => {
+                let value = value.to_logical();
+                Ok(if LABELS {
+                    value
+                } else {
+                    value.into_list_if_path()
+                })
+            }
 
             TraverserValue::Vertex(node_index) => Self::materialize_vertex(storage, node_index),
 
@@ -1678,11 +1845,11 @@ impl<S: GraphStorage> TraverserValue<S> {
                         TraverserValue::Array(array) => {
                             let mut array_vals = Vec::with_capacity(array.len());
                             for v in array {
-                                array_vals.push(v.into_node_property(storage)?);
+                                array_vals.push(v.materialize::<LABELS>(storage)?);
                             }
                             ElementProperty::Array(array_vals)
                         }
-                        v => v.into_node_property(storage)?,
+                        v => v.materialize::<LABELS>(storage)?,
                     };
                     res.insert(key.to_compact(), value);
                 }
@@ -1695,8 +1862,8 @@ impl<S: GraphStorage> TraverserValue<S> {
                 let mut res: PropertyMap = PropertyMap::with_capacity(obj.len());
                 let mut typed: Option<ValueMap> = None;
                 for (key_tv, val_tv) in obj.iter() {
-                    let key = key_tv.into_node_property(storage)?;
-                    let val = val_tv.into_node_property(storage)?;
+                    let key = key_tv.materialize::<LABELS>(storage)?;
+                    let val = val_tv.materialize::<LABELS>(storage)?;
                     if let Some(map) = typed.as_mut() {
                         map.insert(key, val);
                         continue;
@@ -1725,8 +1892,8 @@ impl<S: GraphStorage> TraverserValue<S> {
 
             TraverserValue::Entry(entry) => {
                 let (key_tv, val_tv) = entry.as_ref();
-                let key = key_tv.into_node_property(storage)?;
-                let val = val_tv.into_node_property(storage)?;
+                let key = key_tv.materialize::<LABELS>(storage)?;
+                let val = val_tv.materialize::<LABELS>(storage)?;
                 Ok(ElementProperty::from_entries([(key, val)]))
             }
 
@@ -1743,20 +1910,37 @@ impl<S: GraphStorage> TraverserValue<S> {
             TraverserValue::Path(path) => {
                 let mut objects = Vec::with_capacity(path.len());
                 for object in path.objects() {
-                    objects.push(object.into_node_property(storage)?);
+                    objects.push(object.materialize::<LABELS>(storage)?);
                 }
-                Ok(ElementProperty::Array(objects))
+                if LABELS {
+                    Ok(Self::path_with_labels(path, objects))
+                } else {
+                    Ok(ElementProperty::Array(objects))
+                }
             }
             TraverserValue::Array(array) => {
                 let mut values = Vec::with_capacity(array.len());
                 for v in array {
-                    values.push(v.into_node_property(storage)?);
+                    values.push(v.materialize::<LABELS>(storage)?);
                 }
                 Ok(ElementProperty::Array(values))
             }
             TraverserValue::Schema(schema) => Ok(schema.as_ref().into()),
             TraverserValue::Graph(graph) => crate::graph::subgraph::graph_to_property(graph),
         }
+    }
+
+    // Out of line: `materialize` recurses through nested values.
+    #[inline(never)]
+    fn path_with_labels(path: &TraverserPath<S>, objects: Vec<ElementProperty>) -> ElementProperty {
+        let labels = (0..objects.len()).map(|position| {
+            path.labels(position)
+                .map(<[CompactString]>::to_vec)
+                .unwrap_or_default()
+        });
+        ElementProperty::Path(Box::new(PathValue::from_steps(
+            objects.into_iter().zip(labels),
+        )))
     }
 
     // Out of line: `into_node_property` recurses through nested values, so every arm that
@@ -2153,7 +2337,8 @@ impl<S: GraphStorage> TraverserValue<S> {
                 | ElementProperty::Blob(_)
                 | ElementProperty::Vertex(_)
                 | ElementProperty::Edge(_)
-                | ElementProperty::Array(_) => None,
+                | ElementProperty::Array(_)
+                | ElementProperty::Path(_) => None,
             }
         }
         Ok(match value {
@@ -2289,7 +2474,7 @@ impl<S: GraphStorage> TraverserValue<S> {
                 ElementProperty::String(_)
                 | ElementProperty::Compressed(_)
                 | ElementProperty::Deduped(_) => None,
-                ElementProperty::Array(_) => None,
+                ElementProperty::Array(_) | ElementProperty::Path(_) => None,
                 ElementProperty::Number(_) => None,
                 ElementProperty::Boolean(_) => None,
                 ElementProperty::Uuid(_)
@@ -2327,7 +2512,7 @@ impl<S: GraphStorage> TraverserValue<S> {
                         ElementProperty::String(_)
                         | ElementProperty::Compressed(_)
                         | ElementProperty::Deduped(_) => None,
-                        ElementProperty::Array(_) => None,
+                        ElementProperty::Array(_) | ElementProperty::Path(_) => None,
                         ElementProperty::Number(_) => None,
                         ElementProperty::Boolean(_) => None,
                         ElementProperty::Uuid(_)
@@ -2348,7 +2533,7 @@ impl<S: GraphStorage> TraverserValue<S> {
             }
             TraverserValue::Record { keys, values } => {
                 if let Some(idx) = keys.iter().position(|k| k == prop) {
-                    values[idx].into_node_property(context.storage).map(Some)
+                    values[idx].into_stream_property(context.storage).map(Some)
                 } else {
                     Ok(None)
                 }
@@ -2375,7 +2560,7 @@ impl<S: GraphStorage> TraverserValue<S> {
                         ElementProperty::String(_)
                         | ElementProperty::Compressed(_)
                         | ElementProperty::Deduped(_) => None,
-                        ElementProperty::Array(_) => None,
+                        ElementProperty::Array(_) | ElementProperty::Path(_) => None,
                         ElementProperty::Number(_) => None,
                         ElementProperty::Boolean(_) => None,
                         ElementProperty::Uuid(_)
@@ -2392,7 +2577,7 @@ impl<S: GraphStorage> TraverserValue<S> {
                     None,
                 );
                 match obj.get(&key) {
-                    Some(v) => v.into_node_property(context.storage).map(Some),
+                    Some(v) => v.into_stream_property(context.storage).map(Some),
                     None => Ok(None),
                 }
             }
@@ -2468,7 +2653,7 @@ impl<S: GraphStorage> TraverserValue<S> {
                             Some(Cow::Borrowed(id.as_str()))
                         }
                         v => v
-                            .into_node_property(context.storage)
+                            .into_stream_property(context.storage)
                             .ok()
                             .and_then(|ep| match ep {
                                 ElementProperty::String(s) => Some(Cow::Owned(s.into_string())),
@@ -2531,13 +2716,14 @@ impl<S: GraphStorage> TraverserValue<S> {
                     Some(TraverserValue::Computed(ElementProperty::String(label), _)) => {
                         Some(Cow::Borrowed(label.as_str()))
                     }
-                    Some(v) => v
-                        .into_node_property(context.storage)
-                        .ok()
-                        .and_then(|ep| match ep {
-                            ElementProperty::String(s) => Some(Cow::Owned(s.into_string())),
-                            _ => None,
-                        }),
+                    Some(v) => {
+                        v.into_stream_property(context.storage)
+                            .ok()
+                            .and_then(|ep| match ep {
+                                ElementProperty::String(s) => Some(Cow::Owned(s.into_string())),
+                                _ => None,
+                            })
+                    }
                     None => None,
                 }
             }
@@ -2548,7 +2734,7 @@ impl<S: GraphStorage> TraverserValue<S> {
                             Some(Cow::Borrowed(label.as_str()))
                         }
                         v => v
-                            .into_node_property(context.storage)
+                            .into_stream_property(context.storage)
                             .ok()
                             .and_then(|ep| match ep {
                                 ElementProperty::String(s) => Some(Cow::Owned(s.into_string())),
@@ -2691,6 +2877,10 @@ impl From<ElementProperty> for ArgStrings {
             ElementProperty::Edge(edge) => ArgStrings::String(edge.id().to_string()),
             ElementProperty::Null | ElementProperty::Map(_) => ArgStrings::List(Vec::new()),
             ElementProperty::Array(array) => ArgStrings::List(array.iter().map(arg_text).collect()),
+            // A path is the list of its objects.
+            ElementProperty::Path(path) => {
+                ArgStrings::List(path.objects().iter().map(arg_text).collect())
+            }
             ElementProperty::Number(n) => ArgStrings::String(n.n.to_string()),
             ElementProperty::Boolean(b) => ArgStrings::String(b.to_string()),
             ElementProperty::Uuid(u) => ArgStrings::String(uuid::format_canonical(u).into_string()),
@@ -2720,6 +2910,10 @@ impl From<&ElementProperty> for ArgStrings {
             ElementProperty::Edge(edge) => ArgStrings::String(edge.id().to_string()),
             ElementProperty::Null | ElementProperty::Map(_) => ArgStrings::List(Vec::new()),
             ElementProperty::Array(array) => ArgStrings::List(array.iter().map(arg_text).collect()),
+            // A path is the list of its objects.
+            ElementProperty::Path(path) => {
+                ArgStrings::List(path.objects().iter().map(arg_text).collect())
+            }
             ElementProperty::Number(n) => ArgStrings::String(n.n.to_string()),
             ElementProperty::Boolean(b) => ArgStrings::String(b.to_string()),
             ElementProperty::Uuid(u) => {

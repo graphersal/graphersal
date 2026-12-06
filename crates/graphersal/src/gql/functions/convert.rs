@@ -126,6 +126,7 @@ fn to_integer<E>(conversion: Conversion, arg: &Arg<E>) -> Result<Value<E>, Failu
         | ElementProperty::Blob(_)
         | ElementProperty::Object(_)
         | ElementProperty::Array(_)
+        | ElementProperty::Path(_)
         | ElementProperty::Vertex(_)
         | ElementProperty::Edge(_)
         | ElementProperty::Map(_)
@@ -184,6 +185,7 @@ fn to_float<E>(conversion: Conversion, arg: &Arg<E>) -> Result<Value<E>, Failure
         | ElementProperty::Blob(_)
         | ElementProperty::Object(_)
         | ElementProperty::Array(_)
+        | ElementProperty::Path(_)
         | ElementProperty::Vertex(_)
         | ElementProperty::Edge(_)
         | ElementProperty::Map(_)
@@ -257,6 +259,7 @@ fn to_boolean<E>(conversion: Conversion, arg: &Arg<E>) -> Result<Value<E>, Failu
         | ElementProperty::Blob(_)
         | ElementProperty::Object(_)
         | ElementProperty::Array(_)
+        | ElementProperty::Path(_)
         | ElementProperty::Vertex(_)
         | ElementProperty::Edge(_)
         | ElementProperty::Map(_)
@@ -603,7 +606,7 @@ fn write_scalar<E>(
         },
         // Never a scalar of a GQL value (`Value::from_property` makes lists and maps of
         // them); read the same way if one appears.
-        ElementProperty::Object(_) | ElementProperty::Array(_) => {
+        ElementProperty::Object(_) | ElementProperty::Array(_) | ElementProperty::Path(_) => {
             let nested = Value::<E>::from_property(property.clone());
             write_text(conversion, &nested, arg, out, depth + 1)?;
         }

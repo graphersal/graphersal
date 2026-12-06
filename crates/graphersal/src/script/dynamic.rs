@@ -497,6 +497,13 @@ pub(crate) fn element_property_to_dynamic(value: ElementProperty) -> Dynamic {
                 .map(element_property_to_dynamic)
                 .collect::<Vec<Dynamic>>(),
         ),
+        // A script sees a path as the list of its objects, as before paths kept their labels.
+        ElementProperty::Path(path) => Dynamic::from_array(
+            path.into_objects()
+                .into_iter()
+                .map(element_property_to_dynamic)
+                .collect::<Vec<Dynamic>>(),
+        ),
         ElementProperty::Object(element) => Dynamic::from_map(element_to_map(*element)),
         ElementProperty::Vertex(vertex) => Dynamic::from(ScriptVertex(*vertex)),
         ElementProperty::Edge(edge) => Dynamic::from(ScriptEdge(*edge)),
@@ -728,7 +735,9 @@ pub(crate) fn host_value_within_limits(
             ElementProperty::String(text) if long(text) => {
                 return Err(host_limit_error(limits::LIMIT_MAX_STRING_SIZE, strings));
             }
-            ElementProperty::Array(items) => {
+            // A path is the list of its objects.
+            ElementProperty::Array(_) | ElementProperty::Path(_) => {
+                let items = current.list_items();
                 if arrays > 0 && items.len() > arrays {
                     return Err(host_limit_error(limits::LIMIT_MAX_ARRAY_SIZE, arrays));
                 }

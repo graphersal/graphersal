@@ -91,6 +91,7 @@ impl ScalarKey {
             ElementProperty::Vector(_)
             | ElementProperty::Blob(_)
             | ElementProperty::Array(_)
+            | ElementProperty::Path(_)
             | ElementProperty::Object(_)
             | ElementProperty::Map(_)
             | ElementProperty::Vertex(_)

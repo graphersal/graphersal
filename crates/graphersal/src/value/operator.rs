@@ -370,7 +370,8 @@ pub(crate) fn describe(value: &ElementProperty) -> String {
         ElementProperty::Vector(_) => "vector",
         ElementProperty::Blob(_) => "blob",
         ElementProperty::Object(_) | ElementProperty::Map(_) => "map",
-        ElementProperty::Array(_) => "list",
+        // A path is the list of its objects.
+        ElementProperty::Array(_) | ElementProperty::Path(_) => "list",
         ElementProperty::Vertex(_) => "vertex",
         ElementProperty::Edge(_) => "edge",
     };

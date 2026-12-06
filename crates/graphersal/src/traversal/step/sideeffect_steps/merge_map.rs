@@ -824,7 +824,7 @@ pub(crate) fn evaluate_map<'g, S: GraphStorage + 'g>(
 ) -> TraverserResult<Option<ParsedMap>> {
     match traversal.first(context, traverser)? {
         Some(first) => {
-            let value = first.value.into_node_property(context.storage)?;
+            let value = first.value.into_stream_property(context.storage)?;
             Ok(Some(parse(&value, kind, role)?))
         }
         None => Ok(None),

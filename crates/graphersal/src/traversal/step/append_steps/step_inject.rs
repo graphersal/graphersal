@@ -107,7 +107,9 @@ impl<'g, S: GraphStorage + 'g> GraphStepAppend<'g, S> for StepInject {
                 | ElementProperty::Blob(_)
                 | ElementProperty::Object(_)
                 | ElementProperty::Map(_)
-                | ElementProperty::Array(_) => {
+                | ElementProperty::Array(_)
+                // A path value is injected as one path (its labels kept).
+                | ElementProperty::Path(_) => {
                     // A map or list enters the stream as the same navigable value kind a
                     // projected one has (`TraverserValue::Object`/`Array`, nested values
                     // converted too), so `values(k)`, `select(k)` and `has(k, ..)` read its keys.

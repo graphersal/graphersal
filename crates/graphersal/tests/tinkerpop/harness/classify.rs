@@ -291,7 +291,11 @@ fn short_expected_list(values: &[Resolved]) -> String {
 /// The rows an assertion sees (see the module docs for `iterated next`).
 pub fn rows(iteration: Option<Iteration>, values: &[ElementProperty]) -> Vec<ElementProperty> {
     match (iteration, values) {
-        (Some(Iteration::Next), [ElementProperty::Array(items)]) => items.clone(),
+        // A path value is the list of its objects here, as before paths kept their labels.
+        (
+            Some(Iteration::Next),
+            [list @ (ElementProperty::Array(_) | ElementProperty::Path(_))],
+        ) => list.as_array().cloned().unwrap_or_default(),
         (Some(Iteration::Next), [ElementProperty::Object(map)]) => map
             .iter()
             .map(|(k, v)| {

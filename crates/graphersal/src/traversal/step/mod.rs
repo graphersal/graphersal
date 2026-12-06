@@ -1360,7 +1360,7 @@ impl<'g, S: GraphStorage + 'g> AddElementId<'g, S> {
         let Some(found) = traversal.first(context, parent)? else {
             return Err(failed("no result".to_string()));
         };
-        let value = found.value.into_node_property(context.storage)?;
+        let value = found.value.into_stream_property(context.storage)?;
         match &value {
             crate::ElementProperty::String(text) => return Ok(text.clone()),
             crate::ElementProperty::Number(number) => {

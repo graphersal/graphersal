@@ -175,12 +175,12 @@ impl<S: GraphStorage> DedupKey<S> {
                 DedupKey::VertexProperty(*id, key.clone())
             }
             TraverserValue::EdgeProperty(key, _, PropertyHandleKind::Element) => {
-                DedupKey::EdgeProperty(key.clone(), value.into_node_property(context.storage)?)
+                DedupKey::EdgeProperty(key.clone(), value.into_stream_property(context.storage)?)
             }
             TraverserValue::PathProperty(prop) => {
                 DedupKey::EdgeProperty(prop.0.clone(), prop.1.clone())
             }
-            _ => DedupKey::Value(value.into_node_property(context.storage)?),
+            _ => DedupKey::Value(value.into_stream_property(context.storage)?),
         })
     }
 }

@@ -60,8 +60,8 @@ fn union_records_paths_for_every_branch_and_every_root() {
     // v("4"): knows -> {} (0), created -> {ripple, lop} (2) = 2 paths.
     assert_eq!(paths.len(), 5);
     for p in &paths {
-        match p {
-            ElementProperty::Array(items) => {
+        match p.as_array() {
+            Some(items) => {
                 assert_eq!(items.len(), 2, "path should hold root + branch result")
             }
             other => panic!("expected a path array, got {other:?}"),

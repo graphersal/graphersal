@@ -18,7 +18,7 @@ use crate::graph::{IsolationLevel, StorageCapabilities};
 use crate::value::{ElementProperty, PropertyMap};
 
 use crate::graph::write_checks::{
-    check_label, check_properties, check_property_value, normalize_vertex_labels,
+    check_label, normalize_properties, normalize_property_value, normalize_vertex_labels,
     path_property_name, remove_path, single_segment_name, write_path, write_path_in,
 };
 
@@ -188,8 +188,9 @@ pub(crate) fn stored_edge_label<S: GraphStorage>(
 /// ([`GraphError::InvalidPropertyValue`]), and `insert_vertex`/`add_vertex_label` a label with
 /// `"::"` ([`GraphError::InvalidLabel`], duplicates in `insert_vertex` collapse). The path writes
 /// follow the JSONPath write rules and fail with [`GraphError::InvalidPropertyPath`]. These are
-/// public helpers in [`crate::storage`] (`check_property_value`, `check_properties`,
-/// `check_label`, `normalize_vertex_labels`, `path_property_name`, `write_path`,
+/// public helpers in [`crate::storage`] (`check_property_value`, `check_properties`, their
+/// forms `normalize_property_value`/`normalize_properties` that also store a path value as the
+/// plain list of its objects, `check_label`, `normalize_vertex_labels`, `path_property_name`, `write_path`,
 /// `write_path_in`, `remove_path`, `remove_path_in`), the same functions [`TraversalGraph`] and
 /// the defaults here call; they are the minimum the contract requires, and a storage may refuse
 /// more with its own errors. Every error a storage returns has a constructor on [`GraphError`]
@@ -1959,7 +1960,7 @@ impl TraversalGraph {
         key: CompactString,
         value: ElementProperty,
     ) -> Result<(), GraphError> {
-        check_property_value(&key, &value)?;
+        let value = normalize_property_value(&key, value)?;
         self.check_derived_vertex(node, &key)?;
         let Some(index) = self.resolve_vertex(node) else {
             return Err(GraphError::vertex_removed());
@@ -2074,7 +2075,7 @@ impl TraversalGraph {
         key: CompactString,
         value: ElementProperty,
     ) -> Result<(), GraphError> {
-        check_property_value(&key, &value)?;
+        let value = normalize_property_value(&key, value)?;
         self.check_derived_edge(edge, &key)?;
         let Some(index) = self.resolve_edge(edge) else {
             return Err(GraphError::edge_removed());
@@ -2848,7 +2849,7 @@ impl GraphStorage for TraversalGraph {
         label: Option<CompactString>,
         from: VertexHandle,
         to: VertexHandle,
-        mut properties: PropertyMap,
+        properties: PropertyMap,
     ) -> Result<EdgeHandle, GraphError> {
         // Both endpoints must be live vertices: the topology refuses a removed index, and a stale
         // handle must be an error, never a panic, and never reach the vertex that reuses its slot.
@@ -2856,7 +2857,7 @@ impl GraphStorage for TraversalGraph {
         else {
             return Err(GraphError::vertex_removed());
         };
-        check_properties(&properties)?;
+        let mut properties = normalize_properties(properties)?;
         self.check_derived_map(
             crate::graph::schema::ElementKind::Edge,
             label.as_slice(),
@@ -2937,7 +2938,7 @@ impl GraphStorage for TraversalGraph {
         if self.compression.has_coded() {
             return self.set_vertex_property_ruled(node, key, value);
         }
-        check_property_value(&key, &value)?;
+        let value = normalize_property_value(&key, value)?;
         self.check_derived_vertex(node, &key)?;
         let Some(index) = self.resolve_vertex(node) else {
             return Err(GraphError::vertex_removed());
@@ -3022,7 +3023,7 @@ impl GraphStorage for TraversalGraph {
         if self.compression.has_coded() {
             return self.set_edge_property_ruled(edge, key, value);
         }
-        check_property_value(&key, &value)?;
+        let value = normalize_property_value(&key, value)?;
         self.check_derived_edge(edge, &key)?;
         let Some(index) = self.resolve_edge(edge) else {
             return Err(GraphError::edge_removed());
@@ -3107,7 +3108,7 @@ impl GraphStorage for TraversalGraph {
         value: ElementProperty,
     ) -> Result<(), GraphError> {
         let name = path_property_name(path)?;
-        check_property_value(name, &value)?;
+        let value = normalize_property_value(name, value)?;
         self.check_derived_vertex(node, name)?;
         if matches!(
             self.schema.read().mode,
@@ -3179,7 +3180,7 @@ impl GraphStorage for TraversalGraph {
         value: ElementProperty,
     ) -> Result<(), GraphError> {
         let name = path_property_name(path)?;
-        check_property_value(name, &value)?;
+        let value = normalize_property_value(name, value)?;
         self.check_derived_edge(edge, name)?;
         if matches!(
             self.schema.read().mode,
@@ -3807,11 +3808,11 @@ impl TraversalGraph {
     pub(crate) fn checked_vertex(
         &mut self,
         labels: Vec<CompactString>,
-        mut properties: PropertyMap,
+        properties: PropertyMap,
         me: Option<u32>,
     ) -> Result<(Vec<CompactString>, PropertyMap), GraphError> {
         let labels = normalize_vertex_labels(labels)?;
-        check_properties(&properties)?;
+        let mut properties = normalize_properties(properties)?;
         self.check_derived_map(
             crate::graph::schema::ElementKind::Vertex,
             &labels,

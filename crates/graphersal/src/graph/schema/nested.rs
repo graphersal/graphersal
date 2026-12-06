@@ -127,8 +127,9 @@ fn kind_of(
             JsonType::Array
         }
         ElementProperty::Vector(_) => return None,
-        ElementProperty::Array(_) if vector.is_some() => return None,
-        ElementProperty::Array(_) => JsonType::Array,
+        ElementProperty::Array(_) | ElementProperty::Path(_) if vector.is_some() => return None,
+        // A path is the list of its objects.
+        ElementProperty::Array(_) | ElementProperty::Path(_) => JsonType::Array,
         ElementProperty::Object(_) | ElementProperty::Map(_) => JsonType::Object,
         ElementProperty::Vertex(_) | ElementProperty::Edge(_) | ElementProperty::Blob(_) => {
             return None;

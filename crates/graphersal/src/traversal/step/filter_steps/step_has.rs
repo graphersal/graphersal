@@ -225,7 +225,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFilter<'g, S> for StepHas {
                     None,
                 );
                 if let Some(val) = obj.get(&key_tv) {
-                    let ep = val.into_node_property(context.storage)?;
+                    let ep = val.into_stream_property(context.storage)?;
                     Ok(ep.eq(&self.value))
                 } else {
                     Ok(false)
@@ -234,7 +234,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFilter<'g, S> for StepHas {
 
             TraverserValue::Record { keys, values } => {
                 if let Some(idx) = keys.iter().position(|k| k.as_str() == self.key.as_str()) {
-                    let val = values[idx].into_node_property(context.storage)?;
+                    let val = values[idx].into_stream_property(context.storage)?;
                     Ok(val.eq(&self.value))
                 } else {
                     Ok(false)

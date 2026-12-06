@@ -170,7 +170,7 @@ mod tests {
                 .to_list(),
             rhai: [r#"g.V("1").as("a").out("created").map(__.select("a").values("name")).path()"#],
             assert: |res| {
-                let ElementProperty::Array(path) = &res[0] else { panic!("{res:?}") };
+                let Some(path) = res[0].as_array() else { panic!("{res:?}") };
                 assert_eq!(path.len(), 3);
                 assert_eq!(path[2], ElementProperty::from("marko"));
             },

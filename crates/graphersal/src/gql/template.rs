@@ -206,6 +206,8 @@ pub(crate) fn identical(a: &ElementProperty, b: &ElementProperty) -> bool {
             | E::Blob(_)
             | E::Object(_)
             | E::Array(_)
+            // A stream value like an element: never identical.
+            | E::Path(_)
             | E::Vertex(_)
             | E::Edge(_)
             | E::Map(_)
@@ -221,7 +223,8 @@ fn weight(value: &ElementProperty) -> usize {
     use ElementProperty as E;
     match value {
         E::String(text) => 32 + text.len(),
-        E::Array(items) => items
+        E::Array(_) | E::Path(_) => value
+            .list_items()
             .iter()
             .fold(32, |sum, item| sum.saturating_add(weight(item))),
         E::Object(map) => map.iter().fold(32, |sum, (key, item)| {

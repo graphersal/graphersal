@@ -14,7 +14,9 @@ use crate::value::json_path::{self, JsonPathSegment};
 use crate::value::{ElementProperty, JsonPath, PropertyMap};
 
 /// Rejects a property value that is, or contains at any depth, a vertex, an edge or a map with a
-/// non-string key: [`GraphError::InvalidPropertyValue`] naming `key`.
+/// non-string key: [`GraphError::InvalidPropertyValue`] naming `key`. A path value
+/// ([`ElementProperty::Path`]) passes when its objects do: it is stored as the plain list of
+/// its objects, which [`normalize_property_value`] makes of it.
 ///
 /// Graph elements are stream values, not property values, so this holds in every schema mode and
 /// runs before any schema validation: call it in `insert_vertex`/`insert_edge` (through
@@ -37,6 +39,56 @@ pub fn check_properties(properties: &PropertyMap) -> Result<(), GraphError> {
     properties
         .iter()
         .try_for_each(|(key, value)| check_property_value(key, value))
+}
+
+/// The write check of one property value together with the form it is stored in: refuses
+/// exactly what [`check_property_value`] refuses and replaces every path value
+/// ([`ElementProperty::Path`], a `path()` result, also nested in a list or a map) by the plain
+/// list of its objects, so a path is never stored (its step labels are dropped, as a path's
+/// untyped form drops them). One walk over the value, like [`check_property_value`]; a value
+/// without a path is returned as it is.
+///
+/// [`TraversalGraph`](crate::TraversalGraph) runs it in `set_*_property` and the path writes; a
+/// storage that wants the same stored values calls it there in place of
+/// [`check_property_value`].
+///
+/// ```
+/// use graphersal::prelude::PathValue;
+/// use graphersal::storage::{normalize_property_value, ElementProperty};
+///
+/// let path = ElementProperty::Path(Box::new(PathValue::from_objects(vec![1_i64.into()])));
+/// let stored = normalize_property_value("p", path).unwrap();
+/// assert!(matches!(stored, ElementProperty::Array(_)));
+/// ```
+pub fn normalize_property_value(
+    key: &str,
+    mut value: ElementProperty,
+) -> Result<ElementProperty, GraphError> {
+    let mut holds_path = false;
+    if let Some(kind) = value.write_refusal(&mut holds_path) {
+        return Err(GraphError::invalid_property_value(key, kind));
+    }
+    if holds_path {
+        value.flatten_paths();
+    }
+    Ok(value)
+}
+
+/// [`normalize_property_value`] for every property of an element being inserted: the check of
+/// [`check_properties`], every path value flattened to the plain list of its objects.
+pub fn normalize_properties(mut properties: PropertyMap) -> Result<PropertyMap, GraphError> {
+    let mut holds_path = false;
+    for (key, value) in properties.iter() {
+        if let Some(kind) = value.write_refusal(&mut holds_path) {
+            return Err(GraphError::invalid_property_value(key.as_str(), kind));
+        }
+    }
+    if holds_path {
+        properties
+            .values_mut()
+            .for_each(ElementProperty::flatten_paths);
+    }
+    Ok(properties)
 }
 
 /// Rejects a vertex label containing the substring `"::"`, which the GraphSON and GraphML

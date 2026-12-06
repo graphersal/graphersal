@@ -301,7 +301,9 @@ pub(crate) fn cut_nested(prop: &ElementProperty, limit: &ItemLimit) -> ElementPr
         // A vector is one value: never cut (its JSON form is the list of its values).
         ElementProperty::Vector(v) => ElementProperty::Vector(v.clone()),
         ElementProperty::Blob(blob) => ElementProperty::Blob(blob.clone()),
-        ElementProperty::Array(items) => {
+        // A path renders as the list of its objects.
+        ElementProperty::Array(_) | ElementProperty::Path(_) => {
+            let items = prop.list_items();
             let keep = limit.keep(items.len());
             ElementProperty::Array(
                 items

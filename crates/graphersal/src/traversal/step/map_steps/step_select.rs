@@ -225,7 +225,7 @@ impl<'g, S: GraphStorage + 'g> StepSelect<'g, S> {
                 | ElementProperty::Temporal(_)
                 | ElementProperty::Vector(_)
                 | ElementProperty::Blob(_) => Some("scalar value"),
-                ElementProperty::Array(_) => Some("list"),
+                ElementProperty::Array(_) | ElementProperty::Path(_) => Some("list"),
             },
             TraverserValue::Array(_) => Some("list"),
             TraverserValue::Path(_) => Some("path object"),
@@ -1058,13 +1058,13 @@ mod tests {
             .unwrap();
         assert_eq!(results.len(), 2);
         for path in &results {
-            match path {
-                ElementProperty::Array(steps) => assert_eq!(
+            match path.as_array() {
+                Some(steps) => assert_eq!(
                     steps.len(),
                     1,
                     "expected a one-element path (the projected object only), got {steps:?}"
                 ),
-                other => panic!("expected a path array, got {other:?}"),
+                None => panic!("expected a path array, got {path:?}"),
             }
         }
     }
@@ -1092,12 +1092,12 @@ mod tests {
             .unwrap()
             .unwrap();
         fn one_vertex_path(key: &ElementProperty) {
-            match key {
-                ElementProperty::Array(items) => {
+            match key.as_array() {
+                Some(items) => {
                     assert_eq!(items.len(), 1, "{key:?}");
                     assert!(matches!(items[0], ElementProperty::Vertex(_)), "{key:?}");
                 }
-                other => panic!("expected a one-element path key, got {other:?}"),
+                None => panic!("expected a one-element path key, got {key:?}"),
             }
         }
         match result {

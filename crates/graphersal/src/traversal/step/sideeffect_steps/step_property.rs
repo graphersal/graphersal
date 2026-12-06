@@ -683,7 +683,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepSideEffectMut<'g, S> for StepProperty<'g
             None => &self.property,
             Some(key) => {
                 let found = key.first(context, &source)?;
-                match found.map(|t| t.value.into_node_property(context.storage)) {
+                match found.map(|t| t.value.into_stream_property(context.storage)) {
                     Some(Ok(ElementProperty::String(name))) => {
                         resolved_key = PropKey::Name(name);
                         &resolved_key
@@ -710,7 +710,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepSideEffectMut<'g, S> for StepProperty<'g
             PropertyValue::Traversal(traversal) => {
                 let results = traversal.apply_to(context, &source)?;
                 match results.into_iter().next() {
-                    Some(first) => Some(first.value.into_node_property(context.storage)?),
+                    Some(first) => Some(first.value.into_stream_property(context.storage)?),
                     None => None,
                 }
             }
