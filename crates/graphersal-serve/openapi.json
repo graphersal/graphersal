@@ -4,11 +4,629 @@
     "title": "Graphersal HTTP API v1: data access",
     "version": "0.11.1",
     "summary": "Queries (Gremlin in Rhai, GQL, saved queries), their profiling, the graph's schema, statistics, elements and change feed.",
-    "description": "**Public, versioned.** The public data-access part of the HTTP API of a Graphersal server (`graphersal --server` and every host built on the graphersal-serve crate): run queries (`POST /api/v1/gql`, `POST /api/v1/gremlin`, `POST /api/v1/query`), profile them (the `profile` option), stop them (`POST /api/v1/cancel`), read the graph's summary, schema, statistics and single elements, follow the change feed, discover the saved queries; the probes, these descriptions and the MCP endpoint. Managing the database (schema writes, catalog, jobs, store, memory, advisor) is described in `openapi-admin.json`.\n\nThe HTTP API is versioned in its path: the public endpoints are served under `/api/v1/` (this file and `openapi-admin.json`), the endpoints of Graphersal's own UI under `/api/ui/` (`openapi-ui.json`, not public). The former unversioned `/api/<endpoint>` aliases were removed in 0.12.0 (part of the one-time in-place fix of this API): an old path answers `404` with the problem code `endpoint_moved` and names the versioned path. `GET /api/info` (also `/api/v1/info`) is the version-neutral discovery endpoint: its `api` (`graphersal-database/1`) names the major version of this API, `api_paths` and `openapi_files` where it lives. Compatibility: additive changes (new endpoints, new optional request fields, new response fields) come in any release, so a client must ignore response fields it does not know; a removal or other breaking change of a public endpoint goes deprecate-then-remove. Before 1.0 such a removal may come in a minor release, never in a patch release, and only after the deprecation window (at least two minor releases). The policy: https://graphersal.dev/compatibility.html\n\nThe server binds the loopback interface only and has no authentication besides the optional MCP token (a host built on graphersal-serve may add its own).\n\nConventions: answers are JSON; an error is `{\"error\": \"...\"}` with a 4xx status (422 when the engine refuses). Form-like operations (`*/define`, `*/create`, `element/*`) answer 200 with `{ok: false, errors: [{field, message, help?}]}` for refused input. A page sends `X-Graphersal-Client: <id>` with every request so the change feed can name who committed. Request bodies are JSON (`Content-Type: application/json`). The schemas below are deliberately loose (objects with the documented keys); the authoritative descriptions of every answer are the Graphersal book's pages linked from `externalDocs`.",
+    "description": "**Public, versioned.** The public data-access part of the HTTP API of a Graphersal server (`graphersal --server` and every host built on the graphersal-serve crate): run queries (`POST /api/v1/gql`, `POST /api/v1/gremlin`, `POST /api/v1/query`), profile them (the `profile` option), stop them (`POST /api/v1/cancel`), read the graph's summary, schema, statistics and single elements, follow the change feed, discover the saved queries; the probes, these descriptions and the MCP endpoint. Managing the database (schema writes, catalog, jobs, store, memory, advisor) is described in `openapi-admin.json`.\n\nThe HTTP API is versioned in its path: the public endpoints are served under `/api/v1/` (this file and `openapi-admin.json`), the endpoints of Graphersal's own UI under `/api/ui/` (`openapi-ui.json`, not public). The former unversioned `/api/<endpoint>` aliases were removed in 0.12.0 (part of the one-time in-place fix of this API): an old path answers `404` with the problem code `endpoint_moved` and names the versioned path. `GET /api/info` (also `/api/v1/info`) is the version-neutral discovery endpoint: its `api` (`graphersal-database/1`) names the major version of this API, `api_paths` and `openapi_files` where it lives. Compatibility: additive changes (new endpoints, new optional request fields, new response fields) come in any release, so a client must ignore response fields it does not know; a removal or other breaking change of a public endpoint goes deprecate-then-remove. Before 1.0 such a removal may come in a minor release, never in a patch release, and only after the deprecation window (at least two minor releases). The policy: https://graphersal.dev/compatibility.html\n\nThe server binds the loopback interface only and has no authentication besides the optional MCP token (a host built on graphersal-serve may add its own).\n\nConventions: request and answer bodies are JSON (`Content-Type: application/json`, or any `application/*+json`; `schema/patch` also `application/merge-patch+json`); every key is snake_case (outside user data and schema documents); instants are RFC 3339 texts in UTC (`...Z`), durations integers with their unit in the key (`_ms`, `_us`, `_ns`). Query results and parameters use the typed value encoding (`TypedValue`): JSON-native where JSON is lossless, else `{\"@type\", \"@value\"}`. Every error answer is an RFC 9457 problem document (`application/problem+json`, schema `Problem`) with the HTTP status of its numeric `code`: `{type, title, status, detail, instance?, code, retryable, help?, details?}`; the codes, titles, statuses and whether a retry can help are listed in `info.x-graphersal-error-codes` (the book's page \"HTTP API Errors\", the `type` URIs) and promised (a code keeps its meaning and status; `help` and `detail` are free text that improves over time); a retryable `503` sends `Retry-After: 1`. Form-like operations (`*/define`, `*/create`) refuse input with `400` and `details.errors: [{field, message, help?}]`. A client sends `X-Graphersal-Client: <id>` with every request: its runs are keyed by it (cancel, `run_id`) and the change feed names who committed. Revisions: `ETag` on the stored schema and saved queries, `If-Match` (`412`, `5009`) and `If-None-Match: *` (`412`, `5010`) on their writes.\n\nExtensions: `x-graphersal-writes` (every operation: `true` when it may change the database; a host that grants read access only refuses it, or for a query operation runs it under the reading authorizer), `x-graphersal-query` (the query operations), `x-graphersal-client-core` (the database operations of the client core, the contract a client library is generated from), `x-graphersal-error-codes` (in `info`: the engine's code table; on a client-core operation: the codes it can answer).",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
-    }
+    },
+    "x-graphersal-error-codes": [
+      {
+        "code": 1,
+        "name": "internal_error",
+        "title": "Internal error",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 2,
+        "name": "malformed_json",
+        "title": "Malformed JSON body",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 3,
+        "name": "unsupported_media_type",
+        "title": "Unsupported media type",
+        "status": 415,
+        "retryable": false
+      },
+      {
+        "code": 4,
+        "name": "unknown_field",
+        "title": "Unknown field",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 5,
+        "name": "invalid_request_body",
+        "title": "Invalid request body",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 6,
+        "name": "body_too_large",
+        "title": "Request body too large",
+        "status": 413,
+        "retryable": false
+      },
+      {
+        "code": 7,
+        "name": "unknown_endpoint",
+        "title": "Unknown endpoint",
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "code": 8,
+        "name": "method_not_allowed",
+        "title": "Method not allowed",
+        "status": 405,
+        "retryable": false
+      },
+      {
+        "code": 9,
+        "name": "endpoint_moved",
+        "title": "Endpoint served at another path",
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "code": 10,
+        "name": "feature_off",
+        "title": "Feature switched off",
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "code": 11,
+        "name": "invalid_query_parameter",
+        "title": "Invalid query parameter",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 12,
+        "name": "not_found",
+        "title": "Not found",
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "code": 1000,
+        "name": "invalid_request",
+        "title": "Invalid request",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1001,
+        "name": "syntax_error",
+        "title": "Syntax error",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1002,
+        "name": "unknown_function",
+        "title": "Unknown function",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1003,
+        "name": "gql_semantic_error",
+        "title": "Semantic error in the GQL query",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1004,
+        "name": "invalid_parameter",
+        "title": "Invalid parameter",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1005,
+        "name": "missing_parameter",
+        "title": "Missing parameter",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1006,
+        "name": "unknown_parameter",
+        "title": "Unknown parameter",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1007,
+        "name": "invalid_argument",
+        "title": "Invalid argument",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1010,
+        "name": "unknown_saved_query",
+        "title": "Unknown saved query",
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "code": 1011,
+        "name": "invalid_saved_query",
+        "title": "Invalid saved query",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1012,
+        "name": "unknown_definition",
+        "title": "Unknown definition",
+        "status": 404,
+        "retryable": false
+      },
+      {
+        "code": 1020,
+        "name": "invalid_schema_document",
+        "title": "Invalid schema document",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1030,
+        "name": "invalid_option",
+        "title": "Invalid option",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1040,
+        "name": "invalid_definition",
+        "title": "Invalid definition",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1041,
+        "name": "invalid_run_id",
+        "title": "Invalid run id",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 1050,
+        "name": "invalid_traversal",
+        "title": "Invalid traversal",
+        "status": 400,
+        "retryable": false
+      },
+      {
+        "code": 2000,
+        "name": "forbidden",
+        "title": "Forbidden",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2004,
+        "name": "permission_denied",
+        "title": "Permission denied",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2005,
+        "name": "host_rejected",
+        "title": "Host not allowed",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2006,
+        "name": "origin_rejected",
+        "title": "Cross-origin request refused",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2007,
+        "name": "not_offered",
+        "title": "Not offered by this server",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2008,
+        "name": "admin_token_invalid",
+        "title": "Admin token missing or invalid",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2009,
+        "name": "outside_file_root",
+        "title": "Path outside the file root",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 2010,
+        "name": "read_only_request",
+        "title": "Request may only read",
+        "status": 403,
+        "retryable": false
+      },
+      {
+        "code": 3000,
+        "name": "operation_failed",
+        "title": "Operation failed",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3001,
+        "name": "type_error",
+        "title": "Type error",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3002,
+        "name": "property_not_found",
+        "title": "Property not found",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3003,
+        "name": "unsupported",
+        "title": "Not supported",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3004,
+        "name": "merge_vertex_unresolved",
+        "title": "Merge vertex unresolved",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3005,
+        "name": "invalid_merge",
+        "title": "Invalid merge",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3006,
+        "name": "element_not_found",
+        "title": "Element not found",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3007,
+        "name": "arithmetic_error",
+        "title": "Arithmetic error",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3008,
+        "name": "invalid_value",
+        "title": "Invalid value",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3009,
+        "name": "fail_step",
+        "title": "fail() step reached",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3010,
+        "name": "script_error",
+        "title": "Script error",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3011,
+        "name": "embedder_error",
+        "title": "Embedder error",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 3012,
+        "name": "file_error",
+        "title": "File error",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 4000,
+        "name": "persistence_failed",
+        "title": "Persistence failed",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 4001,
+        "name": "storage_failed",
+        "title": "Storage failed",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 4002,
+        "name": "disk_full",
+        "title": "Disk full",
+        "status": 507,
+        "retryable": true
+      },
+      {
+        "code": 4003,
+        "name": "store_damaged",
+        "title": "Store damaged",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 4004,
+        "name": "commit_failed",
+        "title": "Commit failed",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 4005,
+        "name": "rollback_failed",
+        "title": "Rollback failed",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 4006,
+        "name": "store_locked",
+        "title": "Store locked",
+        "status": 409,
+        "retryable": true
+      },
+      {
+        "code": 4007,
+        "name": "unsupported_format",
+        "title": "Unsupported format",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 4008,
+        "name": "backup_failed",
+        "title": "Backup failed",
+        "status": 500,
+        "retryable": false
+      },
+      {
+        "code": 5000,
+        "name": "data_conflict",
+        "title": "Data conflict",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 5001,
+        "name": "schema_violation",
+        "title": "Schema violation",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 5002,
+        "name": "existing_data_violates_schema",
+        "title": "Existing data violates the schema",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 5003,
+        "name": "element_removed",
+        "title": "Element removed",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 5004,
+        "name": "duplicate_id",
+        "title": "Duplicate id",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 5005,
+        "name": "unique_violation",
+        "title": "Unique constraint violated",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 5006,
+        "name": "derived_property",
+        "title": "Derived property",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 5007,
+        "name": "invalid_property_value",
+        "title": "Invalid property value",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 5008,
+        "name": "commit_rejected",
+        "title": "Commit rejected",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 5009,
+        "name": "revision_mismatch",
+        "title": "Revision mismatch",
+        "status": 412,
+        "retryable": false
+      },
+      {
+        "code": 5010,
+        "name": "already_exists",
+        "title": "Already exists",
+        "status": 412,
+        "retryable": false
+      },
+      {
+        "code": 5011,
+        "name": "definition_conflict",
+        "title": "Definition conflict",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 5012,
+        "name": "vector_rule_failed",
+        "title": "Vector rule failed",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6000,
+        "name": "limit_exceeded",
+        "title": "Limit exceeded",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6001,
+        "name": "cancelled",
+        "title": "Cancelled",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 6002,
+        "name": "timeout",
+        "title": "Timeout",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6003,
+        "name": "memory_budget",
+        "title": "Memory budget exceeded",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6004,
+        "name": "script_limit",
+        "title": "Script limit reached",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6005,
+        "name": "result_too_large",
+        "title": "Result too large",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6006,
+        "name": "busy",
+        "title": "Busy",
+        "status": 503,
+        "retryable": true
+      },
+      {
+        "code": 6007,
+        "name": "too_many_definitions",
+        "title": "Too many definitions",
+        "status": 422,
+        "retryable": false
+      },
+      {
+        "code": 6008,
+        "name": "too_many_connections",
+        "title": "Too many connections",
+        "status": 503,
+        "retryable": true
+      },
+      {
+        "code": 7000,
+        "name": "state_conflict",
+        "title": "State conflict",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 7002,
+        "name": "loading",
+        "title": "Loading",
+        "status": 503,
+        "retryable": true
+      },
+      {
+        "code": 7003,
+        "name": "read_only",
+        "title": "Database is read-only",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 7004,
+        "name": "stopping",
+        "title": "Stopping",
+        "status": 503,
+        "retryable": true
+      },
+      {
+        "code": 7006,
+        "name": "not_saveable",
+        "title": "Nothing to save to",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 7007,
+        "name": "operation_running",
+        "title": "Operation running",
+        "status": 409,
+        "retryable": true
+      },
+      {
+        "code": 7008,
+        "name": "no_store",
+        "title": "No store",
+        "status": 409,
+        "retryable": false
+      },
+      {
+        "code": 7009,
+        "name": "run_id_in_use",
+        "title": "Run id in use",
+        "status": 409,
+        "retryable": false
+      }
+    ]
   },
   "externalDocs": {
     "description": "The dev server in the Graphersal book",
@@ -61,7 +679,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/openapi.json": {
@@ -81,7 +700,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/info": {
@@ -94,84 +714,34 @@
         "operationId": "getApiV1Info",
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The discovery answer.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "api": {
-                      "type": "string",
-                      "description": "`graphersal-database/<major version of the HTTP API>`: `graphersal-database/1` = `/api/v1`. The playground recognizes a host by it."
-                    },
-                    "api_version": {
-                      "type": "string",
-                      "description": "The revision of the v1 surface (`1.0`); additive releases may raise the minor part."
-                    },
-                    "engine_version": {
-                      "type": "string",
-                      "description": "The engine's version; absent when the host hides versions."
-                    },
-                    "server": {
-                      "type": "object",
-                      "description": "The host: `name` (`graphersal-dev` for the CLI's dev server) and its own `version` (absent when the host hides versions).",
-                      "properties": {
-                        "name": {
-                          "type": "string"
-                        },
-                        "version": {
-                          "type": "string"
-                        }
-                      }
-                    },
-                    "capabilities": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "What this context offers (`gql`, `gremlin`, `saved_queries`, `schema`, `vectors`, `cancel`, `if_match`, `typed_values`, and when on: `store`, `mcp`, `admin_runs`)."
-                    },
-                    "database_read_only": {
-                      "type": "boolean",
-                      "description": "The database's own mode: `--read-only`, a Store the process may not write, or the runtime read-only toggle on. `read_only` is what is in effect for this request."
-                    },
-                    "read_only": {
-                      "type": "boolean",
-                      "description": "Writes are refused for this request: the server is read-only (`--read-only`, a Store the process may not write, the host's runtime read-only toggle on) or the host marked the request read-only (`Request::mark_read_only`)."
-                    },
-                    "api_paths": {
-                      "type": "object",
-                      "description": "Where the API lives (under the mount): `v1` the public endpoints, `ui` the UI-internal ones.",
-                      "properties": {
-                        "v1": {
-                          "type": "string"
-                        },
-                        "ui": {
-                          "type": "string"
-                        }
-                      }
-                    },
-                    "openapi_files": {
-                      "type": "object",
-                      "description": "The paths of the OpenAPI descriptions (under the mount).",
-                      "properties": {
-                        "data": {
-                          "type": "string"
-                        },
-                        "admin": {
-                          "type": "string"
-                        },
-                        "ui": {
-                          "type": "string"
-                        }
-                      }
-                    }
-                  }
+                  "$ref": "#/components/schemas/DatabaseInfo"
                 }
               }
             }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
           }
-        }
+        },
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          2005,
+          2006,
+          7002,
+          7004
+        ],
+        "x-graphersal-writes": false
       }
     },
     "/api/info": {
@@ -184,84 +754,26 @@
         "operationId": "getApiInfo",
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The discovery answer.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "api": {
-                      "type": "string",
-                      "description": "`graphersal-database/<major version of the HTTP API>`: `graphersal-database/1` = `/api/v1`. The playground recognizes a host by it."
-                    },
-                    "api_version": {
-                      "type": "string",
-                      "description": "The revision of the v1 surface (`1.0`); additive releases may raise the minor part."
-                    },
-                    "engine_version": {
-                      "type": "string",
-                      "description": "The engine's version; absent when the host hides versions."
-                    },
-                    "server": {
-                      "type": "object",
-                      "description": "The host: `name` (`graphersal-dev` for the CLI's dev server) and its own `version` (absent when the host hides versions).",
-                      "properties": {
-                        "name": {
-                          "type": "string"
-                        },
-                        "version": {
-                          "type": "string"
-                        }
-                      }
-                    },
-                    "capabilities": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      },
-                      "description": "What this context offers (`gql`, `gremlin`, `saved_queries`, `schema`, `vectors`, `cancel`, `if_match`, `typed_values`, and when on: `store`, `mcp`, `admin_runs`)."
-                    },
-                    "database_read_only": {
-                      "type": "boolean",
-                      "description": "The database's own mode: `--read-only`, a Store the process may not write, or the runtime read-only toggle on. `read_only` is what is in effect for this request."
-                    },
-                    "read_only": {
-                      "type": "boolean",
-                      "description": "Writes are refused for this request: the server is read-only (`--read-only`, a Store the process may not write, the host's runtime read-only toggle on) or the host marked the request read-only (`Request::mark_read_only`)."
-                    },
-                    "api_paths": {
-                      "type": "object",
-                      "description": "Where the API lives (under the mount): `v1` the public endpoints, `ui` the UI-internal ones.",
-                      "properties": {
-                        "v1": {
-                          "type": "string"
-                        },
-                        "ui": {
-                          "type": "string"
-                        }
-                      }
-                    },
-                    "openapi_files": {
-                      "type": "object",
-                      "description": "The paths of the OpenAPI descriptions (under the mount).",
-                      "properties": {
-                        "data": {
-                          "type": "string"
-                        },
-                        "admin": {
-                          "type": "string"
-                        },
-                        "ui": {
-                          "type": "string"
-                        }
-                      }
-                    }
-                  }
+                  "$ref": "#/components/schemas/DatabaseInfo"
                 }
               }
             }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/changes": {
@@ -274,22 +786,17 @@
         "operationId": "getApiV1Changes",
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The change feed.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "read_only": {
-                      "type": "boolean",
-                      "description": "Writes are refused for this request: the server is read-only (`--read-only`, a Store the process may not write, the host's runtime read-only toggle on) or the host marked the request read-only (`Request::mark_read_only`)."
-                    }
-                  }
+                  "$ref": "#/components/schemas/ChangeFeed"
                 }
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/cancel": {
@@ -311,23 +818,74 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 9007199254740991,
-                    "description": "The client's own id of the run: an integer sequence per client (also accepted as `run_id`); echoed as `run_id` in the answer of a run; a second in-flight run of the same client with the same id is `409` (`7009`)."
+                    "description": "The run to cancel (the `run_id` it was started with); absent: every run of this client. Another key is `400` (`0004`)."
                   }
-                }
+                },
+                "additionalProperties": false
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "Whether such a run was found (and cancelled).",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "cancelled": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "cancelled"
+                  ],
+                  "additionalProperties": false
+                }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
           }
-        }
+        },
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          1041,
+          2005,
+          2006,
+          2007,
+          7002,
+          7004
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XGraphersalClient"
+          }
+        ],
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/graph": {
@@ -340,14 +898,36 @@
         "operationId": "getApiV1Graph",
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The served graph's facts.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/GraphInfo"
+                }
               }
             }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
           }
-        }
+        },
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          2005,
+          2006,
+          2007,
+          6006,
+          7002,
+          7004
+        ],
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/query": {
@@ -363,84 +943,19 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "name": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "params": {
-                    "type": [
-                      "object",
-                      "null"
-                    ],
-                    "description": "The named arguments (parameter name -> value)."
-                  },
-                  "options": {
-                    "type": [
-                      "object",
-                      "null"
-                    ],
-                    "description": "The query options (snake_case keys): `profile`, `profile_types`, `spelling`, `limit`, `timeout_ms`. An unknown key (the display options of `POST /api/ui/execute` included) is a 400 `unknown_field` (0004) naming it in `details.field`.",
-                    "properties": {
-                      "profile": {
-                        "type": "boolean",
-                        "default": false,
-                        "description": "Collect the traversal metrics of the run (see **Profiling** above)."
-                      },
-                      "profile_types": {
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "enum": [
-                            "memory"
-                          ]
-                        },
-                        "description": "Extra metric sections: `[\"memory\"]` adds each step's `memory` section. Ignored without `profile`."
-                      },
-                      "spelling": {
-                        "type": "string",
-                        "enum": [
-                          "snake",
-                          "camel"
-                        ],
-                        "default": "snake",
-                        "description": "The spelling of step names in the profile and in error messages."
-                      },
-                      "limit": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "description": "The most results the answer may hold: a run that answers more fails with 422 `result_too_large` (6005) and a write is rolled back."
-                      },
-                      "timeout_ms": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "description": "The run's time budget in milliseconds: its traversals' `evaluationTimeout` and its script budget become the smaller of this and the server's presets (never above them); past it 422 `timeout` (6002)."
-                      }
-                    },
-                    "additionalProperties": false
-                  },
-                  "run_id": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991,
-                    "description": "The client's own id of this run (an increasing sequence per `X-Graphersal-Client`): echoed as `run_id` in the answer, named in a failure's `instance`; `POST /api/v1/cancel` with it cancels exactly this run."
-                  }
-                },
-                "required": [
-                  "name"
-                ],
-                "additionalProperties": false
+                "$ref": "#/components/schemas/SavedQueryRequest"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "The one query envelope: `{results, columns?, mutated, changes, counters, commit_seq, run_id?, profile?}` (`columns` for GQL only). A failed run answers the status of its error code with a problem document (`application/problem+json`; `instance` the run, `profile` the partial metrics when asked).",
+            "description": "The one query envelope (`QueryAnswer`). A failed run answers the status of its error code with a problem document (`instance` the run, `profile` the partial metrics when asked).",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/QueryAnswer"
+                }
               }
             }
           },
@@ -448,16 +963,102 @@
             "$ref": "#/components/responses/E400"
           },
           "403": {
-            "description": "Allow-list mode: a saved query the server does not offer.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
+            "$ref": "#/components/responses/E403"
+          },
+          "404": {
+            "$ref": "#/components/responses/E404"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          },
+          "507": {
+            "$ref": "#/components/responses/E507"
           }
-        }
+        },
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          1001,
+          1002,
+          1003,
+          1004,
+          1005,
+          1006,
+          1007,
+          1010,
+          1030,
+          1041,
+          1050,
+          2004,
+          2005,
+          2006,
+          2007,
+          3000,
+          3001,
+          3002,
+          3003,
+          3004,
+          3005,
+          3006,
+          3007,
+          3008,
+          3009,
+          3010,
+          3011,
+          3012,
+          4000,
+          4001,
+          4002,
+          4004,
+          4006,
+          5000,
+          5001,
+          5003,
+          5004,
+          5005,
+          5006,
+          5007,
+          5008,
+          5012,
+          6000,
+          6001,
+          6002,
+          6003,
+          6004,
+          6005,
+          6006,
+          7002,
+          7003,
+          7004,
+          7009
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XGraphersalClient"
+          }
+        ],
+        "x-graphersal-writes": true,
+        "x-graphersal-query": true
       }
     },
     "/api/v1/gql": {
@@ -473,75 +1074,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "query": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "The GQL query (a read such as `MATCH (p:person) WHERE p.age > $min RETURN p.name`, or a write such as `INSERT (:city {name: $name})`)."
-                  },
-                  "params": {
-                    "type": [
-                      "object",
-                      "null"
-                    ],
-                    "description": "The parameter values (parameter name without `$` -> value)."
-                  },
-                  "options": {
-                    "type": [
-                      "object",
-                      "null"
-                    ],
-                    "description": "The query options (snake_case keys): `profile`, `profile_types`, `spelling`, `limit`, `timeout_ms`. An unknown key (the display options of `POST /api/ui/execute` included) is a 400 `unknown_field` (0004) naming it in `details.field`.",
-                    "properties": {
-                      "profile": {
-                        "type": "boolean",
-                        "default": false,
-                        "description": "Collect the traversal metrics of the run (see **Profiling** above)."
-                      },
-                      "profile_types": {
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "enum": [
-                            "memory"
-                          ]
-                        },
-                        "description": "Extra metric sections: `[\"memory\"]` adds each step's `memory` section. Ignored without `profile`."
-                      },
-                      "spelling": {
-                        "type": "string",
-                        "enum": [
-                          "snake",
-                          "camel"
-                        ],
-                        "default": "snake",
-                        "description": "The spelling of step names in the profile and in error messages."
-                      },
-                      "limit": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "description": "The most results the answer may hold: a run that answers more fails with 422 `result_too_large` (6005) and a write is rolled back."
-                      },
-                      "timeout_ms": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "description": "The run's time budget in milliseconds: its traversals' `evaluationTimeout` and its script budget become the smaller of this and the server's presets (never above them); past it 422 `timeout` (6002)."
-                      }
-                    },
-                    "additionalProperties": false
-                  },
-                  "run_id": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991,
-                    "description": "The client's own id of this run (an increasing sequence per `X-Graphersal-Client`): echoed as `run_id` in the answer, named in a failure's `instance`; `POST /api/v1/cancel` with it cancels exactly this run."
-                  }
-                },
-                "required": [
-                  "query"
-                ],
-                "additionalProperties": false
+                "$ref": "#/components/schemas/QueryRequest"
               },
               "example": {
                 "query": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name",
@@ -554,16 +1087,11 @@
         },
         "responses": {
           "200": {
-            "description": "The one query envelope: `{results, columns?, mutated, changes, counters, commit_seq, run_id?, profile?}` (`columns` for GQL only). A failed run answers the status of its error code with a problem document (`application/problem+json`; `instance` the run, `profile` the partial metrics when asked).",
+            "description": "The one query envelope (`QueryAnswer`). A failed run answers the status of its error code with a problem document (`instance` the run, `profile` the partial metrics when asked).",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "profile": {
-                      "$ref": "#/components/schemas/Profile"
-                    }
-                  }
+                  "$ref": "#/components/schemas/QueryAnswer"
                 },
                 "example": {
                   "results": [
@@ -600,16 +1128,96 @@
             "$ref": "#/components/responses/E400"
           },
           "403": {
-            "description": "Allow-list mode: the endpoint is not offered.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
+            "$ref": "#/components/responses/E403"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          },
+          "507": {
+            "$ref": "#/components/responses/E507"
           }
-        }
+        },
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          1001,
+          1002,
+          1003,
+          1004,
+          1005,
+          1006,
+          1007,
+          1030,
+          1041,
+          1050,
+          2004,
+          2005,
+          2006,
+          2007,
+          3000,
+          3001,
+          3002,
+          3003,
+          3004,
+          3005,
+          3006,
+          3007,
+          3008,
+          3009,
+          3011,
+          3012,
+          4000,
+          4001,
+          4002,
+          4004,
+          4006,
+          5000,
+          5001,
+          5003,
+          5004,
+          5005,
+          5006,
+          5007,
+          5008,
+          5012,
+          6000,
+          6001,
+          6002,
+          6003,
+          6005,
+          6006,
+          7002,
+          7003,
+          7004,
+          7009
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XGraphersalClient"
+          }
+        ],
+        "x-graphersal-writes": true,
+        "x-graphersal-query": true
       }
     },
     "/api/v1/gremlin": {
@@ -625,75 +1233,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "query": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "The Gremlin text: a script of the Rhai DSL (a traversal such as `g.V().has(\"person\", \"name\", who).values(\"age\")`, or several statements; its value is the answer). Keep it fixed and pass the values in `params`."
-                  },
-                  "params": {
-                    "type": [
-                      "object",
-                      "null"
-                    ],
-                    "description": "The parameter values (variable name -> value): each is a script variable of its name, all of them the map `params`."
-                  },
-                  "options": {
-                    "type": [
-                      "object",
-                      "null"
-                    ],
-                    "description": "The query options (snake_case keys): `profile`, `profile_types`, `spelling`, `limit`, `timeout_ms`. An unknown key (the display options of `POST /api/ui/execute` included) is a 400 `unknown_field` (0004) naming it in `details.field`.",
-                    "properties": {
-                      "profile": {
-                        "type": "boolean",
-                        "default": false,
-                        "description": "Collect the traversal metrics of the run (see **Profiling** above)."
-                      },
-                      "profile_types": {
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "enum": [
-                            "memory"
-                          ]
-                        },
-                        "description": "Extra metric sections: `[\"memory\"]` adds each step's `memory` section. Ignored without `profile`."
-                      },
-                      "spelling": {
-                        "type": "string",
-                        "enum": [
-                          "snake",
-                          "camel"
-                        ],
-                        "default": "snake",
-                        "description": "The spelling of step names in the profile and in error messages."
-                      },
-                      "limit": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "description": "The most results the answer may hold: a run that answers more fails with 422 `result_too_large` (6005) and a write is rolled back."
-                      },
-                      "timeout_ms": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "description": "The run's time budget in milliseconds: its traversals' `evaluationTimeout` and its script budget become the smaller of this and the server's presets (never above them); past it 422 `timeout` (6002)."
-                      }
-                    },
-                    "additionalProperties": false
-                  },
-                  "run_id": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991,
-                    "description": "The client's own id of this run (an increasing sequence per `X-Graphersal-Client`): echoed as `run_id` in the answer, named in a failure's `instance`; `POST /api/v1/cancel` with it cancels exactly this run."
-                  }
-                },
-                "required": [
-                  "query"
-                ],
-                "additionalProperties": false
+                "$ref": "#/components/schemas/QueryRequest"
               },
               "example": {
                 "query": "g.V().has(\"person\", \"name\", who).values(\"age\")",
@@ -706,16 +1246,11 @@
         },
         "responses": {
           "200": {
-            "description": "The one query envelope: `{results, columns?, mutated, changes, counters, commit_seq, run_id?, profile?}` (`columns` for GQL only). A failed run answers the status of its error code with a problem document (`application/problem+json`; `instance` the run, `profile` the partial metrics when asked).",
+            "description": "The one query envelope (`QueryAnswer`). A failed run answers the status of its error code with a problem document (`instance` the run, `profile` the partial metrics when asked).",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "profile": {
-                      "$ref": "#/components/schemas/Profile"
-                    }
-                  }
+                  "$ref": "#/components/schemas/QueryAnswer"
                 },
                 "example": {
                   "results": [
@@ -744,16 +1279,97 @@
             "$ref": "#/components/responses/E400"
           },
           "403": {
-            "description": "Allow-list mode: the endpoint is not offered.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
+            "$ref": "#/components/responses/E403"
+          },
+          "409": {
+            "$ref": "#/components/responses/E409"
+          },
+          "413": {
+            "$ref": "#/components/responses/E413"
+          },
+          "415": {
+            "$ref": "#/components/responses/E415"
+          },
+          "422": {
+            "$ref": "#/components/responses/E422"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
+          },
+          "507": {
+            "$ref": "#/components/responses/E507"
           }
-        }
+        },
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          1001,
+          1002,
+          1004,
+          1005,
+          1006,
+          1007,
+          1030,
+          1041,
+          1050,
+          2004,
+          2005,
+          2006,
+          2007,
+          3000,
+          3001,
+          3002,
+          3003,
+          3004,
+          3005,
+          3006,
+          3007,
+          3008,
+          3009,
+          3010,
+          3011,
+          3012,
+          4000,
+          4001,
+          4002,
+          4004,
+          4006,
+          5000,
+          5001,
+          5003,
+          5004,
+          5005,
+          5006,
+          5007,
+          5008,
+          5012,
+          6000,
+          6001,
+          6002,
+          6003,
+          6004,
+          6005,
+          6006,
+          7002,
+          7003,
+          7004,
+          7009
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XGraphersalClient"
+          }
+        ],
+        "x-graphersal-writes": true,
+        "x-graphersal-query": true
       }
     },
     "/api/v1/statistics": {
@@ -773,7 +1389,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/schema/stored": {
@@ -786,10 +1403,19 @@
         "operationId": "getApiV1SchemaStored",
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The stored schema, or `null` without one; `ETag`: its revision (of the empty schema when none is stored).",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SchemaDocument"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
               }
             },
             "headers": {
@@ -797,8 +1423,28 @@
                 "$ref": "#/components/headers/ETag"
               }
             }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
           }
-        }
+        },
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          2005,
+          2006,
+          2007,
+          6006,
+          7002,
+          7004
+        ],
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/queries": {
@@ -822,17 +1468,43 @@
         ],
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The saved queries (entries, without `body`, `meta` and `revision`).",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SavedQuery"
+                  }
+                }
               }
             }
           },
           "400": {
             "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
           }
-        }
+        },
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          11,
+          2005,
+          2006,
+          2007,
+          6006,
+          7002,
+          7004
+        ],
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/queries/get": {
@@ -856,10 +1528,19 @@
         ],
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The saved query in full, or `null` when there is none (then without `ETag`).",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/SavedQuery"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
               }
             },
             "headers": {
@@ -870,8 +1551,29 @@
           },
           "400": {
             "$ref": "#/components/responses/E400"
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
           }
-        }
+        },
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          11,
+          2005,
+          2006,
+          2007,
+          6006,
+          7002,
+          7004
+        ],
+        "x-graphersal-writes": false
       }
     },
     "/mcp": {
@@ -911,7 +1613,8 @@
           "404": {
             "$ref": "#/components/responses/E404"
           }
-        }
+        },
+        "x-graphersal-writes": true
       }
     },
     "/healthz": {
@@ -938,7 +1641,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/readyz": {
@@ -983,7 +1687,8 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/schema/infer": {
@@ -993,17 +1698,39 @@
         ],
         "summary": "Infer a schema",
         "description": "A schema inferred from the data (nothing stored).",
-        "operationId": "getApiUiSchemaInfer",
+        "operationId": "getApiV1SchemaInfer",
         "responses": {
           "200": {
-            "description": "JSON answer.",
+            "description": "The schema the data satisfies (mode `none`); nothing is stored.",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SchemaDocument"
+                }
               }
             }
+          },
+          "403": {
+            "$ref": "#/components/responses/E403"
+          },
+          "500": {
+            "$ref": "#/components/responses/E500"
+          },
+          "503": {
+            "$ref": "#/components/responses/E503"
           }
-        }
+        },
+        "x-graphersal-client-core": true,
+        "x-graphersal-error-codes": [
+          1,
+          2005,
+          2006,
+          2007,
+          6006,
+          7002,
+          7004
+        ],
+        "x-graphersal-writes": false
       }
     },
     "/api/v1/indexes": {
@@ -1013,7 +1740,7 @@
         ],
         "summary": "Property indexes",
         "description": "The property indexes with their stats.",
-        "operationId": "getApiUiIndexes",
+        "operationId": "getApiV1Indexes",
         "responses": {
           "200": {
             "description": "JSON answer.",
@@ -1023,23 +1750,13 @@
               }
             }
           }
-        }
+        },
+        "x-graphersal-writes": false
       }
     }
   },
   "components": {
     "schemas": {
-      "Error": {
-        "type": "object",
-        "properties": {
-          "error": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "error"
-        ]
-      },
       "Profile": {
         "type": [
           "object",
@@ -1187,53 +1904,1363 @@
             }
           }
         }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "An error answer: a problem document of RFC 9457 (`application/problem+json`). The codes, their status and title: the book's page `book/src/reference/errors.md` (published at https://server.graphersal.dev/docs/reference/errors.html, the `type` URIs).",
+        "properties": {
+          "type": {
+            "type": "string",
+            "format": "uri",
+            "description": "The error code's documentation: the errors page with the code as its anchor (`...errors.html#7501`)."
+          },
+          "title": {
+            "type": "string",
+            "description": "Stable per code."
+          },
+          "status": {
+            "type": "integer",
+            "description": "The HTTP status (the code's)."
+          },
+          "detail": {
+            "type": "string",
+            "description": "What happened this time, in one sentence."
+          },
+          "instance": {
+            "type": "string",
+            "description": "Not sent by the server's own errors."
+          },
+          "code": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9999,
+            "description": "The error code (shared meanings use the engine's numbers; the server's own lie in x500-x999 and 9500-9999)."
+          },
+          "retryable": {
+            "type": "boolean",
+            "description": "Whether the same request can succeed later; a retryable `503` also sends `Retry-After: 1`."
+          },
+          "help": {
+            "type": "string",
+            "description": "What to do."
+          },
+          "details": {
+            "type": "object",
+            "description": "Data of the code: `revision` (5009), `state` and `name` (a database not loaded), `login` (401), `parameter` (0011), `field` (0004), `served_at` (0009), `name`."
+          },
+          "login": {
+            "type": "string",
+            "description": "A `401` only: the login page (`/`), also in `details.login`. Kept for the engine's playground until the next engine minor; read `details.login`."
+          }
+        },
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail",
+          "code",
+          "retryable"
+        ]
+      },
+      "GraphInfo": {
+        "type": "object",
+        "description": "The served graph: its name and kind, counts, schema mode and catalog counts.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "What was loaded (`modern`, `empty`, `store`, `file`, ...)."
+          },
+          "vertex_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "edge_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "schema_mode": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "none",
+              "open",
+              "closed",
+              null
+            ],
+            "description": "The stored schema's mode; `null` without a stored schema."
+          },
+          "saved_queries": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "compression_rules": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "property_indexes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "catalog": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Every definition kind's count by kind name."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "layer": {
+            "type": "object",
+            "description": "Only on a layered graph: the layer's facts."
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "vertex_count",
+          "edge_count",
+          "schema_mode",
+          "saved_queries",
+          "compression_rules",
+          "property_indexes",
+          "catalog",
+          "warnings"
+        ]
+      },
+      "QueryEffect": {
+        "type": "object",
+        "description": "One inferred effect of a saved query's body.",
+        "properties": {
+          "action": {
+            "type": "string"
+          },
+          "element": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`vertex`, `edge`, or `null` when open."
+          },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` when open."
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "element",
+          "label",
+          "text"
+        ]
+      },
+      "SavedQuery": {
+        "type": "object",
+        "description": "A saved query: its entry (list) or, from `queries/get` and `queries/define`, the full form with `body`, `meta` and `revision`.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "folder": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "params": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "schema": {
+                  "type": "object",
+                  "description": "The parameter's JSON Schema."
+                },
+                "default": {
+                  "description": "The default value, when the parameter has one."
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "description": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "schema",
+                "required"
+              ]
+            }
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error"
+            ],
+            "description": "`error`: the query cannot run (its body does not compile, its dialect is unknown, ...), `error` says why."
+          },
+          "error": {
+            "type": "string"
+          },
+          "writes": {
+            "type": "boolean",
+            "description": "A call may write."
+          },
+          "effects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueryEffect"
+            }
+          },
+          "denied_writes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QueryEffect"
+            },
+            "description": "The writes of a read-only query's body that a call would refuse."
+          },
+          "language": {
+            "type": "string",
+            "enum": [
+              "rhai",
+              "gql"
+            ]
+          },
+          "dialect": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "body": {
+            "type": "string",
+            "description": "Full form only."
+          },
+          "meta": {
+            "description": "Full form only: the host's own data, `null` without."
+          },
+          "revision": {
+            "type": "string",
+            "description": "Full form only: also the `ETag`."
+          }
+        },
+        "required": [
+          "name",
+          "folder",
+          "description",
+          "params",
+          "status",
+          "writes",
+          "effects",
+          "denied_writes",
+          "language",
+          "dialect"
+        ]
+      },
+      "SchemaDocument": {
+        "type": "object",
+        "description": "A Graphersal schema document: the envelope (`$schema`, `meta`, `mode`, `vertices`, `edges`) around a strict subset of JSON Schema 2020-12 for each label's properties (the book's page \"Schemas\").",
+        "properties": {
+          "$schema": {
+            "type": "string"
+          },
+          "meta": {
+            "type": "object"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "none",
+              "open",
+              "closed"
+            ]
+          },
+          "vertices": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          },
+          "edges": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object"
+            }
+          }
+        }
+      },
+      "TypedValue": {
+        "description": "A value in the typed value encoding of the query answers and parameters: JSON-native where JSON is lossless (null, booleans, strings, finite floats, integers within ±(2^53−1), lists, maps with string keys and no `@type` key), else a tagged object `{\"@type\": <tag>, \"@value\": ...}`. Parameters accept the data tags (`TypedScalar`, `g:Map`, `graphersal:Object`, `graphersal:Vector`); vertices, edges, paths, graphs and blob references are answers only. A client must accept a tag it does not know (new tags may come in a minor release): `g:Set` is reserved.",
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypedValue"
+            }
+          },
+          {
+            "type": "object",
+            "not": {
+              "required": [
+                "@type"
+              ]
+            },
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TypedValue"
+            }
+          },
+          {
+            "$ref": "#/components/schemas/TaggedValue"
+          }
+        ]
+      },
+      "TaggedValue": {
+        "description": "A tagged value `{\"@type\", \"@value\"}` of the typed value encoding.",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/TypedScalar"
+          },
+          {
+            "$ref": "#/components/schemas/TypedVertex"
+          },
+          {
+            "$ref": "#/components/schemas/TypedEdge"
+          },
+          {
+            "$ref": "#/components/schemas/TypedPath"
+          },
+          {
+            "$ref": "#/components/schemas/TypedMap"
+          },
+          {
+            "$ref": "#/components/schemas/TypedObject"
+          },
+          {
+            "$ref": "#/components/schemas/TypedVector"
+          },
+          {
+            "$ref": "#/components/schemas/TypedGraph"
+          },
+          {
+            "$ref": "#/components/schemas/TypedBlobRef"
+          }
+        ]
+      },
+      "TypedScalar": {
+        "type": "object",
+        "description": "A scalar JSON cannot carry losslessly: `g:Int64` (an integer beyond ±(2^53−1), its decimal text; a parameter may also send an integer), `g:Double` (`\"NaN\"`, `\"Infinity\"`, `\"-Infinity\"`; a parameter may also send a number), `g:UUID` (canonical text), the temporal tags (ISO 8601 text: `gx:LocalDate` `2024-03-02`, `gx:LocalDateTime`, `gx:OffsetDateTime` `2024-03-02T10:00:00Z`, `gx:ZonedDateTime` with `[Zone/Name]`, `gx:LocalTime`, `gx:OffsetTime`, `gx:Duration` `PT1H`, `gx:Period` `P1M`, `graphersal:Interval`).",
+        "properties": {
+          "@type": {
+            "type": "string",
+            "enum": [
+              "g:Int64",
+              "g:Double",
+              "g:UUID",
+              "gx:LocalDate",
+              "gx:LocalDateTime",
+              "gx:OffsetDateTime",
+              "gx:ZonedDateTime",
+              "gx:LocalTime",
+              "gx:OffsetTime",
+              "gx:Duration",
+              "gx:Period",
+              "graphersal:Interval"
+            ]
+          },
+          "@value": {
+            "type": [
+              "string",
+              "number"
+            ]
+          }
+        },
+        "required": [
+          "@type",
+          "@value"
+        ],
+        "additionalProperties": false
+      },
+      "TypedVertex": {
+        "type": "object",
+        "description": "A vertex (an answer only).",
+        "properties": {
+          "@type": {
+            "const": "g:Vertex"
+          },
+          "@value": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The primary label."
+              },
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Every label, the primary first (always present)."
+              },
+              "properties": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/TypedValue"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "labels",
+              "properties"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "@type",
+          "@value"
+        ],
+        "additionalProperties": false
+      },
+      "TypedEdge": {
+        "type": "object",
+        "description": "An edge (an answer only).",
+        "properties": {
+          "@type": {
+            "const": "g:Edge"
+          },
+          "@value": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "out_v": {
+                "type": "string",
+                "description": "The id of the outgoing (source) vertex."
+              },
+              "out_v_label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "in_v": {
+                "type": "string",
+                "description": "The id of the incoming (target) vertex."
+              },
+              "in_v_label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "properties": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/TypedValue"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "out_v",
+              "out_v_label",
+              "in_v",
+              "in_v_label",
+              "properties"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "@type",
+          "@value"
+        ],
+        "additionalProperties": false
+      },
+      "TypedPath": {
+        "type": "object",
+        "description": "A path with its step labels (an answer only).",
+        "properties": {
+          "@type": {
+            "const": "g:Path"
+          },
+          "@value": {
+            "type": "object",
+            "properties": {
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "description": "The step labels of each object (`as(\"a\")`), one list per object."
+              },
+              "objects": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TypedValue"
+                }
+              }
+            },
+            "required": [
+              "labels",
+              "objects"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "@type",
+          "@value"
+        ],
+        "additionalProperties": false
+      },
+      "TypedMap": {
+        "type": "object",
+        "description": "A map whose keys are not all strings (`group()`, `group_count()` by an element, ...).",
+        "properties": {
+          "@type": {
+            "const": "g:Map"
+          },
+          "@value": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypedValue"
+            },
+            "description": "Keys and values, flat: `[k1, v1, k2, v2, ...]`."
+          }
+        },
+        "required": [
+          "@type",
+          "@value"
+        ],
+        "additionalProperties": false
+      },
+      "TypedObject": {
+        "type": "object",
+        "description": "A map with string keys that holds a key `@type` of its own (escaped, so it is not read as a tag).",
+        "properties": {
+          "@type": {
+            "const": "graphersal:Object"
+          },
+          "@value": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TypedValue"
+            }
+          }
+        },
+        "required": [
+          "@type",
+          "@value"
+        ],
+        "additionalProperties": false
+      },
+      "TypedVector": {
+        "type": "object",
+        "description": "A vector, exact.",
+        "properties": {
+          "@type": {
+            "const": "graphersal:Vector"
+          },
+          "@value": {
+            "type": "object",
+            "properties": {
+              "element": {
+                "type": "string",
+                "description": "The element type (`f32`, ...)."
+              },
+              "data": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            },
+            "required": [
+              "element",
+              "data"
+            ]
+          }
+        },
+        "required": [
+          "@type",
+          "@value"
+        ],
+        "additionalProperties": false
+      },
+      "TypedGraph": {
+        "type": "object",
+        "description": "A graph value (`subgraph(..).cap(..)`, `to_graph()`; an answer only).",
+        "properties": {
+          "@type": {
+            "const": "graphersal:Graph"
+          },
+          "@value": {
+            "type": "object",
+            "properties": {
+              "vertices": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TypedValue"
+                }
+              },
+              "edges": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TypedValue"
+                }
+              }
+            },
+            "required": [
+              "vertices",
+              "edges"
+            ]
+          }
+        },
+        "required": [
+          "@type",
+          "@value"
+        ],
+        "additionalProperties": false
+      },
+      "TypedBlobRef": {
+        "type": "object",
+        "description": "A reference to a blob of the store (an answer only).",
+        "properties": {
+          "@type": {
+            "const": "graphersal:BlobRef"
+          },
+          "@value": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "@type",
+          "@value"
+        ],
+        "additionalProperties": false
+      },
+      "QueryOptions": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "description": "The query options (snake_case keys). An unknown key (the display options of `POST /api/ui/execute` included) is a `400` `unknown_field` (`0004`) naming it in `details.field`.",
+        "properties": {
+          "profile": {
+            "type": "boolean",
+            "default": false,
+            "description": "Collect the traversal metrics of the run: the answer's `profile` (on a failure the partial metrics, an extension member of the problem document)."
+          },
+          "profile_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "memory"
+              ]
+            },
+            "description": "Extra metric sections: `[\"memory\"]` adds each step's `memory` section. Ignored without `profile`."
+          },
+          "spelling": {
+            "type": "string",
+            "enum": [
+              "snake",
+              "camel"
+            ],
+            "default": "snake",
+            "description": "The spelling of step names in the profile and in error messages."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The most results the answer may hold: a run that answers more fails with `422` `result_too_large` (`6005`, `details {limit, count}`) and a write is rolled back."
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The run's time budget in milliseconds: its traversals' `evaluationTimeout` and its script budget become the smaller of this and the server's presets (never above them); past it `422` `timeout` (`6002`)."
+          }
+        },
+        "additionalProperties": false
+      },
+      "QueryRequest": {
+        "type": "object",
+        "description": "The request of `POST /api/v1/gql` and `POST /api/v1/gremlin`. An unknown key is `400` (`0004`, `details.field`).",
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The query text (GQL, or Gremlin in Rhai)."
+          },
+          "params": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The parameter values: name (without `$`) -> value in the typed value encoding; an integer stays an integer (beyond int64: `400` `1004`), a value is never spliced into the query text. Absent or `null`: none.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TypedValue"
+            }
+          },
+          "options": {
+            "$ref": "#/components/schemas/QueryOptions"
+          },
+          "run_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The client's own id of this run (an increasing sequence per `X-Graphersal-Client`): echoed as `run_id` in the answer, named in a failure's `instance`; `POST /api/v1/cancel` with it cancels exactly this run; a second in-flight run of the same client with the same id is `409` (`7009`)."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "SavedQueryRequest": {
+        "type": "object",
+        "description": "The request of `POST /api/v1/query`: the saved query `name` with its named arguments. An unknown key is `400` (`0004`, `details.field`).",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The saved query's name (without its folder)."
+          },
+          "params": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The parameter values: name (without `$`) -> value in the typed value encoding; an integer stays an integer (beyond int64: `400` `1004`), a value is never spliced into the query text. Absent or `null`: none.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/TypedValue"
+            }
+          },
+          "options": {
+            "$ref": "#/components/schemas/QueryOptions"
+          },
+          "run_id": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The client's own id of this run (an increasing sequence per `X-Graphersal-Client`): echoed as `run_id` in the answer, named in a failure's `instance`; `POST /api/v1/cancel` with it cancels exactly this run; a second in-flight run of the same client with the same id is `409` (`7009`)."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "Counters": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "description": "What the run's unit changed, counted from its undo log before the commit: all zero for a read; `null` for a failed run or a storage that does not count. Properties given at creation are not counted in `properties_set`.",
+        "properties": {
+          "vertices_created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "vertices_deleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "edges_created": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "edges_deleted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "properties_set": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "labels_changed": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "vertices_created",
+          "vertices_deleted",
+          "edges_created",
+          "edges_deleted",
+          "properties_set",
+          "labels_changed"
+        ]
+      },
+      "Changes": {
+        "type": "object",
+        "description": "What the run's commit changed: the data, the schema, the catalog's definitions.",
+        "properties": {
+          "data": {
+            "type": "boolean"
+          },
+          "schema": {
+            "type": "boolean"
+          },
+          "definitions": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "data",
+          "schema",
+          "definitions"
+        ]
+      },
+      "QueryAnswer": {
+        "type": "object",
+        "description": "The one answer of `POST /api/v1/gql`, `/gremlin` and `/query`, keys in this order. A failed run answers the status of its error code with a problem document instead (`instance` = `<mount>/api/v1/runs/<client>/<run_id>` when both are known; `profile`, the partial metrics, when asked).",
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypedValue"
+            },
+            "description": "Every result, in the typed value encoding, never cut (bound it with `options.limit`). For GQL one object per row, column name -> value."
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "GQL only: the `RETURN` names in order (also for an empty result)."
+          },
+          "mutated": {
+            "type": "boolean",
+            "description": "The run committed a change."
+          },
+          "changes": {
+            "$ref": "#/components/schemas/Changes"
+          },
+          "counters": {
+            "$ref": "#/components/schemas/Counters"
+          },
+          "commit_seq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "The database's commit sequence number after this run's commit; `null` when the run committed nothing."
+          },
+          "run_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The request's `run_id`, when it sent one."
+          },
+          "profile": {
+            "$ref": "#/components/schemas/Profile"
+          }
+        },
+        "required": [
+          "results",
+          "mutated",
+          "changes",
+          "counters",
+          "commit_seq"
+        ]
+      },
+      "DatabaseInfo": {
+        "type": "object",
+        "description": "The discovery answer of `GET /api/info` and `GET /api/v1/info` (answered without the session). A host adds its own keys (graphersal's dev server: `ai`, `embedders`, `models_note`, `serving`; ignore keys you do not know).",
+        "properties": {
+          "api": {
+            "type": "string",
+            "const": "graphersal-database/1",
+            "description": "The API marker and the MAJOR version of this HTTP API (`graphersal-database/1` = `/api/v1`); the playground recognizes a Graphersal host by it, never by `server.name`."
+          },
+          "api_version": {
+            "type": "string",
+            "description": "The revision of the v1 surface (`1.0`); additive releases may raise the minor part."
+          },
+          "engine_version": {
+            "type": "string",
+            "description": "The engine's version; absent when the host hides versions (`ContextBuilder::hide_versions`, `Request::mark_hide_versions`)."
+          },
+          "server": {
+            "type": "object",
+            "description": "The host: `name` (`graphersal-dev` for the CLI's dev server, `ContextBuilder::server_name`) and its own `version` (`ContextBuilder::server_version`; absent when the host hides versions).",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ]
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What this context offers: always `saved_queries`, `typed_values`; unless in allow-list mode `gql`, `gremlin`, `schema`, `vectors`, `cancel`, `if_match`; when on `store`, `mcp`, `admin_runs`; a host may add its own."
+          },
+          "read_only": {
+            "type": "boolean",
+            "description": "Writes are refused for THIS request: the database's mode, or a request the host marked read-only (`Request::mark_read_only`)."
+          },
+          "database_read_only": {
+            "type": "boolean",
+            "description": "The database's own mode: `--read-only`, a Store the process may not write, or the runtime read-only toggle on."
+          },
+          "dev": {
+            "type": "boolean",
+            "description": "A development server (`ContextBuilder::dev`): the playground shows its DEV badge."
+          },
+          "openapi": {
+            "type": "string",
+            "description": "The path of `openapi.json` (under the mount)."
+          },
+          "openapi_files": {
+            "type": "object",
+            "description": "The paths of the three OpenAPI descriptions (under the mount).",
+            "properties": {
+              "data": {
+                "type": "string"
+              },
+              "admin": {
+                "type": "string"
+              },
+              "ui": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "admin",
+              "ui"
+            ]
+          },
+          "api_paths": {
+            "type": "object",
+            "description": "Where the API lives (under the mount): `v1` the public endpoints, `ui` the UI-internal ones.",
+            "properties": {
+              "v1": {
+                "type": "string"
+              },
+              "ui": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "v1",
+              "ui"
+            ]
+          },
+          "memory_tracked": {
+            "type": "boolean",
+            "description": "The host installs the counting allocator: profile memory figures are `tracked`."
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file the graph was loaded from."
+          },
+          "saveable": {
+            "type": "boolean",
+            "description": "`POST /api/v1/save` can write the graph back to `source`."
+          },
+          "schema_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The schema file the graph was loaded with."
+          },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The Store's location, `null` without a Store."
+          },
+          "maintenance": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A damaged Store opened read-only: the damage."
+          },
+          "damage_found": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Damage found on disk while the Store is open."
+          },
+          "backup": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A backup directory opened read-only."
+          },
+          "store_memory": {
+            "type": "boolean",
+            "description": "The stores live in memory (`false` on a server)."
+          },
+          "view": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A read-only view of a past state of the Store (`POST /api/v1/store/view`)."
+          },
+          "presets": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The limits every query runs under: `options`, `script_limits`, `script_timeout_ms`."
+          },
+          "mcp": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The MCP endpoint: `{endpoint, read_only, client}`, or `null` when off."
+          },
+          "admin_runs": {
+            "type": "object",
+            "description": "Only when the run administration is on: `{token_required}` (EXPERIMENTAL).",
+            "properties": {
+              "token_required": {
+                "type": "boolean"
+              }
+            }
+          },
+          "api_mode": {
+            "type": "string",
+            "enum": [
+              "allow-list"
+            ],
+            "description": "Only in allow-list mode (EXPERIMENTAL): the server answers only `GET /api/v1/info`, `GET /api/v1/changes` and `POST /api/v1/query` for its selected saved queries."
+          },
+          "ui_profile": {
+            "description": "Only when the host set one (EXPERIMENTAL): a built-in profile name or a profile object."
+          },
+          "mount_path": {
+            "type": "string",
+            "description": "Only when the host serves this graph under a URL prefix (`/db/acme`, EXPERIMENTAL); every path of this description is relative to it."
+          }
+        },
+        "required": [
+          "api",
+          "api_version",
+          "server",
+          "capabilities",
+          "read_only",
+          "database_read_only"
+        ]
+      },
+      "ChangeFeed": {
+        "type": "object",
+        "description": "The change feed a page polls to reload on changes it did not make.",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "commit_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recent": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "by": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The client of the commit (`X-Graphersal-Client`, `mcp`, `ai`); `null` without a client id; `another identity` for another principal's commit."
+                },
+                "commit_seq": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "detail": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "version",
+                "by"
+              ]
+            }
+          },
+          "view": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "mcp": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "damage_found": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "read_only": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version",
+          "commit_seq",
+          "recent",
+          "read_only"
+        ]
+      }
+    },
+    "parameters": {
+      "XGraphersalClient": {
+        "name": "X-Graphersal-Client",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "description": "The client's id (a client library sends one UUID per instance): runs are keyed by it, so `POST /api/v1/cancel` stops this client's runs and nobody else's, `run_id` is a sequence per client, a failure's `instance` names the run, and the change feed names who committed (`by`). Without it a run is anonymous (it cannot be cancelled by id)."
+      },
+      "IfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string"
+        },
+        "description": "`\"<revision>\"`: the revision the change is based on (`*` checks nothing). Stale: `412` (code `5009`, `details.revision`: the current one)."
+      },
+      "IfNoneMatch": {
+        "name": "If-None-Match",
+        "in": "header",
+        "required": false,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "*"
+          ]
+        },
+        "description": "Only `*`: create only when nothing of that name exists; otherwise `412` (code `5010`)."
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "`\"<revision>\"`: send it back as `If-Match`.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "RetryAfter": {
+        "description": "Seconds to wait before retrying (`1`): sent with every `503`.",
+        "schema": {
+          "type": "integer",
+          "minimum": 0
+        }
       }
     },
     "responses": {
       "E400": {
-        "description": "A malformed request (missing body field, not JSON).",
+        "description": "The request is invalid: malformed JSON (`0002`), an unknown key (`0004`, `details.field`), a missing or wrongly typed field (`0005`), an invalid query, parameter, option or document (`1xxx`); field errors of a form-like operation in `details.errors: [{field, message, help?}]`.",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
       },
       "E401": {
-        "description": "A missing or wrong MCP token.",
+        "description": "A missing or wrong token (the MCP token).",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "E403": {
+        "description": "Refused: a `Host` or `Origin` this server does not answer (`2005`, `2006`), not offered in allow-list mode (`2007`), denied by the authorizer (`2004`), a write on a request the host marked read-only (`2010`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
       },
       "E404": {
-        "description": "Unknown endpoint, id or a disabled feature.",
+        "description": "Not found: a path no endpoint answers (`0007`), a feature switched off (`0010`), an unknown saved query or definition (`1010`, `1012`), a missing element (`0012`).",
         "content": {
-          "application/json": {
+          "application/problem+json": {
             "schema": {
-              "$ref": "#/components/schemas/Error"
+              "$ref": "#/components/schemas/Problem"
             }
           }
         }
       },
-      "E412Revision": {
-        "description": "The precondition failed: `If-Match` names another revision (code 5009, `details.revision` = the current revision, absent when the document does not exist) or `If-None-Match: *` and the query exists (code 5010). A problem document (`application/problem+json`).",
+      "E409": {
+        "description": "Not possible in the database's state: read-only (`7003`), no store (`7008`), another operation running (`7007`), a run id in use (`7009`), cancelled (`6001`), a conflict of the data (`5xxx`).",
         "content": {
           "application/problem+json": {
-            "schema": {}
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
           }
         }
-      }
-    },
-    "headers": {
-      "ETag": {
-        "description": "The document's revision, a quoted token (`\"<32 hex>\"`): send it back as `If-Match` to write only when the document is unchanged.",
-        "schema": {
-          "type": "string"
+      },
+      "E413": {
+        "description": "The body is larger than accepted (`0006`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "E415": {
+        "description": "The body's media type is not JSON (`0003`): send `Content-Type: application/json` (or `application/*+json`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "E422": {
+        "description": "The engine refused the operation: execution (`3xxx`), schema and data rules (`5xxx`), limits (`6xxx`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "E500": {
+        "description": "An internal or persistence failure (`0001`, `4xxx`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "E503": {
+        "description": "Not now, retry (`Retry-After: 1`): the graph is loading (`7002`), the server is stopping (`7004`), the session's queue is full (`6006`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        },
+        "headers": {
+          "Retry-After": {
+            "$ref": "#/components/headers/RetryAfter"
+          }
+        }
+      },
+      "E507": {
+        "description": "The disk is full (`4002`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
         }
       }
     }

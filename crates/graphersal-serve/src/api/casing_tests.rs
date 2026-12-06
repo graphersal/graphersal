@@ -244,6 +244,123 @@ fn every_public_answer_of_a_modern_context_is_snake_case() {
     assert!(found.is_empty(), "casing lint:\n{}", found.join("\n"));
 }
 
+/// The names a schema of a spec file gives (its `properties` keys and `required` entries) and
+/// the examples it holds, recursively; `@type`/`@value` (the typed value tags) and `$schema`
+/// (the schema document's own key) are names of other formats.
+fn lint_schema(path: &str, schema: &Value, found: &mut Vec<String>) {
+    let Some(object) = schema.as_object() else {
+        return;
+    };
+    let named = |name: &str| !(name.starts_with('@') || name.starts_with('$'));
+    for (key, child) in object {
+        match key.as_str() {
+            "properties" => {
+                for (name, property) in child.as_object().into_iter().flatten() {
+                    if named(name) && is_camel(name) {
+                        found.push(format!("camelCase property {path}.{name}"));
+                    }
+                    lint_schema(&format!("{path}.{name}"), property, found);
+                }
+            }
+            "required" => {
+                for name in child
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                {
+                    if named(name) && is_camel(name) {
+                        found.push(format!("camelCase required {path}: {name}"));
+                    }
+                }
+            }
+            "example" | "default" | "const" => lint(&format!("{path}.{key}"), child, found, false),
+            "examples" | "enum" => {
+                for item in child.as_array().into_iter().flatten() {
+                    lint(&format!("{path}.{key}"), item, found, false);
+                }
+            }
+            "items" | "additionalProperties" | "not" => lint_schema(path, child, found),
+            "allOf" | "oneOf" | "anyOf" => {
+                for part in child.as_array().into_iter().flatten() {
+                    lint_schema(path, part, found);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The spec half of the casing lint: every schema of the two public files (components, request
+/// bodies, answers, parameters) names snake_case keys, every query parameter is snake_case and
+/// every example is snake_case like a live answer.
+#[test]
+fn the_public_spec_files_are_snake_case() {
+    let mut found = Vec::new();
+    let mut schemas = 0;
+    for file in ["openapi.json", "openapi-admin.json"] {
+        let text = std::fs::read_to_string(format!("{}/{file}", env!("CARGO_MANIFEST_DIR")))
+            .expect("the spec file");
+        let spec: Value = serde_json::from_str(&text).expect("the spec");
+        for (name, schema) in spec["components"]["schemas"].as_object().expect("schemas") {
+            schemas += 1;
+            lint_schema(
+                &format!("{file} #/components/schemas/{name}"),
+                schema,
+                &mut found,
+            );
+        }
+        for (path, item) in spec["paths"].as_object().expect("paths") {
+            for (method, op) in item.as_object().expect("path item") {
+                let here = format!("{file} {method} {path}");
+                for parameter in op["parameters"].as_array().into_iter().flatten() {
+                    let name = parameter["name"].as_str().unwrap_or_default();
+                    if parameter["in"] == "query" && is_camel(name) {
+                        found.push(format!("camelCase query parameter {here}: {name}"));
+                    }
+                    lint_schema(&here, &parameter["schema"], &mut found);
+                }
+                let bodies = op["requestBody"]["content"]
+                    .as_object()
+                    .into_iter()
+                    .flatten();
+                let answers =
+                    op["responses"]
+                        .as_object()
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|(_, response)| {
+                            response["content"].as_object().into_iter().flatten()
+                        });
+                for (media, content) in bodies.chain(answers) {
+                    schemas += 1;
+                    lint_schema(&format!("{here} {media}"), &content["schema"], &mut found);
+                    if let Some(example) = content.get("example") {
+                        lint(
+                            &format!("{here} {media} example"),
+                            example,
+                            &mut found,
+                            false,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(schemas > 100, "only {schemas} schemas were walked");
+    assert!(found.is_empty(), "spec casing lint:\n{}", found.join("\n"));
+    // The lint catches what it is for.
+    let mut caught = Vec::new();
+    lint_schema(
+        "x",
+        &json!({"properties": {"runId": {"type": "integer"}, "@type": {},
+                               "ok": {"properties": {"nestedKey": {}}}},
+                "required": ["runId"], "example": {"commitSeq": 1}}),
+        &mut caught,
+    );
+    assert_eq!(caught.len(), 4, "{caught:?}");
+}
+
 #[test]
 fn the_lint_catches_what_it_is_for() {
     let mut found = Vec::new();
