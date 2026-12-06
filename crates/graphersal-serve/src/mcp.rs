@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::context::Context;
 use crate::http::HttpError;
+use graphersal_session::problem::codes;
 
 #[cfg(feature = "mcp")]
 pub use enabled::current_client;
@@ -27,9 +28,9 @@ pub(crate) use disabled::*;
 
 /// The answer of the endpoint on a server without it.
 fn off() -> HttpError {
-    HttpError(
-        404,
-        "the MCP endpoint is off: start the server with --mcp".into(),
+    HttpError::coded(
+        codes::FEATURE_OFF,
+        "the MCP endpoint is off: start the server with --mcp",
     )
 }
 
@@ -62,6 +63,7 @@ mod enabled {
     };
     use crate::http::{HttpError, Request, Response};
     use crate::runs::{RunDetails, RunKind};
+    use graphersal_session::problem::codes;
 
     /// The endpoint's status with `readOnly` of the context's profile (or of the runtime
     /// read-only toggle, while it is on, or of a request the host marked read-only).
@@ -99,7 +101,7 @@ mod enabled {
         let mut answer = mcp
             .stats()
             .to_json()
-            .map_err(|err| HttpError(500, err.to_string()))?;
+            .map_err(|err| HttpError::coded(codes::INTERNAL_ERROR, err.to_string()))?;
         answer["readOnly"] = json!(profile_read_only(context));
         answer["statelessSessions"] = json!(mcp.stateless_sessions());
         Ok(Response::json(200, &answer))
@@ -186,7 +188,8 @@ mod enabled {
                 | ServeError::NoMcp(_)
                 | ServeError::Unsupported(_)
                 | ServeError::Open(_)
-                | ServeError::Failed(_) => McpError::Unavailable(err.to_string()),
+                | ServeError::Failed(_)
+                | ServeError::Problem(_) => McpError::Unavailable(err.to_string()),
             })
         }
     }

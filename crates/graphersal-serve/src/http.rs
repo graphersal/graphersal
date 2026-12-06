@@ -6,6 +6,7 @@
 use std::fmt;
 use std::io::{ErrorKind, Read, Write};
 
+use graphersal_session::problem::{PROBLEM_CONTENT_TYPE, Problem, ProblemCode, codes};
 use serde_json::Value;
 
 /// Largest request body the server reads (scripts, schemas, patches).
@@ -192,14 +193,14 @@ impl<'a> Request<'a> {
             })
             .unwrap_or(false);
         if !json_type {
-            return Err(HttpError(
-                415,
-                "send the body as Content-Type: application/json".into(),
+            return Err(HttpError::coded(
+                codes::UNSUPPORTED_MEDIA_TYPE,
+                "send the body as Content-Type: application/json",
             ));
         }
         if self.body_length.is_some_and(|len| len > MAX_BODY_BYTES) {
-            return Err(HttpError(
-                413,
+            return Err(HttpError::coded(
+                codes::BODY_TOO_LARGE,
                 format!("the body is larger than {MAX_BODY_BYTES} bytes"),
             ));
         }
@@ -210,12 +211,13 @@ impl<'a> Request<'a> {
             .read_to_end(&mut bytes)
             .map_err(|err| HttpError::bad_request(format!("cannot read the body: {err}")))?;
         if bytes.len() > MAX_BODY_BYTES {
-            return Err(HttpError(
-                413,
+            return Err(HttpError::coded(
+                codes::BODY_TOO_LARGE,
                 format!("the body is larger than {MAX_BODY_BYTES} bytes"),
             ));
         }
-        String::from_utf8(bytes).map_err(|_| HttpError::bad_request("the body is not UTF-8"))
+        String::from_utf8(bytes)
+            .map_err(|_| HttpError::coded(codes::MALFORMED_JSON, "the body is not UTF-8"))
     }
 
     /// Streams the body into `out` (an upload: a snapshot, a GraphSON file) and answers how
@@ -237,7 +239,12 @@ impl<'a> Request<'a> {
     /// times [`MAX_BODY_BYTES`] (`MAX_DECLARED_BODY_BYTES`, 64 MiB) and leaks its connection,
     /// so its dev server accepts no upload beyond that.
     pub fn copy_body_to(&mut self, out: &mut dyn Write, max: u64) -> Result<u64, HttpError> {
-        let too_large = || HttpError(413, format!("the body is larger than {max} bytes"));
+        let too_large = || {
+            HttpError::coded(
+                codes::BODY_TOO_LARGE,
+                format!("the body is larger than {max} bytes"),
+            )
+        };
         if self
             .body_length
             .is_some_and(|len| u64::try_from(len).map_or(true, |len| len > max))
@@ -261,8 +268,12 @@ impl<'a> Request<'a> {
             if total > max {
                 return Err(too_large());
             }
-            out.write_all(&buffer[..read])
-                .map_err(|err| HttpError(500, format!("cannot store the body: {err}")))?;
+            out.write_all(&buffer[..read]).map_err(|err| {
+                HttpError::coded(
+                    codes::INTERNAL_ERROR,
+                    format!("cannot store the body: {err}"),
+                )
+            })?;
             copied = total;
         }
     }
@@ -270,8 +281,9 @@ impl<'a> Request<'a> {
     /// [`Self::text_body`] parsed as a JSON object.
     pub fn json_body(&mut self) -> Result<Value, HttpError> {
         let text = self.text_body()?;
-        let body: Value = serde_json::from_str(&text)
-            .map_err(|err| HttpError::bad_request(format!("malformed JSON body: {err}")))?;
+        let body: Value = serde_json::from_str(&text).map_err(|err| {
+            HttpError::coded(codes::MALFORMED_JSON, format!("malformed JSON body: {err}"))
+        })?;
         if !body.is_object() {
             return Err(HttpError::bad_request("the body must be a JSON object"));
         }
@@ -311,6 +323,22 @@ impl Response {
         Self::text(status, body.to_string())
     }
 
+    /// The answer of a failure: the RFC 9457 problem document of `problem` with its code's
+    /// status, `Content-Type: application/problem+json`, `Cache-Control: no-store`,
+    /// `X-Content-Type-Options: nosniff`; a `503` also with `Retry-After: 1`.
+    pub fn problem(problem: &Problem) -> Self {
+        let status = problem.status();
+        let response = Self::new(status, problem.to_json_text().into_bytes())
+            .with_header("Content-Type", PROBLEM_CONTENT_TYPE)
+            .with_header("Cache-Control", "no-store")
+            .with_header("X-Content-Type-Options", "nosniff");
+        if status == 503 {
+            response.with_header("Retry-After", "1")
+        } else {
+            response
+        }
+    }
+
     /// The answer with one more header.
     pub fn with_header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.to_string(), value.to_string()));
@@ -338,36 +366,72 @@ impl Response {
     }
 }
 
-/// A failed request: status and message, answered as `{"error": message}` (a `503` also with
-/// `Retry-After: 1`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HttpError(pub(crate) u16, pub(crate) String);
+/// A failed request: a [`Problem`] (code, detail, help, details), answered as an RFC 9457
+/// problem document (`application/problem+json`, the code's status; a `503` also with
+/// `Retry-After: 1`) by [`Response::problem`]. Build one from a code ([`HttpError::coded`]), a
+/// whole problem (`From<Problem>`), or, for a host that names a status, not yet a code, with
+/// [`HttpError::new`] (the generic code of the status).
+#[derive(Debug, Clone, PartialEq)]
+pub struct HttpError(pub(crate) Box<Problem>);
 
 impl HttpError {
-    /// A failure of `status` with `message`.
+    /// A failure of `status` with `message`: the generic code of the status
+    /// ([`ProblemCode::for_status`]: `400` `invalid_request`, `404` `not_found`, `409`
+    /// `state_conflict`, `500` `internal_error`, ...). Prefer [`HttpError::coded`] or a
+    /// [`Problem`] of the code that says what failed.
     pub fn new(status: u16, message: impl Into<String>) -> Self {
-        Self(status, message.into())
+        Self(Box::new(Problem::with_status(status, message)))
     }
 
-    /// A `400` with `message`.
+    /// A `400` with `message` (code `0005` `invalid_request_body`: the body lacks a field or
+    /// has one of the wrong type).
     pub fn bad_request(message: impl Into<String>) -> Self {
-        Self(400, message.into())
+        Self::coded(codes::INVALID_REQUEST_BODY, message)
     }
 
-    /// The status code.
+    /// A failure of `code` with `detail` (the status is the code's).
+    pub fn coded(code: ProblemCode, detail: impl Into<String>) -> Self {
+        Self(Box::new(Problem::new(code, detail)))
+    }
+
+    /// The problem the answer carries.
+    pub fn problem(&self) -> &Problem {
+        &self.0
+    }
+
+    /// The status code (the problem code's).
     pub fn status(&self) -> u16 {
-        self.0
+        self.0.status()
     }
 
-    /// The message.
+    /// The message (the problem's `detail`).
     pub fn message(&self) -> &str {
-        &self.1
+        self.0.detail()
+    }
+
+    /// The failure with its `help`.
+    pub fn with_help(mut self, help: impl Into<String>) -> Self {
+        *self.0 = std::mem::replace(&mut *self.0, Problem::new(codes::INTERNAL_ERROR, ""))
+            .with_help(help);
+        self
+    }
+}
+
+impl From<Problem> for HttpError {
+    fn from(problem: Problem) -> Self {
+        Self(Box::new(problem))
+    }
+}
+
+impl From<HttpError> for Problem {
+    fn from(err: HttpError) -> Self {
+        *err.0
     }
 }
 
 impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {}", self.0, self.1)
+        write!(f, "{} {}", self.status(), self.message())
     }
 }
 

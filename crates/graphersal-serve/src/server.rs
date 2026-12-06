@@ -11,8 +11,9 @@
 //!   come first: before the request filter (a Kubernetes probe sends `Host: <pod IP>:<port>`),
 //!   without a lock, without the session (a long query cannot fail liveness), logged at trace
 //!   only, and they are no activity.
-//! - Every other request answers `503` while the graph loads ("still loading") and after a stop
-//!   ("stopping"), else goes to the context the graph resolver picks ([`crate::handle`]).
+//! - Every other request answers `503` with `Retry-After: 1` and a problem document while the
+//!   graph loads (code `7002` `loading`) and after a stop (`7004` `stopping`), else goes to the
+//!   context the graph resolver picks ([`crate::handle`]).
 //!
 //! Extension points here (each with its core default):
 //! - **graph resolver** ([`GraphResolver`]; default: one graph, [`Server::ready`]): which
@@ -31,6 +32,7 @@ use serde_json::json;
 
 use crate::context::{Context, ServeError};
 use crate::http::{HttpError, Method, Request, Response};
+use graphersal_session::problem::{Problem, codes};
 
 /// Where a [`Server`] is in its life.
 ///
@@ -190,10 +192,10 @@ impl Server {
             return None;
         }
         if !matches!(method, Method::Get | Method::Head) {
-            return Some(Response::json(
-                405,
-                &json!({ "error": format!("method {method} is not allowed on {path}") }),
-            ));
+            return Some(Response::problem(&Problem::new(
+                codes::METHOD_NOT_ALLOWED,
+                format!("method {method} is not allowed on {path}"),
+            )));
         }
         // Probes come every few seconds: never above trace.
         tracing::trace!(target: "graphersal::server", "{method} {path}");
@@ -216,14 +218,14 @@ impl Server {
             return answer;
         }
         let Some(resolver) = self.resolver.get() else {
-            return Response::json(
-                503,
-                &json!({ "error": "the server is still loading its graph; GET /readyz answers \
-                    200 when it serves queries" }),
-            );
+            return Response::problem(&Problem::new(
+                codes::LOADING,
+                "the server is still loading its graph; GET /readyz answers 200 when it serves \
+                 queries",
+            ));
         };
         if self.stopping.load(Ordering::SeqCst) {
-            return Response::json(503, &json!({ "error": "the server is stopping" }));
+            return Response::problem(&Problem::new(codes::STOPPING, "the server is stopping"));
         }
         self.touch();
         let answer = match resolver.resolve(&request) {

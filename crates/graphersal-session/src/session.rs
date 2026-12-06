@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use graphersal::auth::{AccessPolicy, ActionKind, Authorizer, ResourceKind};
 use graphersal::catalog::{Definition, DefinitionKind};
 use graphersal::changes::RollbackReason;
+use graphersal::error::ErrorCode;
 use graphersal::exec::CancelToken;
 use graphersal::exec::{RenderOptions, Spelling};
 use graphersal::io::GraphImport;
@@ -344,14 +345,19 @@ fn build_engine(
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_cancelled()
         {
-            return Some(Dynamic::from(CANCELLED_DIAGNOSTIC));
+            return Some(coded_dynamic(CANCELLED_DIAGNOSTIC, ErrorCode::CANCELLED));
         }
         let limit = budget?;
         let start = (*clock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner))?;
         let elapsed = start.elapsed();
-        (elapsed >= limit).then(|| Dynamic::from(script_timeout_diagnostic(limit, elapsed)))
+        (elapsed >= limit).then(|| {
+            coded_dynamic(
+                &script_timeout_diagnostic(limit, elapsed),
+                ErrorCode::TIMEOUT,
+            )
+        })
     });
     engine
 }
@@ -741,7 +747,7 @@ impl Session {
         let info = self
             .graph
             .write_snapshot_with(&mut bytes, models)
-            .map_err(|err| format_diagnostic(&err))?;
+            .map_err(|err| crate::error::diagnostic(&err))?;
         if !info.blobs_not_carried.is_empty() && self.active_store().is_some() {
             return Err(format!(
                 "Error: the store does not hold the embedding model blob(s) {}: download without \
@@ -751,7 +757,7 @@ impl Session {
             .into());
         }
         graphersal::persist::read_snapshot_info(bytes.as_slice())
-            .map_err(|err| format_diagnostic(&err))?;
+            .map_err(|err| crate::error::diagnostic(&err))?;
         Ok((bytes, info.blobs_not_carried))
     }
 
@@ -761,14 +767,15 @@ impl Session {
     /// `open`/`closed` the existing data is validated first; on violations nothing changes and
     /// the error carries the report. Returns the graph info.
     pub fn set_schema(&mut self, json: &str, mode: Option<&str>) -> Result<Value, SessionError> {
-        let mut schema = GraphSchema::from_json(json).map_err(|err| format_diagnostic(&err))?;
+        let mut schema =
+            GraphSchema::from_json(json).map_err(|err| crate::error::diagnostic(&err))?;
         if let Some(name) = mode {
-            schema =
-                schema.with_mode(SchemaMode::parse(name).map_err(|err| format_diagnostic(&err))?);
+            schema = schema
+                .with_mode(SchemaMode::parse(name).map_err(|err| crate::error::diagnostic(&err))?);
         }
         self.graph
             .set_schema(schema)
-            .map_err(|err| format_diagnostic(&*err))?;
+            .map_err(|err| crate::error::diagnostic(&*err))?;
         self.info()
     }
 
@@ -822,22 +829,22 @@ impl Session {
 
     /// [`Self::patch_schema`] returning the new schema as canonical JSON text.
     pub fn patch_schema_text(&mut self, patch: &str) -> Result<String, SessionError> {
-        let patch = SchemaPatch::from_json(patch).map_err(|err| format_diagnostic(&err))?;
+        let patch = SchemaPatch::from_json(patch).map_err(|err| crate::error::diagnostic(&err))?;
         let schema = self
             .graph
             .patch_schema(&patch)
-            .map_err(|err| format_diagnostic(&*err))?;
+            .map_err(|err| crate::error::diagnostic(&*err))?;
         Ok(schema.to_json())
     }
 
     /// `validate_schema`: `{violations, diff, compatible}` of a proposed schema against the
     /// data; nothing is applied.
     pub fn validate_schema(&self, json: &str) -> Result<Value, SessionError> {
-        let schema = GraphSchema::from_json(json).map_err(|err| format_diagnostic(&err))?;
+        let schema = GraphSchema::from_json(json).map_err(|err| crate::error::diagnostic(&err))?;
         let validation = self
             .graph
             .validate_schema(&schema)
-            .map_err(|err| format_diagnostic(&*err))?;
+            .map_err(|err| crate::error::diagnostic(&*err))?;
         value_json(&validation.to_value())
     }
 
@@ -845,17 +852,17 @@ impl Session {
     /// total_labels}`, [`crate::views::schema_view_of`]) of the schema `json`, e.g. the
     /// editor's draft, with the graph's label counts. Nothing is stored or checked against data.
     pub fn schema_view_of(&self, json: &str) -> Result<Value, SessionError> {
-        let schema = GraphSchema::from_json(json).map_err(|err| format_diagnostic(&err))?;
+        let schema = GraphSchema::from_json(json).map_err(|err| crate::error::diagnostic(&err))?;
         Ok(self.graph.schema_view_of(schema)?)
     }
 
     /// `validate_schema_patch`: [`Self::validate_schema`] of the stored schema patched.
     pub fn validate_schema_patch(&self, patch: &str) -> Result<Value, SessionError> {
-        let patch = SchemaPatch::from_json(patch).map_err(|err| format_diagnostic(&err))?;
+        let patch = SchemaPatch::from_json(patch).map_err(|err| crate::error::diagnostic(&err))?;
         let validation = self
             .graph
             .validate_schema_patch(&patch)
-            .map_err(|err| format_diagnostic(&*err))?;
+            .map_err(|err| crate::error::diagnostic(&*err))?;
         value_json(&validation.to_value())
     }
 
@@ -872,11 +879,11 @@ impl Session {
 
     /// `diff_schema`: `{changes, compatible}` from the stored schema to a proposed one.
     pub fn diff_schema(&self, json: &str) -> Result<Value, SessionError> {
-        let schema = GraphSchema::from_json(json).map_err(|err| format_diagnostic(&err))?;
+        let schema = GraphSchema::from_json(json).map_err(|err| crate::error::diagnostic(&err))?;
         let diff = self
             .graph
             .diff_schema(&schema)
-            .map_err(|err| format_diagnostic(&*err))?;
+            .map_err(|err| crate::error::diagnostic(&*err))?;
         value_json(&diff.to_value())
     }
 
@@ -1081,7 +1088,6 @@ impl Session {
             let cancel = self.cancel_token();
             self.graph
                 .memory_report(&request.with_cancel(cancel))
-                .map_err(|err| graphersal::error::format_diagnostic(&*err))
                 .map_err(SessionError::from)
         });
         let answer = answer.and_then(|report| {
@@ -1091,7 +1097,7 @@ impl Session {
         });
         match answer {
             Ok(report) => json!({"ok": true, "report": report}),
-            Err(error) => json!({"ok": false, "error": error.to_string()}),
+            Err(error) => crate::problem::failure_of(&error),
         }
     }
 
@@ -1109,7 +1115,7 @@ impl Session {
         let summary = self
             .graph
             .schema_summary(&request.with_cancel(cancel))
-            .map_err(|err| format_diagnostic(&*err))?;
+            .map_err(|err| crate::error::diagnostic(&*err))?;
         Ok(summary.to_string())
     }
 
@@ -1352,7 +1358,10 @@ impl Session {
         // A short script may end before its first check: one cancelled while it waited for the
         // session must not run at all.
         if cancel.is_cancelled() {
-            let out = Outcome::failed("unknown", &error_of_diagnostic(CANCELLED_DIAGNOSTIC));
+            let out = Outcome::failed(
+                "unknown",
+                &error_of_diagnostic(CANCELLED_DIAGNOSTIC, ErrorCode::CANCELLED),
+            );
             return self.response_of_refused_run(out, web_time::Instant::now());
         }
         // The slot holds a plain token: a poisoned lock is used as it is (module docs of the
@@ -1429,8 +1438,9 @@ impl Session {
         let (seq_before, counts_before) = match before {
             Ok(before) => before,
             Err(err) => {
+                let code = err.code();
                 let diagnostic = format_diagnostic(&TraverserError::from(err));
-                let out = Outcome::failed("unknown", &error_of_diagnostic(&diagnostic));
+                let out = Outcome::failed("unknown", &error_of_diagnostic(&diagnostic, code));
                 return self.response_of_refused_run(out, started);
             }
         };
@@ -1448,8 +1458,9 @@ impl Session {
             match self.graph.begin_run() {
                 Ok(mark) => Some(mark),
                 Err(err) => {
+                    let code = err.code();
                     let diagnostic = format_diagnostic(&TraverserError::from(err));
-                    let out = Outcome::failed("unknown", &error_of_diagnostic(&diagnostic));
+                    let out = Outcome::failed("unknown", &error_of_diagnostic(&diagnostic, code));
                     return self.response_of_refused_run(out, started);
                 }
             }
@@ -1495,8 +1506,9 @@ impl Session {
                 // A failed commit rolled the unit back itself (`UnitNotHeld` of another thread
                 // has nothing to roll back).
                 changes = Changes::default();
+                let code = err.code();
                 let diagnostic = format_diagnostic(&TraverserError::from(err));
-                out = Outcome::failed(out.terminal, &error_of_diagnostic(&diagnostic));
+                out = Outcome::failed(out.terminal, &error_of_diagnostic(&diagnostic, code));
             } else if changes.data {
                 let delta = |after: usize, before: usize| after as i64 - before as i64;
                 match (self.graph.vertex_count(), self.graph.edge_count()) {
@@ -1545,14 +1557,18 @@ impl Session {
             Ok(info) => info,
             Err(err) => {
                 if read_error.is_none() {
-                    out = Outcome::failed(out.terminal, &error_of_diagnostic(&err.to_string()));
+                    out = Outcome::failed(
+                        out.terminal,
+                        &error_of_diagnostic(&err.to_string(), err.code()),
+                    );
                 }
                 Value::Null
             }
         };
         if let Some(err) = read_error {
+            let code = err.code();
             let diagnostic = format_diagnostic(&TraverserError::from(err));
-            out = Outcome::failed(out.terminal, &error_of_diagnostic(&diagnostic));
+            out = Outcome::failed(out.terminal, &error_of_diagnostic(&diagnostic, code));
         }
         let response = Response {
             ok: out.ok,
@@ -1630,7 +1646,7 @@ impl Session {
                     let diagnostic = format_diagnostic(&err);
                     return Outcome::failed(
                         hint.unwrap_or("value"),
-                        &error_of_diagnostic(&diagnostic),
+                        &error_of_diagnostic(&diagnostic, err.code()),
                     );
                 }
             };
@@ -1738,7 +1754,10 @@ impl Session {
             let rendered = match try_render_value(value, VisualizeFormat::Auto, render) {
                 Ok(rendered) => rendered,
                 Err(diagnostic) => {
-                    return Outcome::failed(terminal, &error_of_diagnostic(&diagnostic));
+                    return Outcome::failed(
+                        terminal,
+                        &error_of_diagnostic(&diagnostic, ErrorCode::OPERATION_FAILED),
+                    );
                 }
             };
             let notice = rendered.notice();
@@ -1790,7 +1809,7 @@ impl Session {
                     let diagnostic = format_diagnostic(&err);
                     return Outcome::failed(
                         hint.unwrap_or("value"),
-                        &error_of_diagnostic(&diagnostic),
+                        &error_of_diagnostic(&diagnostic, err.code()),
                     );
                 }
             }
@@ -1832,7 +1851,7 @@ impl Session {
         let mut buf = Vec::new();
         self.graph
             .export_graphml(&mut buf, true)
-            .map_err(|err| format_diagnostic(&err))?;
+            .map_err(|err| crate::error::diagnostic(&err))?;
         let text = String::from_utf8(buf).map_err(|err| err.to_string())?;
         let stored = self.graph.get_schema()?;
         let schema_json = stored.as_ref().map(GraphSchema::to_json_pretty);
@@ -1851,7 +1870,7 @@ impl Session {
         let mut buf = Vec::new();
         self.graph
             .export_graphson(&mut buf)
-            .map_err(|err| format_diagnostic(&err))?;
+            .map_err(|err| crate::error::diagnostic(&err))?;
         let text = String::from_utf8(buf).map_err(|err| err.to_string())?;
         let stored = self.graph.get_schema()?;
         let schema_json = stored.as_ref().map(GraphSchema::to_json_pretty);
@@ -1865,7 +1884,7 @@ impl Session {
         let preview = self
             .graph
             .reload_preview(graphson)
-            .map_err(|err| format_diagnostic(&err))?;
+            .map_err(|err| crate::error::diagnostic(&err))?;
         Ok(match preview {
             graphersal::io::ReloadPreview::Loads(loaded) => {
                 type_drift(&self.graph.inferred_schema()?, &loaded)
@@ -1911,10 +1930,10 @@ fn import_graphson_with_schema(
     graph
         .write()
         .set_schema(schema)
-        .map_err(|err| format_diagnostic(&err))?;
+        .map_err(|err| crate::error::diagnostic(&err))?;
     let report = graph
         .import_graphson_reader(text)
-        .map_err(|err| format_diagnostic(&err))?;
+        .map_err(|err| crate::error::diagnostic(&err))?;
     Ok((graph, report))
 }
 
@@ -2031,7 +2050,8 @@ fn execution_outcome(mut exec: ScriptExecution, render: &RenderOptions, offset: 
     let execution = match exec.to_json() {
         Ok(text) => text,
         Err(err) => {
-            let error = error_of_diagnostic(&err.to_string());
+            let error =
+                error_of_diagnostic(&err.to_string(), graphersal::script::error_code_of(&err));
             execution_json("[]", &error.to_string(), "null")
         }
     };
@@ -2044,7 +2064,10 @@ fn execution_outcome(mut exec: ScriptExecution, render: &RenderOptions, offset: 
             // The values that the execution reported as its results cannot be read back: the
             // run's answer is that error, never an empty result list.
             Err(err) => {
-                return Outcome::failed("execute", &error_of_diagnostic(&err.to_string()));
+                return Outcome::failed(
+                    "execute",
+                    &error_of_diagnostic(&err.to_string(), err.code()),
+                );
             }
         }
     } else {
@@ -2116,10 +2139,10 @@ fn import_with_schema(
     graph
         .write()
         .set_schema(schema)
-        .map_err(|err| format_diagnostic(&err))?;
+        .map_err(|err| crate::error::diagnostic(&err))?;
     graph
         .import_graphml_reader(text)
-        .map_err(|err| format_diagnostic(&err))?;
+        .map_err(|err| crate::error::diagnostic(&err))?;
     Ok(graph)
 }
 
@@ -2181,12 +2204,15 @@ fn script_timeout_diagnostic(limit: std::time::Duration, elapsed: std::time::Dur
     )
 }
 
-/// The error map of a script that failed outside an `execute()`: `{message, help?, diagnostic,
-/// position?}` (`position` 1-based, when Rhai knows it).
+/// The error map of a script that failed outside an `execute()`: `{message, code, help?,
+/// diagnostic, position?}` (`position` 1-based, when Rhai knows it; `code` the error's class,
+/// `graphersal::script::error_code_of`).
 pub(crate) fn script_error(err: &EvalAltResult, limits: &ScriptLimits) -> Value {
     let inner = err.unwrap_inner();
+    let mut code = graphersal::script::error_code_of(err);
     let diagnostic = if let Some(limit) = graphersal::script::resource_limit_from_rhai(err, limits)
     {
+        code = limit.code();
         format_diagnostic(&limit)
     } else {
         match inner {
@@ -2198,7 +2224,7 @@ pub(crate) fn script_error(err: &EvalAltResult, limits: &ScriptLimits) -> Value 
             _ => format!("Error: {inner}"),
         }
     };
-    let mut error = error_of_diagnostic(&diagnostic);
+    let mut error = error_of_diagnostic(&diagnostic, code);
     let position = err.position();
     if let (Some(line), Some(column)) = (position.line(), position.position()) {
         error["position"] = json!({"line": line, "column": column});
@@ -2207,8 +2233,9 @@ pub(crate) fn script_error(err: &EvalAltResult, limits: &ScriptLimits) -> Value 
 }
 
 /// Splits a rendered diagnostic (`Error: ...` lines, then `Help: ...` with continuation lines
-/// indented by six spaces) into `{message, help?, diagnostic}`.
-pub(crate) fn error_of_diagnostic(diagnostic: &str) -> Value {
+/// indented by six spaces) into `{message, code, help?, diagnostic}` (`code`: the error's class,
+/// the problem code of an HTTP answer).
+pub(crate) fn error_of_diagnostic(diagnostic: &str, code: ErrorCode) -> Value {
     let (head, help) = match diagnostic.find("\nHelp: ") {
         Some(idx) => {
             let help = diagnostic[idx + 1..]
@@ -2230,11 +2257,19 @@ pub(crate) fn error_of_diagnostic(diagnostic: &str) -> Value {
     let message = first_line(head.trim_start())
         .trim_start_matches("Error: ")
         .to_string();
-    let mut error = json!({"message": message, "diagnostic": diagnostic});
+    let mut error = json!({"message": message, "code": code.get(), "diagnostic": diagnostic});
     if let Some(help) = help {
         error["help"] = Value::String(help);
     }
     error
+}
+
+/// A Rhai string carrying an error `code` as its tag (`graphersal::script::error_code_of`
+/// reads it back): what the progress check returns to stop a run.
+fn coded_dynamic(text: &str, code: ErrorCode) -> Dynamic {
+    let mut value = Dynamic::from(text.to_string());
+    value.set_tag(i16::try_from(code.get()).unwrap_or_default().into());
+    value
 }
 
 /// The terminal a script ends with (`g.v().to_list()` -> `to_list`), from the text of its last

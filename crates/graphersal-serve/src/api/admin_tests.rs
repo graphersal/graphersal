@@ -119,7 +119,7 @@ fn the_run_administration_is_off_by_default() {
     let listed = list(&context, None);
     assert_eq!(listed.status(), 404);
     assert_eq!(
-        body_json(&listed)["error"],
+        body_json(&listed)["detail"],
         "the run administration is off: start the server with --admin-runs"
     );
     assert_eq!(kill(&context, 1).status(), 404);
@@ -203,7 +203,7 @@ fn the_token_is_checked() {
     let missing = list(&context, None);
     assert_eq!(missing.status(), 403);
     assert_eq!(
-        body_json(&missing)["error"],
+        body_json(&missing)["detail"],
         "the run administration needs its token: send the header X-Graphersal-Admin-Token"
     );
     let wrong = list(&context, Some("s3cre7"));

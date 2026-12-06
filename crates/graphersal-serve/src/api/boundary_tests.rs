@@ -120,14 +120,14 @@ fn the_api_routes_known_endpoints_and_refuses_the_rest() {
     let unknown = handle(&context, request(Method::Get, "/api/nowhere", b""));
     assert_eq!(unknown.status(), 404);
     assert_eq!(
-        body_json(&unknown)["error"],
+        body_json(&unknown)["detail"],
         "unknown endpoint /api/nowhere"
     );
 
     let wrong_method = handle(&context, request(Method::Delete, "/api/info", b""));
     assert_eq!(wrong_method.status(), 405);
     assert_eq!(
-        body_json(&wrong_method)["error"],
+        body_json(&wrong_method)["detail"],
         "method DELETE is not allowed on /api/info"
     );
     let static_post = handle(&context, request(Method::Post, "/index.html", b""));
@@ -144,7 +144,7 @@ fn the_api_routes_known_endpoints_and_refuses_the_rest() {
     let mcp = handle(&context, json_request("/mcp", b"{}"));
     assert_eq!(mcp.status(), 404);
     assert_eq!(
-        body_json(&mcp)["error"],
+        body_json(&mcp)["detail"],
         "the MCP endpoint is off: start the server with --mcp"
     );
 }
@@ -217,7 +217,7 @@ fn bodies_are_json_and_limited() {
     );
     assert_eq!(undeclared.status(), 413);
     assert_eq!(
-        body_json(&undeclared)["error"],
+        body_json(&undeclared)["detail"],
         format!("the body is larger than {MAX_BODY_BYTES} bytes")
     );
     // Malformed JSON, a body that is no object, a missing field: 400.
@@ -247,7 +247,7 @@ fn foreign_hosts_and_origins_are_refused() {
     );
     assert_eq!(rebinding.status(), 403);
     assert!(
-        body_json(&rebinding)["error"]
+        body_json(&rebinding)["detail"]
             .as_str()
             .unwrap()
             .starts_with("unknown Host: use http://127.0.0.1:8080/"),
@@ -260,7 +260,7 @@ fn foreign_hosts_and_origins_are_refused() {
     );
     assert_eq!(cross_site.status(), 403);
     assert_eq!(
-        body_json(&cross_site)["error"],
+        body_json(&cross_site)["detail"],
         "cross-origin request from http://evil.example refused"
     );
     let same_site = handle(
@@ -395,9 +395,10 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
         &layer,
         json_request("/api/layer/diff", br#"{"limit": 0}"#),
     ));
-    assert_eq!(bad["ok"], false, "{bad}");
+    assert_eq!(bad["status"], 400, "{bad}");
+    assert_eq!(bad["code"], 1000, "{bad}");
     assert!(
-        bad["error"]
+        bad["detail"]
             .as_str()
             .unwrap()
             .contains("limit must be a positive integer"),
@@ -406,7 +407,7 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
     let wrong_method = handle(&layer, request(Method::Get, "/api/layer/diff", b""));
     assert_eq!(wrong_method.status(), 405);
     assert_eq!(
-        body_json(&wrong_method)["error"],
+        body_json(&wrong_method)["detail"],
         "method GET is not allowed on /api/layer/diff"
     );
     let not_json = handle(
@@ -435,8 +436,10 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
 #[test]
 fn the_layer_reset_endpoint_discards_the_layers_changes() {
     let plain = context();
-    let refused = body_json(&handle(&plain, json_request("/api/layer/reset", b"{}")));
-    assert_eq!(refused["ok"], false, "{refused}");
+    let refused = handle(&plain, json_request("/api/layer/reset", b"{}"));
+    assert_eq!(refused.status(), 400);
+    let refused = body_json(&refused);
+    assert_eq!(refused["code"], 1000, "{refused}");
 
     let layer = layer_context();
     let written = handle(
@@ -729,7 +732,7 @@ fn the_hosts_hooks_add_fields_and_endpoints() {
     assert_eq!(body_json(&extra)["client"], "tab-x");
     let refused = handle(&context, request(Method::Post, "/api/extra", b""));
     assert_eq!(refused.status(), 405);
-    assert_eq!(body_json(&refused)["error"], "GET only");
+    assert_eq!(body_json(&refused)["detail"], "GET only");
     // An endpoint neither knows: 404.
     let unknown = handle(&context, request(Method::Get, "/api/other", b""));
     assert_eq!(unknown.status(), 404);
@@ -801,7 +804,7 @@ fn a_refusing_job_queue_answers_503_with_retry_after() {
     let busy = handle(&context, request(Method::Get, "/api/graph", b""));
     assert_eq!(busy.status(), 503);
     assert_eq!(header(&busy, "Retry-After"), Some("1"));
-    assert_eq!(body_json(&busy)["error"], "the queue is full");
+    assert_eq!(body_json(&busy)["detail"], "the queue is full");
     // The read-only serving mode: `serving` in `/api/info` (answered without the queue), and no
     // scheduled jobs.
     let info = handle(&context, request(Method::Get, "/api/info", b""));
@@ -862,4 +865,186 @@ fn the_mcp_endpoint_answers_through_the_boundary() {
     // `/api/info` names the endpoint, read-only.
     let info = handle(&context, request(Method::Get, "/api/info", b""));
     assert_eq!(body_json(&info)["mcp"]["readOnly"], true);
+}
+
+/// Every error answer is an RFC 9457 problem document (stage A of the API fix): media type
+/// `application/problem+json`, the code of the table with its title, status and `type` URI, a
+/// `detail`; one request per kind of failure the boundary answers.
+#[test]
+fn every_error_answer_is_a_problem_document() {
+    use graphersal_session::problem::{ProblemCode, codes};
+    let plain = context();
+    let allow_list = Context::builder(session_runner(), check())
+        .api_allow_list(
+            graphersal_session::queries::SavedQuerySelection::all(),
+            graphersal::auth::AccessPolicy::read_only(),
+        )
+        .build();
+    let huge = vec![b' '; crate::MAX_BODY_BYTES + 1];
+    let cases: Vec<(&Arc<Context>, Request<'_>, ProblemCode)> = vec![
+        (
+            &plain,
+            request(Method::Get, "/api/v1/nowhere", b""),
+            codes::UNKNOWN_ENDPOINT,
+        ),
+        (
+            &plain,
+            request(Method::Delete, "/api/v1/info", b""),
+            codes::METHOD_NOT_ALLOWED,
+        ),
+        (
+            &plain,
+            request(Method::Get, "/api/v1/graph-view", b""),
+            codes::ENDPOINT_MOVED,
+        ),
+        (
+            &plain,
+            request(Method::Post, "/api/v1/schema/set", b"{}"),
+            codes::UNSUPPORTED_MEDIA_TYPE,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/advise", b"{nope"),
+            codes::MALFORMED_JSON,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/advise", &huge),
+            codes::BODY_TOO_LARGE,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/gql", b"{}"),
+            codes::INVALID_REQUEST_BODY,
+        ),
+        (
+            &plain,
+            request(Method::Get, "/api/v1/element?kind=vertex", b""),
+            codes::INVALID_QUERY_PARAMETER,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/queries/define", b"{}"),
+            codes::INVALID_SAVED_QUERY,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/indexes/create", b"{}"),
+            codes::INVALID_DEFINITION,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/layer/reset", b"{}"),
+            codes::INVALID_REQUEST,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/store/checkpoint", b"{}"),
+            codes::NO_STORE,
+        ),
+        (
+            &plain,
+            request(Method::Get, "/api/v1/admin/runs", b""),
+            codes::FEATURE_OFF,
+        ),
+        (
+            &plain,
+            request(Method::Post, "/mcp", b"{}"),
+            codes::FEATURE_OFF,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/save", b"{}"),
+            codes::NOT_SAVEABLE,
+        ),
+        (
+            &plain,
+            request(Method::Get, "/no-such-file.js", b""),
+            codes::NOT_FOUND,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/cancel", b"{\"runId\": 7}"),
+            codes::INVALID_RUN_ID,
+        ),
+        (
+            &plain,
+            Request::new(Method::Get, "/api/v1/info", Cursor::new(&b""[..]))
+                .with_header("Host", "evil.example:8080"),
+            codes::HOST_REJECTED,
+        ),
+        (
+            &plain,
+            request(Method::Get, "/api/v1/info", b"").with_header("Origin", "http://evil.example"),
+            codes::ORIGIN_REJECTED,
+        ),
+        (
+            &allow_list,
+            request(Method::Get, "/api/v1/graph", b""),
+            codes::NOT_OFFERED,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/schema/set", b"{\"vertices\": 7}"),
+            codes::INVALID_SCHEMA_DOCUMENT,
+        ),
+        (
+            &plain,
+            {
+                let mut marked = json_request("/api/ui/element/create", b"{}");
+                marked.mark_read_only();
+                marked
+            },
+            codes::READ_ONLY_REQUEST,
+        ),
+    ];
+    for (context, request, code) in cases {
+        let what = format!("{} {}", request.method(), request.url());
+        let answer = handle(context, request);
+        let body = body_json(&answer);
+        assert_eq!(
+            header(&answer, "Content-Type"),
+            Some("application/problem+json"),
+            "{what}: {body}"
+        );
+        assert_eq!(body["code"], code.code(), "{what}: {body}");
+        assert_eq!(answer.status(), code.status(), "{what}: {body}");
+        assert_eq!(body["status"], code.status(), "{what}");
+        assert_eq!(body["title"], code.title(), "{what}");
+        assert_eq!(body["type"], code.type_uri(), "{what}");
+        assert_eq!(body["retryable"], code.retryable(), "{what}");
+        assert!(
+            body["detail"].as_str().is_some_and(|d| !d.is_empty()),
+            "{what}: {body}"
+        );
+        assert!(
+            ProblemCode::of(code.code()).is_some(),
+            "{what}: a code of the table"
+        );
+    }
+}
+
+/// Field errors of a refused definition are the problem's `details.errors` (the form a host
+/// imitates for its own forms, server hook H12).
+#[test]
+fn field_errors_are_details_errors() {
+    let answer = handle(
+        &context(),
+        json_request(
+            "/api/v1/queries/define",
+            br#"{"name": "", "body": "g.v()"}"#,
+        ),
+    );
+    assert_eq!(answer.status(), 400);
+    let body = body_json(&answer);
+    let errors = body["details"]["errors"]
+        .as_array()
+        .expect("details.errors");
+    assert!(!errors.is_empty(), "{body}");
+    assert!(
+        errors
+            .iter()
+            .all(|e| e["field"].is_string() && e["message"].is_string()),
+        "{body}"
+    );
 }

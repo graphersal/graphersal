@@ -756,7 +756,7 @@ where
         let storage = match boxed.downcast::<S>() {
             Ok(same) => *same,
             Err(boxed) => match boxed.downcast::<TraversalGraph>() {
-                Ok(graph) => (self.copy)(&graph).map_err(|err| format_diagnostic(&err))?,
+                Ok(graph) => (self.copy)(&graph).map_err(|err| crate::error::diagnostic(&err))?,
                 Err(_) => {
                     return Err("internal: a loaded graph of an unknown type"
                         .to_string()
@@ -771,7 +771,7 @@ where
         let Some(ops) = &self.persistent else {
             return Err(unsupported_text("packed snapshots (.gsnap)", self.storage_name()).into());
         };
-        let storage = (ops.read_snapshot)(reader).map_err(|err| format_diagnostic(&err))?;
+        let storage = (ops.read_snapshot)(reader).map_err(|err| crate::error::diagnostic(&err))?;
         Ok(Arc::new((self.wrap)(storage)))
     }
 

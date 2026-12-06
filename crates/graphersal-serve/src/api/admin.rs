@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use crate::context::Context;
 use crate::http::{HttpError, Request};
 use crate::runs::RunEntry;
+use graphersal_session::problem::codes;
 
 /// The header that carries the run administration's token.
 pub(crate) const TOKEN_HEADER: &str = "X-Graphersal-Admin-Token";
@@ -25,18 +26,18 @@ pub(crate) fn check(context: &Context, request: &Request) -> Result<(), HttpErro
     let admin = context
         .admin_runs
         .as_ref()
-        .ok_or_else(|| HttpError(404, OFF.to_string()))?;
+        .ok_or_else(|| HttpError::coded(codes::FEATURE_OFF, OFF.to_string()))?;
     let Some(token) = &admin.token else {
         return Ok(());
     };
     match request.header(TOKEN_HEADER) {
         Some(sent) if same_token(sent.trim().as_bytes(), token.as_bytes()) => Ok(()),
-        Some(_) => Err(HttpError(
-            403,
+        Some(_) => Err(HttpError::coded(
+            codes::ADMIN_TOKEN_INVALID,
             format!("the run administration refused the token in {TOKEN_HEADER}"),
         )),
-        None => Err(HttpError(
-            403,
+        None => Err(HttpError::coded(
+            codes::ADMIN_TOKEN_INVALID,
             format!("the run administration needs its token: send the header {TOKEN_HEADER}"),
         )),
     }
@@ -59,7 +60,7 @@ pub(crate) fn list(context: &Context) -> Result<Value, HttpError> {
     let runs: Vec<Value> = context
         .runs
         .list()
-        .map_err(|err| HttpError(500, err.to_string()))?
+        .map_err(|err| HttpError::coded(codes::INTERNAL_ERROR, err.to_string()))?
         .iter()
         .filter(|run| run.info().mount() == mount)
         .map(run_value)

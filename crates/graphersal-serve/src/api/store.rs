@@ -18,6 +18,7 @@ use super::{download, query_value, value};
 use crate::context::Context;
 use crate::http::{HttpError, Method, Request, Response};
 use graphersal::persist::{SINGLE_FILE_EXTENSION, Store, store_dir_at};
+use graphersal_session::problem::codes;
 use graphersal_session::store::{target_label, target_of};
 use graphersal_session::{ForkInto, Session, StoreError};
 use serde_json::{Value, json};
@@ -62,7 +63,10 @@ pub(crate) fn route(
             let commit = match query_value(query, "commit") {
                 None => None,
                 Some(raw) => Some(raw.parse::<u64>().map_err(|_| {
-                    HttpError::bad_request("commit must be a commit sequence number")
+                    HttpError::coded(
+                        codes::INVALID_QUERY_PARAMETER,
+                        "commit must be a commit sequence number",
+                    )
                 })?),
             };
             let models = model_copy_of(query)?;
@@ -110,7 +114,12 @@ pub(crate) fn route(
             own_store(context)?;
             let id = query_value(query, "id")
                 .and_then(|id| percent_decode_component(&id))
-                .ok_or_else(|| HttpError::bad_request("expected ?id=<attic entry id>"))?;
+                .ok_or_else(|| {
+                    HttpError::coded(
+                        codes::INVALID_QUERY_PARAMETER,
+                        "expected ?id=<attic entry id>",
+                    )
+                })?;
             let offset = query_number(query, "offset", "offset")?.unwrap_or(0);
             let limit = query_number(query, "limit", "limit")?;
             value(session_call(context, move |s| {
@@ -192,18 +201,9 @@ pub(crate) fn route(
                 .or_else(|| body.get("drop_marks"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            // Marks that would become unreachable without `dropMarks`: 409 with their list
-            // (`{"error", "marksUnreachable"}`), nothing changed.
-            match context.call(move |s| s.store_compact(drop_marks))? {
-                Ok(answer) => value(answer),
-                Err(err) => match err.data {
-                    Some(Value::Object(mut fields)) => {
-                        fields.insert("error".into(), Value::String(err.message));
-                        Ok(Response::json(err.status, &Value::Object(fields)))
-                    }
-                    _ => Err(http(err)),
-                },
-            }
+            // Marks that would become unreachable without `dropMarks`: 409 (`state_conflict`)
+            // with their list as the problem's `details.marksUnreachable`, nothing changed.
+            value(session_call(context, move |s| s.store_compact(drop_marks))?)
         }
         (
             _,
@@ -225,11 +225,14 @@ pub(crate) fn route(
             | "store/backup"
             | "store/compaction"
             | "store/compact",
-        ) => Err(HttpError(
-            405,
+        ) => Err(HttpError::coded(
+            codes::METHOD_NOT_ALLOWED,
             format!("method {method} is not allowed on /api/{endpoint}"),
         )),
-        _ => Err(HttpError(404, format!("unknown endpoint /api/{endpoint}"))),
+        _ => Err(HttpError::coded(
+            codes::UNKNOWN_ENDPOINT,
+            format!("unknown endpoint /api/{endpoint}"),
+        )),
     }
 }
 
@@ -253,7 +256,7 @@ fn requested_dir(
 }
 
 fn http(err: StoreError) -> HttpError {
-    HttpError(err.status, err.message)
+    HttpError::from(graphersal_session::problem::Problem::from(err))
 }
 
 /// Runs a session store operation on the session thread; its failure is an HTTP error.
@@ -267,9 +270,8 @@ fn session_call<T: Send + 'static>(
 /// The store of the server, or 409.
 fn own_store(context: &Context) -> Result<Arc<Store>, HttpError> {
     context.store.clone().ok_or_else(|| {
-        HttpError(
-            409,
-            "the server does not run on a Store (start it with --graph <dir> or --graph <file>.gstore)".into(),
+        HttpError::coded(codes::NO_STORE,
+            "the server does not run on a Store (start it with --graph <dir> or --graph <file>.gstore)",
         )
     })
 }
@@ -279,7 +281,7 @@ fn store_path(store: &Store) -> Result<&Path, HttpError> {
     store
         .dir()
         .local_path()
-        .ok_or_else(|| HttpError(409, "the store is not a directory".into()))
+        .ok_or_else(|| HttpError::coded(codes::STATE_CONFLICT, "the store is not a directory"))
 }
 
 fn body_text(body: &Value, key: &str) -> String {
@@ -301,10 +303,12 @@ fn body_id(request: &mut Request) -> Result<String, HttpError> {
 fn query_number(query: &str, key: &str, what: &str) -> Result<Option<usize>, HttpError> {
     match query_value(query, key) {
         None => Ok(None),
-        Some(raw) => raw
-            .parse()
-            .map(Some)
-            .map_err(|_| HttpError::bad_request(format!("{what} must be a number"))),
+        Some(raw) => raw.parse().map(Some).map_err(|_| {
+            HttpError::coded(
+                codes::INVALID_QUERY_PARAMETER,
+                format!("{what} must be a number"),
+            )
+        }),
     }
 }
 
@@ -333,8 +337,8 @@ fn is_single_file(store: &Store) -> Result<bool, HttpError> {
         .space_usage()
         .map(|usage| usage.is_some())
         .map_err(|err| {
-            HttpError(
-                500,
+            HttpError::coded(
+                codes::INTERNAL_ERROR,
                 format!("could not read the store's space usage: {err}"),
             )
         })
@@ -381,8 +385,8 @@ fn fork_dir_in(
     if !requested.is_empty() {
         let path = requested_dir(root, &parent, &requested)?;
         if path.exists() {
-            return Err(HttpError(
-                409,
+            return Err(HttpError::coded(
+                codes::STATE_CONFLICT,
                 format!(
                     "'{}' exists already: a fork needs a new directory",
                     path.display()
@@ -392,8 +396,8 @@ fn fork_dir_in(
         match path.parent() {
             Some(up) if up.is_dir() => {}
             _ => {
-                return Err(HttpError(
-                    422,
+                return Err(HttpError::coded(
+                    codes::OPERATION_FAILED,
                     format!(
                         "the parent directory of '{}' does not exist",
                         path.display()
@@ -426,8 +430,8 @@ fn fork_dir_in(
             return Ok(candidate);
         }
     }
-    Err(HttpError(
-        409,
+    Err(HttpError::coded(
+        codes::STATE_CONFLICT,
         format!("no free directory name like '{base}' next to the store: give one"),
     ))
 }
@@ -448,16 +452,16 @@ fn backup_dir_in(
     if !requested.is_empty() {
         let path = requested_dir(root, &parent, &requested)?;
         if path == store_dir {
-            return Err(HttpError(
-                409,
-                "a backup needs another directory than the store's".into(),
+            return Err(HttpError::coded(
+                codes::STATE_CONFLICT,
+                "a backup needs another directory than the store's",
             ));
         }
         match path.parent() {
             Some(up) if up.is_dir() => {}
             _ => {
-                return Err(HttpError(
-                    422,
+                return Err(HttpError::coded(
+                    codes::OPERATION_FAILED,
                     format!(
                         "the parent directory of '{}' does not exist",
                         path.display()
@@ -491,7 +495,8 @@ pub(crate) fn model_copy_of(query: &str) -> Result<graphersal::persist::ModelCop
     match query_value(query, "models").as_deref() {
         None | Some("with") => Ok(graphersal::persist::ModelCopy::Include),
         Some("without") => Ok(graphersal::persist::ModelCopy::Exclude),
-        Some(_) => Err(HttpError::bad_request(
+        Some(_) => Err(HttpError::coded(
+            codes::INVALID_QUERY_PARAMETER,
             "models must be \"with\" or \"without\"",
         )),
     }
@@ -570,13 +575,13 @@ mod tests {
         assert_eq!(
             fork_dir(&store, false, &json!({"dir": "data-fork-commit-3"}), "x")
                 .err()
-                .map(|e| e.0),
+                .map(|e| e.status()),
             Some(409)
         );
         assert_eq!(
             fork_dir(&store, false, &json!({"dir": "missing/deeper"}), "x")
                 .err()
-                .map(|e| e.0),
+                .map(|e| e.status()),
             Some(422)
         );
         // A single-file store forks into a .gstore file next to it.

@@ -77,7 +77,8 @@ export function loginTarget(response, body, location) {
   if (!response || response.status !== 401) return null;
   if (!location || typeof location.href !== 'string') return null;
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
-  const login = body.login;
+  // A problem document carries it in `details` (RFC 9457 extensions), an older host at the top.
+  const login = typeof body.login === 'string' ? body.login : body.details && body.details.login;
   if (typeof login !== 'string' || !login.startsWith('/') || login.startsWith('//')) return null;
   if (/[\\\s\u0000-\u001f\u007f]/.test(login)) return null;
   let url;
@@ -113,6 +114,36 @@ export function loginRedirect(response, body, location = globalThis.location) {
   if (target === null || typeof location.assign !== 'function') return null;
   location.assign(target);
   return target;
+}
+
+/**
+ * Whether `body` is a problem document of the HTTP API (RFC 9457, `application/problem+json`):
+ * an object with a numeric `code` and a `detail`.
+ */
+export function isProblem(body) {
+  return !!body && typeof body === 'object' && !Array.isArray(body)
+    && typeof body.code === 'number' && typeof body.detail === 'string';
+}
+
+/**
+ * The text of a failed answer: a problem's `detail` and its `help` on the next line; the
+ * `error` of another host's JSON (a host's own `{error}` answer); else null.
+ */
+export function errorText(body) {
+  if (isProblem(body)) return body.help ? `${body.detail}\n${body.help}` : body.detail;
+  if (body && typeof body === 'object' && typeof body.error === 'string') return body.error;
+  return null;
+}
+
+/**
+ * The in-band failure answer (`{ok: false, error, errors?, code}`) of a problem document, the form
+ * the WebAssembly engine answers for the same call.
+ */
+export function inBandOf(problem) {
+  const answer = { ok: false, error: errorText(problem), code: problem.code };
+  const errors = problem.details && problem.details.errors;
+  if (Array.isArray(errors)) answer.errors = errors;
+  return answer;
 }
 
 /** A body text as JSON, or null when it is none. */
@@ -356,13 +387,29 @@ export class HttpEngine extends Engine {
       throw new Error(`The dev server sent no JSON (HTTP ${r.status})`);
     }
     if (!r.ok) {
-      const err = new Error((data && data.error) || `HTTP ${r.status}`);
+      const err = new Error(errorText(data) || `HTTP ${r.status}`);
       err.status = r.status;
+      if (isProblem(data)) err.problem = data;
       // A host's login page: the page goes there; the call still rejects.
       this.loginRedirect(r, data);
       throw err;
     }
     return data;
+  }
+
+  /**
+   * One request of an endpoint whose WebAssembly twin answers its failures in-band (`{ok:
+   * false, error | errors}`): the server answers them as problem documents with their status,
+   * resolved here to that in-band form (`errors` from the problem's `details.errors`, `code`
+   * kept), so the panels read both engines alike. Other failures reject like `request`.
+   */
+  async requestInBand(method, path, body, own = {}) {
+    try {
+      return await this.request(method, path, body, own);
+    } catch (err) {
+      if (!err || !err.problem || err.status === 401) throw err;
+      return inBandOf(err.problem);
+    }
   }
 
   async info() {
@@ -483,7 +530,7 @@ export class HttpEngine extends Engine {
     if (!r.ok) {
       const body = jsonOrNull(await r.text().catch(() => ''));
       this.loginRedirect(r, body);
-      const err = new Error((body && body.error) || `HTTP ${r.status}`);
+      const err = new Error(errorText(body) || `HTTP ${r.status}`);
       err.status = r.status;
       throw err;
     }
@@ -652,7 +699,7 @@ export class HttpEngine extends Engine {
   }
 
   async defineQuery(spec) {
-    return this.request('POST', 'queries/define', JSON.stringify(spec));
+    return this.requestInBand('POST', 'queries/define', JSON.stringify(spec));
   }
 
   async dropQuery(name) {
@@ -715,7 +762,7 @@ export class HttpEngine extends Engine {
   }
 
   async defineCompression(spec) {
-    return this.request('POST', 'compression/define', JSON.stringify(spec));
+    return this.requestInBand('POST', 'compression/define', JSON.stringify(spec));
   }
 
   async dropCompression(name) {
@@ -732,7 +779,7 @@ export class HttpEngine extends Engine {
 
   // Read-only: an estimate changes nothing and commits nothing.
   async estimateCompression(spec) {
-    return this.request('POST', 'compression/estimate', JSON.stringify(spec));
+    return this.requestInBand('POST', 'compression/estimate', JSON.stringify(spec));
   }
 
   // Property indexes (`/api/indexes*`): a create or drop is a commit and shows in the change
@@ -743,7 +790,7 @@ export class HttpEngine extends Engine {
   }
 
   async createIndex(spec) {
-    return this.request('POST', 'indexes/create', JSON.stringify(spec));
+    return this.requestInBand('POST', 'indexes/create', JSON.stringify(spec));
   }
 
   async dropIndex(name) {
@@ -757,7 +804,7 @@ export class HttpEngine extends Engine {
   }
 
   async defineJob(spec) {
-    return this.request('POST', 'jobs/define', JSON.stringify(spec));
+    return this.requestInBand('POST', 'jobs/define', JSON.stringify(spec));
   }
 
   async dropJob(name) {
@@ -784,7 +831,7 @@ export class HttpEngine extends Engine {
   // applying a recommendation is a commit and shows in the change feed.
 
   async memoryReport(spec) {
-    return this.request('POST', 'memory/report', JSON.stringify(spec || {}));
+    return this.requestInBand('POST', 'memory/report', JSON.stringify(spec || {}));
   }
 
   async workloadReport(history) {
@@ -793,16 +840,16 @@ export class HttpEngine extends Engine {
 
   /** A layer's diff (`POST /api/layer/diff`; the layer comes from the server's --layer flags). */
   async layerDiff(spec) {
-    return this.request('POST', 'layer/diff', JSON.stringify(spec || {}));
+    return this.requestInBand('POST', 'layer/diff', JSON.stringify(spec || {}));
   }
 
   /** Discards every change of the served layer (`POST /api/layer/reset`, one commit). */
   async resetLayer() {
-    return this.request('POST', 'layer/reset', '{}');
+    return this.requestInBand('POST', 'layer/reset', '{}');
   }
 
   async advise(spec) {
-    return this.request('POST', 'advise', JSON.stringify(spec || {}));
+    return this.requestInBand('POST', 'advise', JSON.stringify(spec || {}));
   }
 
   // The System journal panel (`GET /api/journal`, the request keys as query parameters).
@@ -817,19 +864,19 @@ export class HttpEngine extends Engine {
   }
 
   async dismissRecommendation(id, days) {
-    return this.request('POST', 'advise/dismiss', JSON.stringify(days == null ? { id } : { id, days }));
+    return this.requestInBand('POST', 'advise/dismiss', JSON.stringify(days == null ? { id } : { id, days }));
   }
 
   async restoreRecommendation(id) {
-    return this.request('POST', 'advise/restore', JSON.stringify({ id }));
+    return this.requestInBand('POST', 'advise/restore', JSON.stringify({ id }));
   }
 
   async applyRecommendation(id, spec) {
-    return this.request('POST', 'advise/apply', JSON.stringify({ id, spec: spec || {} }));
+    return this.requestInBand('POST', 'advise/apply', JSON.stringify({ id, spec: spec || {} }));
   }
 
   async applyRecommendations(ids, spec) {
-    return this.request('POST', 'advise/apply', JSON.stringify({ ids: ids || [], spec: spec || {} }));
+    return this.requestInBand('POST', 'advise/apply', JSON.stringify({ ids: ids || [], spec: spec || {} }));
   }
 
   async listSampleGraphs() {

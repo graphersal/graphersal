@@ -858,8 +858,8 @@ impl Hooks for CliHooks {
         #[cfg(not(feature = "ai"))]
         {
             let _ = (context, request, query, client);
-            Some(Err(HttpError::new(
-                404,
+            Some(Err(HttpError::coded(
+                graphersal_serve::codes::FEATURE_OFF,
                 "the AI Chat is not available: this graphersal was built without the `ai` feature",
             )))
         }
@@ -1022,14 +1022,13 @@ fn accept(server: &Server, serving: &Arc<Serving>) {
                 .lifecycle
                 .probe(&method, request.url())
                 .unwrap_or_else(|| {
-                    Answer::json(
-                        503,
-                        &json!({ "error": format!(
-                        "the server is busy: it handles {max} requests at once \
-                         (--max-connections); retry in a moment"
-                    ) }),
-                    )
-                    .with_header("Retry-After", "1")
+                    Answer::problem(&graphersal_serve::Problem::new(
+                        graphersal_serve::codes::TOO_MANY_CONNECTIONS,
+                        format!(
+                            "the server is busy: it handles {max} requests at once \
+                             (--max-connections); retry in a moment"
+                        ),
+                    ))
                 });
             let _ = request.respond(tiny_answer(response));
             continue;

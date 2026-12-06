@@ -1156,8 +1156,11 @@ part (`/api/v1/...`) follows the [Compatibility Policy](../compatibility.md#http
 any release; a removal or other breaking change only in a minor release, after its deprecation
 window, never in a patch release. The UI-internal part (`/api/ui/...`) is EXPERIMENTAL and
 promises nothing.
-Answers are JSON; errors are `{"error": "..."}` with a 4xx status (422 for a failing schema
-operation).
+Answers are JSON. Every error answer is an RFC 9457 problem document
+(`application/problem+json`: `type`, `title`, `status`, `detail`, `code`, `retryable`, and
+`help`, `details`, `instance` where known) whose numeric `code` fixes its HTTP status; a `503`
+also carries `Retry-After`. The codes, their titles and statuses are listed in
+[HTTP API Errors](../http/errors.md).
 
 ### Versions, files and deprecation
 
@@ -1292,7 +1295,7 @@ workspace (which reads the whole graph) is shown as an error.
 | `POST /api/v1/store/verify` | `verifyStore()`: `{verify: {ok, problems, notes, snapshotsChecked, segmentsChecked, recordsChecked}}` |
 | `POST /api/v1/store/backup` `{dir, full, from_memory}` | `backupStore(body)`: a backup into `dir` (default `<store>-backup` next to the store; a relative path is next to it; an existing backup of the store takes an increment): `{backup: {dir, incremental, fromMemory, commitSeq, bytesText, warnings, restore}, store}`; 422 with the report on damage (nothing kept; the store's damage policy applies) and for a refused backup; `from_memory` only after damage was found |
 | `GET /api/v1/store/compaction` | `compactionAdvice()`: `{compaction: {recommended, reason, decidedBy, compactable, totalBytes, liveBytes, garbageBytes, pruneBytes, pruneFirst, reclaimableBytes, spaceNeeded, freeSpace, policy, ...}}` (also in `GET /api/v1/store` as `compaction`, with `kind` and `space`) |
-| `POST /api/v1/store/compact` | `compactStore({dropMarks})`, optional body `{"dropMarks": true}` (an empty body is `{}`): `{compact: {keptFrom, snapshotsRemoved, segmentsRemoved, marksUnreachable, compacted, bytesBefore, bytesAfter, bytesFreed}, compaction}`; 409 in a read-only view; 409 `{"error", "marksUnreachable": [...]}` with nothing changed when the prune would make marks unreachable and `dropMarks` is not `true` (the playground sends it after the user confirmed) |
+| `POST /api/v1/store/compact` | `compactStore({dropMarks})`, optional body `{"dropMarks": true}` (an empty body is `{}`): `{compact: {keptFrom, snapshotsRemoved, segmentsRemoved, marksUnreachable, compacted, bytesBefore, bytesAfter, bytesFreed}, compaction}`; 409 in a read-only view; 409 (code `7000`) with `details.marksUnreachable: [...]` and nothing changed when the prune would make marks unreachable and `dropMarks` is not `true` (the playground sends it after the user confirmed) |
 | `POST /api/v1/store/attic/restore`, `/fork` (`{id, dir}`), `/remove` (`{id}`) | `atticRestore(id)`, `atticFork(id, dir)`, `atticRemove(id)` |
 | `GET /api/v1/queries?folder=` | `listQueries(folder)`: the saved queries `[{name, folder, description, params, status, error?, writes, effects, denied_writes}]` (an effect `{action, element, label, text}`) |
 | `GET /api/v1/queries/get?name=` | `getQuery(name)`: one with its `body`, `dialect`, `meta`; `null` when there is none |
