@@ -481,14 +481,16 @@ impl IOError {
             | IOError::UnsupportedGraphSON { .. }
             | IOError::InputTooLarge { .. }
             | IOError::UnsupportedFormat { .. }
-            | IOError::JsonParse(_)
-            | IOError::Snapshot { .. }
             | IOError::MissingAttribute { .. }
             | IOError::InvalidAttributeValue { .. }
             | IOError::NonFiniteFloat { .. }
             | IOError::AmbiguousContainerImport { .. }
             | IOError::InvalidJsonValue { .. }
             | IOError::DanglingEdges { .. } => ErrorCode::FILE_ERROR,
+            #[cfg(feature = "serde")]
+            IOError::JsonParse(_) => ErrorCode::FILE_ERROR,
+            #[cfg(feature = "persist")]
+            IOError::Snapshot { .. } => ErrorCode::FILE_ERROR,
         }
     }
 }
