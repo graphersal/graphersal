@@ -828,13 +828,30 @@ fn allow_list_refusal(method: &Method, path: &str) -> String {
     )
 }
 
+/// The JSON body of a public query endpoint (`POST /api/v1/query`, `/gql`, `/gremlin`): like
+/// [`Request::json_body`], and an integer literal beyond the `i64` range anywhere in it is a 400
+/// (`graphersal_session::queries::check_integer_literals`): the typed value encoding never turns
+/// an integer into a float, which a JSON parser without arbitrary precision would do.
+fn query_body(request: &mut Request) -> Result<Value, HttpError> {
+    let text = request.text_body()?;
+    graphersal_session::queries::check_integer_literals(&text)
+        .map_err(|err| HttpError::coded(codes::INVALID_PARAMETER, err.to_string()))?;
+    let body: Value = serde_json::from_str(&text).map_err(|err| {
+        HttpError::coded(codes::MALFORMED_JSON, format!("malformed JSON body: {err}"))
+    })?;
+    if !body.is_object() {
+        return Err(HttpError::bad_request("the body must be a JSON object"));
+    }
+    Ok(body)
+}
+
 /// `POST /api/query` `{name, params?, runId?}`: one run of the saved query `name` with the
 /// named arguments `params` (an object; absent or `null`: none), answered `{ok, results |
 /// error, mutated, changes}` (`Session::run_saved_query`). In allow-list mode only a selected
 /// saved query runs (anything else is `403`), under the context's policy; otherwise any saved
 /// query, under the playground's authorizer. No parameter is bound by the server.
 fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Response, HttpError> {
-    let body = request.json_body()?;
+    let body = query_body(request)?;
     let name = body
         .get("name")
         .and_then(Value::as_str)
@@ -939,7 +956,7 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
 /// the playground's GQL tabs and the MCP `gql` tool run it: same units, presets, typing of the
 /// parameters), without parsing any Rhai text, and the answer is written once, rows included.
 fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, HttpError> {
-    let body = request.json_body()?;
+    let body = query_body(request)?;
     let query = body
         .get("query")
         .and_then(Value::as_str)
@@ -1014,7 +1031,7 @@ fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, Ht
 /// in allow-list mode (`ALLOW_LISTED`); a run of kind `query` in the run registry, named by the
 /// text itself (the parameters are not part of it).
 fn run_gremlin(context: &Arc<Context>, request: &mut Request) -> Result<Response, HttpError> {
-    let body = request.json_body()?;
+    let body = query_body(request)?;
     let query = body
         .get("query")
         .and_then(Value::as_str)

@@ -106,7 +106,7 @@ fn same_gql(
     let mut before = setup();
     let mut after = setup();
     let old = gql_via_call_text(&mut before, query, &params, options, authorizer(), &cancel);
-    let new = after.run_gql(query, &params, options, authorizer(), &cancel);
+    let new = untyped_answer(after.run_gql(query, &params, options, authorizer(), &cancel));
     assert_eq!(
         normalized(old.clone()),
         normalized(new.clone()),
@@ -131,7 +131,6 @@ fn every_json_parameter_type_is_typed_as_the_call_text_types_it() {
         json!(-7),
         json!(i64::MAX),
         json!(i64::MIN + 1),
-        json!(u64::MAX),
         json!(2.5),
         json!(-0.0),
         json!(2.0),
@@ -159,6 +158,22 @@ fn every_json_parameter_type_is_typed_as_the_call_text_types_it() {
         );
         assert_eq!(answer["ok"], true, "{value}: {answer}");
     }
+    // An integer beyond the int64 range is refused (typed encoding: never turned into a float;
+    // the call text made it a float).
+    let refused = modern().run_gql(
+        "RETURN $x AS x",
+        &json!({ "x": u64::MAX }),
+        &RunOptions::default(),
+        playground(),
+        &CancelToken::new(),
+    );
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("outside the int64 range")),
+        "{refused}"
+    );
     // Several parameters, unused ones, none.
     same_gql(
         &modern,
@@ -480,7 +495,8 @@ fn a_cancelled_call_runs_nothing_like_the_call_text() {
         playground(),
         &cancelled,
     );
-    let new = after.run_gql(query, &json!(null), &options, playground(), &cancelled);
+    let new =
+        untyped_answer(after.run_gql(query, &json!(null), &options, playground(), &cancelled));
     assert_eq!(normalized(old), normalized(new.clone()));
     assert_eq!(new["ok"], false, "{new}");
     assert_eq!(graph_state(&mut before), graph_state(&mut after));
@@ -607,7 +623,7 @@ fn same_query(
     let mut before = setup();
     let mut after = setup();
     let old = query_via_call_text(&mut before, name, &params, authorizer(), &cancel);
-    let new = after.run_saved_query(name, &params, authorizer(), &cancel);
+    let new = untyped_answer(after.run_saved_query(name, &params, authorizer(), &cancel));
     assert_eq!(
         normalized(old.clone()),
         normalized(new.clone()),

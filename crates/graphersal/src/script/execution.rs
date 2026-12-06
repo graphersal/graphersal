@@ -250,23 +250,39 @@ impl ScriptExecution {
     /// them (`graphersal-session`'s HTTP client path). A failed execution writes `[]`. Fails
     /// when a graph value among the results cannot be listed (then `out` holds a partial array).
     pub fn write_results_json(&self, out: &mut String) -> crate::error::TraverserResult<()> {
-        use crate::value::physical::{lower, write_json_typed};
-        let failed = |err: crate::value::physical::PhysicalError| {
-            Box::new(TraverserError::QueryExecution {
-                query: String::new(),
-                reason: format!("the results cannot be written as JSON: {err}"),
-            })
-        };
+        self.write_results_json_with(out, super::ValueEncoding::Plain)
+    }
+
+    /// [`Self::write_results_json`] in the value encoding `encoding`: `Plain` is exactly
+    /// [`Self::write_results_json`], `Typed` the typed API encoding
+    /// ([`ValueEncoding`](super::ValueEncoding)): a vertex `g:Vertex`, an edge `g:Edge`, a path
+    /// `g:Path` with its step labels, a graph value `graphersal:Graph` (`{vertices, edges}`), a
+    /// uuid `g:UUID`, ... (the answers of the public query endpoints of `graphersal-session`).
+    pub fn write_results_json_with(
+        &self,
+        out: &mut String,
+        encoding: super::ValueEncoding,
+    ) -> crate::error::TraverserResult<()> {
+        use crate::value::physical::{GRAPH_TAG, write_tag_start};
         out.push('[');
         for (index, item) in self.items.iter().enumerate() {
             if index > 0 {
                 out.push(',');
             }
             match item {
-                ListItem::Value(value) => write_json_typed(&lower(value), out).map_err(failed)?,
+                ListItem::Value(value) => super::write_value_json(value, encoding, out)?,
                 ListItem::Graph(graph) => {
                     let listing = crate::graph::subgraph::graph_to_property(graph)?;
-                    write_json_typed(&lower(&listing), out).map_err(failed)?;
+                    match encoding {
+                        super::ValueEncoding::Plain => {
+                            super::write_value_json(&listing, encoding, out)?;
+                        }
+                        super::ValueEncoding::Typed => {
+                            write_tag_start(GRAPH_TAG, out);
+                            super::write_value_json(&listing, encoding, out)?;
+                            out.push('}');
+                        }
+                    }
                 }
             }
         }

@@ -308,7 +308,7 @@ fn same(name: &str, params: Value, authorizer: &dyn Fn() -> Arc<dyn Authorizer>)
     let mut before = with_queries();
     let mut after = with_queries();
     let old = via_call_text(&mut before, name, &params, authorizer(), &cancel);
-    let new = after.run_saved_query(name, &params, authorizer(), &cancel);
+    let new = untyped_answer(after.run_saved_query(name, &params, authorizer(), &cancel));
     assert_eq!(
         normalized(old.clone()),
         normalized(new.clone()),
@@ -374,7 +374,6 @@ fn typed_arguments_of_every_json_type_answer_like_the_call_text() {
         json!(-17),
         json!(i64::MAX),
         json!(i64::MIN),
-        json!(u64::MAX),
         json!(2.5),
         json!(-0.0),
         json!(1e300),
@@ -404,6 +403,21 @@ fn typed_arguments_of_every_json_type_answer_like_the_call_text() {
         for value in &values {
             same(name, json!({ "x": value }), &playground);
         }
+        // An integer beyond the int64 range is refused (typed encoding: never turned into a
+        // float; the call text made it a float).
+        let refused = with_queries().run_saved_query(
+            name,
+            &json!({ "x": u64::MAX }),
+            playground(),
+            &CancelToken::new(),
+        );
+        assert_eq!(refused["ok"], false, "{name}: {refused}");
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("outside the int64 range")),
+            "{name}: {refused}"
+        );
     }
     // Every date and time format: its text is coerced to the temporal value the body gets.
     for (format, text) in DATE_FORMATS {
@@ -514,7 +528,12 @@ fn a_cancelled_call_runs_nothing_like_the_call_text() {
         playground(),
         &cancel,
     );
-    let new = after.run_saved_query("add_person", &json!({"name": "x"}), playground(), &cancel);
+    let new = untyped_answer(after.run_saved_query(
+        "add_person",
+        &json!({"name": "x"}),
+        playground(),
+        &cancel,
+    ));
     assert_eq!(normalized(old), normalized(new.clone()));
     assert_eq!(new["ok"], false, "{new}");
     assert_eq!(after.graph.vertex_count().expect("count"), 6);
@@ -600,7 +619,7 @@ fn a_long_mixed_sequence_of_calls_answers_like_the_call_text() {
     for round in 0..3 {
         for (name, params) in &calls {
             let old = via_call_text(&mut before, name, params, playground(), &cancel);
-            let new = after.run_saved_query(name, params, playground(), &cancel);
+            let new = untyped_answer(after.run_saved_query(name, params, playground(), &cancel));
             assert_eq!(
                 normalized(old.clone()),
                 normalized(new.clone()),
