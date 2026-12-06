@@ -68,7 +68,7 @@ fn wait_for_runs(runs: &Runs, n: usize) {
 /// The number of vertices the graph holds now.
 fn vertex_count(context: &Arc<Context>) -> i64 {
     let body = json!({ "script": "g.v().count().next()" }).to_string();
-    let answer = body_json(&handle(context, post("/api/v1/execute", body.as_bytes())));
+    let answer = body_json(&handle(context, post("/api/ui/execute", body.as_bytes())));
     answer["execution"]["results"][0]
         .as_i64()
         .unwrap_or_else(|| panic!("a count: {answer}"))
@@ -89,7 +89,7 @@ fn spawn_script(
             body["runId"] = json!(id);
         }
         let body = body.to_string();
-        let mut request = post("/api/v1/execute", body.as_bytes());
+        let mut request = post("/api/ui/execute", body.as_bytes());
         if let Some(client) = client {
             request = request.with_header("X-Graphersal-Client", client);
         }
@@ -114,7 +114,7 @@ fn a_malformed_client_header_is_a_400() {
     ] {
         let answer = handle(
             &context,
-            post("/api/v1/execute", br#"{"script": "1"}"#).with_header("X-Graphersal-Client", bad),
+            post("/api/ui/execute", br#"{"script": "1"}"#).with_header("X-Graphersal-Client", bad),
         );
         assert_eq!(answer.status(), 400, "{bad:?}");
         assert_eq!(body_json(&answer)["code"], 5, "{bad:?}");
@@ -123,12 +123,12 @@ fn a_malformed_client_header_is_a_400() {
     for good in ["t", "tab-1_X", longest.as_str()] {
         let answer = handle(
             &context,
-            post("/api/v1/execute", br#"{"script": "1"}"#).with_header("X-Graphersal-Client", good),
+            post("/api/ui/execute", br#"{"script": "1"}"#).with_header("X-Graphersal-Client", good),
         );
         assert_eq!(answer.status(), 200, "{good:?}");
     }
     // The header is optional.
-    let answer = handle(&context, post("/api/v1/execute", br#"{"script": "1"}"#));
+    let answer = handle(&context, post("/api/ui/execute", br#"{"script": "1"}"#));
     assert_eq!(answer.status(), 200);
 }
 
@@ -192,7 +192,7 @@ fn a_run_id_is_an_integer_up_to_2_pow_53_minus_1() {
         let body = json!({ "script": "1", "runId": id }).to_string();
         handle(
             &context,
-            post("/api/v1/execute", body.as_bytes()).with_header("X-Graphersal-Client", "tab-a"),
+            post("/api/ui/execute", body.as_bytes()).with_header("X-Graphersal-Client", "tab-a"),
         )
     };
     for bad in [
@@ -219,7 +219,7 @@ fn the_run_id_is_echoed_and_absent_without_one() {
     let context = context(Arc::new(Runs::default()));
     let with = handle(
         &context,
-        post("/api/v1/execute", br#"{"script": "1", "runId": 42}"#),
+        post("/api/ui/execute", br#"{"script": "1", "runId": 42}"#),
     );
     assert_eq!(body_json(&with)["run_id"], 42, "{}", text(&with));
     let gql = handle(
@@ -231,7 +231,7 @@ fn the_run_id_is_echoed_and_absent_without_one() {
     );
     assert_eq!(body_json(&gql)["run_id"], 7, "{}", text(&gql));
     assert_eq!(body_json(&gql)["ok"], true);
-    let without = handle(&context, post("/api/v1/execute", br#"{"script": "1"}"#));
+    let without = handle(&context, post("/api/ui/execute", br#"{"script": "1"}"#));
     assert!(body_json(&without).get("run_id").is_none());
 }
 
@@ -244,7 +244,7 @@ fn a_second_in_flight_run_with_the_same_run_id_is_a_409() {
     let body = br#"{"script": "1", "runId": 5}"#;
     let duplicate = handle(
         &context,
-        post("/api/v1/execute", body).with_header("X-Graphersal-Client", "tab-a"),
+        post("/api/ui/execute", body).with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(duplicate.status(), 409, "{}", text(&duplicate));
     assert_eq!(body_json(&duplicate)["code"], 7009);
@@ -258,12 +258,12 @@ fn a_second_in_flight_run_with_the_same_run_id_is_a_409() {
     // Another client may use the id; so may the same client once the run ended.
     let other = handle(
         &context,
-        post("/api/v1/execute", body).with_header("X-Graphersal-Client", "tab-b"),
+        post("/api/ui/execute", body).with_header("X-Graphersal-Client", "tab-b"),
     );
     assert_eq!(other.status(), 200, "{}", text(&other));
     let again = handle(
         &context,
-        post("/api/v1/execute", body).with_header("X-Graphersal-Client", "tab-a"),
+        post("/api/ui/execute", body).with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(again.status(), 200, "{}", text(&again));
 }

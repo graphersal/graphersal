@@ -121,7 +121,7 @@ test('request: a 401 without login, other errors and foreign logins keep today\'
   await assert.rejects(plain.saveCatalog(), /HTTP 401/);
   const foreign = new HttpEngine(INFO, { base: BASE, fetch: mockHost({}, { error: 'no', login: 'https://evil.example/' }), location: at, headers: {} });
   await assert.rejects(foreign.changes(), /no/);
-  const forbidden = new HttpEngine(INFO, { base: BASE, fetch: mockHost({ 'GET /db/acme/api/changes': [403, LOGIN] }), location: at, headers: {} });
+  const forbidden = new HttpEngine(INFO, { base: BASE, fetch: mockHost({ 'GET /db/acme/api/v1/changes': [403, LOGIN] }), location: at, headers: {} });
   await assert.rejects(forbidden.changes(), (err) => err.status === 403);
   assert.deepEqual(at.assigned, [], 'nothing navigated');
 });

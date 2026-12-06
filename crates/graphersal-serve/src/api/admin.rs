@@ -1,7 +1,7 @@
 //! The run administration (issue #32, off by default: `ContextBuilder::admin_runs`):
-//! `GET /api/admin/runs` lists every queued or running run of the context's run registry
-//! whatever its client, `POST /api/admin/runs/cancel` `{"id": n}` cancels one by its id. A
-//! separate surface from a client's own `POST /api/cancel`, which reaches only that client's
+//! `GET /api/v1/admin/runs` lists every queued or running run of the context's run registry
+//! whatever its client, `POST /api/v1/admin/runs/cancel` `{"id": n}` cancels one by its id. A
+//! separate surface from a client's own `POST /api/v1/cancel`, which reaches only that client's
 //! runs. The router (`api/mod.rs`) keeps one arm per endpoint; the checks and answers are here.
 
 use std::time::UNIX_EPOCH;
@@ -53,7 +53,7 @@ fn same_token(sent: &[u8], token: &[u8]) -> bool {
             == 0
 }
 
-/// `GET /api/admin/runs`: `{runs: [...], textHeadChars}`, the runs registered under this
+/// `GET /api/v1/admin/runs`: `{runs: [...], textHeadChars}`, the runs registered under this
 /// context's mount path, oldest first.
 pub(crate) fn list(context: &Context) -> Result<Value, HttpError> {
     let mount = context.mount_path.as_deref();
@@ -94,7 +94,7 @@ fn run_value(run: &RunEntry) -> Value {
     })
 }
 
-/// `POST /api/admin/runs/cancel` `{"id": n}`: `{cancelled}`, whether such a run (under this
+/// `POST /api/v1/admin/runs/cancel` `{"id": n}`: `{cancelled}`, whether such a run (under this
 /// context's mount path) was registered.
 pub(crate) fn cancel(context: &Context, request: &mut Request) -> Result<Value, HttpError> {
     let body = request.json_body()?;

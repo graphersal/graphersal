@@ -35,7 +35,7 @@ fn off() -> HttpError {
 }
 
 /// `{readOnly, endpoint, client: {name, version} | null}` for `GET /api/info` and
-/// `/api/changes`, or null without `--mcp` (`endpoint`: `/mcp`, or `<mount>/mcp` under the
+/// `/api/v1/changes`, or null without `--mcp` (`endpoint`: `/mcp`, or `<mount>/mcp` under the
 /// host's [`crate::ContextBuilder::mount_path`]).
 pub(crate) fn status(context: &Context) -> Value {
     // In allow-list mode `/mcp` is refused: no endpoint to show.
@@ -92,7 +92,7 @@ mod enabled {
             || request_read_only()
     }
 
-    /// `GET /api/mcp/stats`: the endpoint's usage statistics (memory only, since the start), or
+    /// `GET /api/v1/mcp/stats`: the endpoint's usage statistics (memory only, since the start), or
     /// 404 without `--mcp`.
     pub(crate) fn stats(context: &Context) -> Result<Response, HttpError> {
         let Some(mcp) = &context.mcp else {

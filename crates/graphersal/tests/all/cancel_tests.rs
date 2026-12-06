@@ -1,6 +1,6 @@
 //! Cooperative cancellation (`CancelToken`): a traversal running inside a token's scope stops at
 //! its next deadline check once the token is cancelled, with `TraverserError::Cancelled`, and its
-//! unit rolls back. The dev server's Stop button (`POST /api/cancel`) is built on it.
+//! unit rolls back. The dev server's Stop button (`POST /api/v1/cancel`) is built on it.
 
 use std::time::Duration;
 

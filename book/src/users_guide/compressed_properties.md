@@ -313,7 +313,7 @@ copying a candidate's codec, minimum size and dictionary into the form.
 | Rust (`GraphTraversalSource`) | `define_compression(name, CompressionDefinition)`, `define_compressions([(name, rule), ..])`, `set_definition(Definition::compression(..))`, `set_definitions(vec![..])` | `list_definitions(Some(DefinitionKind::COMPRESSION))`, `compression_stats(name)` | `remove_definition(DefinitionKind::COMPRESSION, name)` | `recompress(name)` | `estimate_compression(&CompressionEstimateRequest)` |
 | Python (`Graph`) | `define_compression(name, label, path, element="vertex", min_bytes=None, dictionary=None, codec=None)`, `define_compressions([{..}, ..])` | `compressions()` | `drop_compression(name)` | `recompress(name)` | `estimate_compression(label, path, element="vertex", min_bytes=None, dictionary=None, codec=None)` |
 | Playground | **Catalog ▾ ▸ Compression**: the rules with their stats, a form with field errors and Estimate | | | | |
-| Dev server | `POST /api/compression/define` | `GET /api/compression` | `POST /api/compression/drop` | `POST /api/compression/recompress` | `POST /api/compression/estimate` |
+| Dev server | `POST /api/v1/compression/define` | `GET /api/v1/compression` | `POST /api/v1/compression/drop` | `POST /api/v1/compression/recompress` | `POST /api/v1/compression/estimate` |
 | MCP | `define_compression` | `list_compressions` | `drop_compression` | `recompress` | `estimate_compression` (also read-only) |
 
 `g.compressions()` lists each rule with `compressed_values`, `plain_bytes`, `stored_bytes`,
@@ -379,7 +379,7 @@ mode and a saved query (which never writes the catalog) cannot change rules. An 
 
 **The catalog file**: rules travel with the saved queries in one catalog file
 (`{"definitions": [..]}`, the playground's **Catalog ▾ ▸ Save catalog**, the dev server's
-`GET /api/catalog/export`); loading it stores the rules and compresses their values at once. A
+`GET /api/v1/catalog/export`); loading it stores the rules and compresses their values at once. A
 snapshot and a Store carry the catalog, so a rule survives every store operation (WAL replay,
 checkpoint, fork, backup, restore, repair, rollback); the files hold plain values, and the load
 compresses again. A version that does not know the kind keeps the rule unchanged and only loses the

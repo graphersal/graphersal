@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { STORE_DETAIL_KEYS, withStoreDetails, pendingText, compactionModel } from '../js/store-model.js';
 
-/** A `GET /api/store/summary` answer: everything but the figures of the second call. */
+/** A `GET /api/v1/store/summary` answer: everything but the figures of the second call. */
 const SUMMARY = {
   dir: '/home/me/data',
   commitSeq: 7,
@@ -20,7 +20,7 @@ const SUMMARY = {
   detailsPending: true,
 };
 
-/** Its `GET /api/store/details` answer. */
+/** Its `GET /api/v1/store/details` answer. */
 const DETAILS = {
   commitSeq: 7,
   compaction: { recommended: false, reason: 'the store is smaller than the minimum of 64 MiB', compactable: false },

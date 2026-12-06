@@ -168,13 +168,13 @@ fn post(port: u16, path: &str, body: &str) -> Answer {
 
 fn execute(port: u16, script: &str) -> Value {
     let body = serde_json::json!({ "script": script, "options": { "profile": true } });
-    let answer = post(port, "/api/execute", &body.to_string());
+    let answer = post(port, "/api/ui/execute", &body.to_string());
     assert_eq!(answer.status, 200, "{}", answer.body);
     answer.json()
 }
 
-/// The Graph panel's filter and degree columns over HTTP: `POST /api/graph-view`, the
-/// neighbourhood's `filter`/`degrees`, `POST /api/graph-filter-query`, a bad filter's 422.
+/// The Graph panel's filter and degree columns over HTTP: `POST /api/ui/graph-view`, the
+/// neighbourhood's `filter`/`degrees`, `POST /api/ui/graph-filter-query`, a bad filter's 422.
 #[test]
 fn graph_view_filter_and_degrees() {
     let ui = ui_dir("graph-filter");
@@ -182,7 +182,7 @@ fn graph_view_filter_and_degrees() {
     let port = server.port;
     let filter = serde_json::json!({"vertices": {"person": [{"key": "age", "op": "gt", "value": 30}], "software": []}});
     let body = serde_json::json!({"maxNodes": 3, "degrees": true, "filter": filter});
-    let answer = post(port, "/api/graph-view", &body.to_string());
+    let answer = post(port, "/api/ui/graph-view", &body.to_string());
     assert_eq!(answer.status, 200, "{}", answer.body);
     let view = answer.json();
     assert_eq!(view["matchedNodes"], 4, "{view}");
@@ -190,19 +190,19 @@ fn graph_view_filter_and_degrees() {
     assert_eq!(view["truncated"], true);
     assert_eq!(view["vertexInDegree"].as_array().unwrap().len(), 3);
     // Without filter and degrees the plain GET answers as before (no new fields).
-    let plain = get(port, "/api/graph-view?maxNodes=100&maxEdges=100").json();
+    let plain = get(port, "/api/ui/graph-view?maxNodes=100&maxEdges=100").json();
     assert!(plain.get("matchedNodes").is_none() && plain.get("vertexInDegree").is_none());
 
     let n = post(
         port,
-        "/api/neighbourhood",
+        "/api/ui/neighbourhood",
         r#"{"ids": ["1"], "degrees": true, "filter": {"vertices": {"software": []}}}"#,
     )
     .json();
     assert_eq!(n["vertexIds"], serde_json::json!(["3"]), "{n}");
     assert_eq!(n["vertexInDegree"], serde_json::json!([3]));
 
-    let q = post(port, "/api/graph-filter-query", &filter.to_string());
+    let q = post(port, "/api/ui/graph-filter-query", &filter.to_string());
     assert_eq!(q.status, 200, "{}", q.body);
     let text = q.json()["query"].as_str().unwrap().to_string();
     assert!(text.contains(r#"has("age", P.gt(30))"#), "{text}");
@@ -215,7 +215,7 @@ fn graph_view_filter_and_degrees() {
 
     let bad =
         serde_json::json!({"filter": {"vertices": {"person": [{"key": "age", "op": "near"}]}}});
-    let answer = post(port, "/api/graph-view", &bad.to_string());
+    let answer = post(port, "/api/ui/graph-view", &bad.to_string());
     assert_eq!(answer.status, 422, "{}", answer.body);
     assert!(
         answer.body.contains("person") && answer.body.contains("near"),
@@ -223,7 +223,7 @@ fn graph_view_filter_and_degrees() {
         answer.body
     );
     assert_eq!(
-        post(port, "/api/graph-filter-query", "{\"x\": 1}").status,
+        post(port, "/api/ui/graph-filter-query", "{\"x\": 1}").status,
         422
     );
 }
@@ -239,7 +239,7 @@ fn graph_filter_with_hidden_labels_and_neighbourhood_counts() {
     let filter = serde_json::json!({"otherVertices": "visible", "hiddenVertices": ["software"],
         "vertices": {"person": [{"key": "age", "op": "gt", "value": 30}]}});
     let body = serde_json::json!({"maxNodes": 100, "filter": filter});
-    let answer = post(port, "/api/graph-view", &body.to_string());
+    let answer = post(port, "/api/ui/graph-view", &body.to_string());
     assert_eq!(answer.status, 200, "{}", answer.body);
     let view = answer.json();
     assert_eq!(view["matchedNodes"], 2, "{view}");
@@ -247,14 +247,14 @@ fn graph_filter_with_hidden_labels_and_neighbourhood_counts() {
 
     let request = serde_json::json!({"ids": ["1"], "hops": 1,
         "filter": {"otherVertices": "visible", "hiddenVertices": ["software"]}});
-    let n = post(port, "/api/neighbourhood", &request.to_string()).json();
+    let n = post(port, "/api/ui/neighbourhood", &request.to_string()).json();
     assert_eq!(n["matchedNodes"], 3, "{n}");
     assert_eq!(n["unfiltered"]["nodes"], 4);
     assert_eq!(n["unfiltered"]["edges"], 4);
     assert_eq!(n["unfiltered"]["vertexIds"].as_array().unwrap().len(), 4);
     assert_eq!(n["hiddenEdges"], 0);
 
-    let q = post(port, "/api/graph-filter-query", &filter.to_string());
+    let q = post(port, "/api/ui/graph-filter-query", &filter.to_string());
     assert_eq!(q.status, 200, "{}", q.body);
     let text = q.json()["query"].as_str().unwrap().to_string();
     assert!(text.contains(r#"not(__.has_label("software"))"#), "{text}");
@@ -265,7 +265,10 @@ fn graph_filter_with_hidden_labels_and_neighbourhood_counts() {
         "{r}"
     );
     let bad = serde_json::json!({"filter": {"otherVertices": "maybe"}});
-    assert_eq!(post(port, "/api/graph-view", &bad.to_string()).status, 422);
+    assert_eq!(
+        post(port, "/api/ui/graph-view", &bad.to_string()).status,
+        422
+    );
 }
 
 #[test]
@@ -274,7 +277,7 @@ fn graph_view_is_columnar_and_element_fetches_the_properties() {
     let server = start(&["--graph", "modern", "--ui-dir", ui.to_str().unwrap()]);
     let port = server.port;
 
-    let view = get(port, "/api/graph-view?maxNodes=100&maxEdges=100").json();
+    let view = get(port, "/api/ui/graph-view?maxNodes=100&maxEdges=100").json();
     assert_eq!(view["vertexIds"].as_array().unwrap().len(), 6, "{view}");
     assert_eq!(view["edgeSource"].as_array().unwrap().len(), 6);
     assert_eq!(view["totalNodes"], 6);
@@ -284,24 +287,24 @@ fn graph_view_is_columnar_and_element_fetches_the_properties() {
         "no properties in the view: {view}"
     );
 
-    let marko = get(port, "/api/element?kind=vertex&id=1").json();
+    let marko = get(port, "/api/ui/element?kind=vertex&id=1").json();
     assert_eq!(marko["kind"], "vertex");
     assert_eq!(
         marko["properties"],
         serde_json::json!({"name": "marko", "age": 29})
     );
-    let edge = get(port, "/api/element?kind=edge&id=0").json();
+    let edge = get(port, "/api/ui/element?kind=edge&id=0").json();
     assert_eq!(edge["label"], "knows");
     assert_eq!(edge["properties"]["weight"], 0.5);
     // A dropped (or unknown) element is null; a bad kind or a missing id is refused.
     assert_eq!(
-        get(port, "/api/element?kind=vertex&id=42").json(),
+        get(port, "/api/ui/element?kind=vertex&id=42").json(),
         Value::Null
     );
-    let bad = get(port, "/api/element?kind=graph&id=1");
+    let bad = get(port, "/api/ui/element?kind=graph&id=1");
     assert_eq!(bad.status, 422, "{}", bad.body);
     assert!(bad.body.contains("unknown element kind"), "{}", bad.body);
-    assert_eq!(get(port, "/api/element?kind=vertex").status, 400);
+    assert_eq!(get(port, "/api/ui/element?kind=vertex").status, 400);
     // A result's subgraph has the same columns.
     let r = execute(port, "g.v(1).out_e()");
     assert_eq!(r["subgraph"]["edgeIds"].as_array().unwrap().len(), 3, "{r}");
@@ -315,38 +318,38 @@ fn element_editing_over_http() {
     let server = start(&["--graph", "modern", "--ui-dir", ui.to_str().unwrap()]);
     let port = server.port;
 
-    let view = get(port, "/api/element/edit?kind=edge&id=0").json();
+    let view = get(port, "/api/ui/element/edit?kind=edge&id=0").json();
     assert_eq!(view["properties"][0][1]["type"], "float64", "{view}");
     assert_eq!(view["readOnly"], Value::Null);
-    assert_eq!(get(port, "/api/element/edit?kind=vertex").status, 400);
-    let version = get(port, "/api/changes").json()["version"].clone();
+    assert_eq!(get(port, "/api/ui/element/edit?kind=vertex").status, 400);
+    let version = get(port, "/api/v1/changes").json()["version"].clone();
 
     let set = serde_json::json!([["age", {"type": "int64", "value": "30"}]]);
     let checked = post(
         port,
-        "/api/element/update",
+        "/api/ui/element/update",
         &serde_json::json!({"kind": "vertex", "id": "1", "set": set, "validateOnly": true})
             .to_string(),
     )
     .json();
     assert_eq!(checked["ok"], true, "{checked}");
-    assert_eq!(get(port, "/api/changes").json()["version"], version);
+    assert_eq!(get(port, "/api/v1/changes").json()["version"], version);
 
     let saved = post(
         port,
-        "/api/element/update",
+        "/api/ui/element/update",
         &serde_json::json!({"kind": "vertex", "id": "1", "set": set, "remove": ["name"]})
             .to_string(),
     )
     .json();
     assert_eq!(saved["changed"], true, "{saved}");
-    assert_ne!(get(port, "/api/changes").json()["version"], version);
-    let marko = get(port, "/api/element?kind=vertex&id=1").json();
+    assert_ne!(get(port, "/api/v1/changes").json()["version"], version);
+    let marko = get(port, "/api/ui/element?kind=vertex&id=1").json();
     assert_eq!(marko["properties"], serde_json::json!({"age": 30}));
 
     let bad = post(
         port,
-        "/api/element/update",
+        "/api/ui/element/update",
         r#"{"kind": "vertex", "id": "1", "set": [["age", {"type": "int64", "value": "x"}]]}"#,
     )
     .json();
@@ -374,18 +377,21 @@ fn creating_and_deleting_elements_over_http() {
         r.json()
     };
 
-    let choices = as_page("/api/element/labels", serde_json::json!({"kind": "vertex"}));
+    let choices = as_page(
+        "/api/ui/element/labels",
+        serde_json::json!({"kind": "vertex"}),
+    );
     assert_eq!(choices["labels"][0]["label"], "person", "{choices}");
     assert_eq!(
         post(
             port,
-            "/api/element/labels",
+            "/api/ui/element/labels",
             r#"{"kind": "edge", "from": "1"}"#
         )
         .status,
         422
     );
-    assert_eq!(get(port, "/api/element/create").status, 405);
+    assert_eq!(get(port, "/api/ui/element/create").status, 405);
     let version = changes(port)["version"].clone();
 
     let vertex = serde_json::json!({
@@ -394,11 +400,11 @@ fn creating_and_deleting_elements_over_http() {
     });
     let mut dry = vertex.clone();
     dry["validateOnly"] = Value::Bool(true);
-    let checked = as_page("/api/element/create", dry);
+    let checked = as_page("/api/ui/element/create", dry);
     assert_eq!(checked["ok"], true, "{checked}");
     assert_eq!(changes(port)["version"], version);
 
-    let created = as_page("/api/element/create", vertex);
+    let created = as_page("/api/ui/element/create", vertex);
     assert_eq!(created["created"], true, "{created}");
     let id = created["drawn"]["id"].as_str().unwrap().to_string();
     assert_eq!(created["drawn"]["caption"], "ann");
@@ -408,22 +414,22 @@ fn creating_and_deleting_elements_over_http() {
     assert_eq!(last["by"], "tab-7", "{feed}");
 
     let edge = as_page(
-        "/api/element/create",
+        "/api/ui/element/create",
         serde_json::json!({"kind": "edge", "label": "knows", "from": "1", "to": id}),
     );
     assert_eq!(edge["drawn"]["target"], Value::String(id.clone()), "{edge}");
 
     let preview = as_page(
-        "/api/element/delete",
+        "/api/ui/element/delete",
         serde_json::json!({"kind": "vertex", "id": id, "validateOnly": true}),
     );
     assert_eq!(preview["edges"], 1, "{preview}");
     let deleted = as_page(
-        "/api/element/delete",
+        "/api/ui/element/delete",
         serde_json::json!({"kind": "vertex", "id": id}),
     );
     assert_eq!(deleted["deleted"], true, "{deleted}");
-    assert_eq!(get(port, "/api/graph").json()["vertexCount"], 6);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
 
     // A closed schema: only the labels its connections allow, refusals at their fields.
     let schema = r#"{"mode": "closed",
@@ -433,17 +439,17 @@ fn creating_and_deleting_elements_over_http() {
                               "schema": {"type": "object", "additionalProperties": true}},
                   "knows": {"connections": [{"from": "person", "to": "person"}],
                             "schema": {"type": "object", "additionalProperties": true}}}}"#;
-    let set = post(port, "/api/schema/set", schema);
+    let set = post(port, "/api/v1/schema/set", schema);
     assert_eq!(set.status, 200, "{}", set.body);
     let allowed = as_page(
-        "/api/element/labels",
+        "/api/ui/element/labels",
         serde_json::json!({"kind": "edge", "from": "1", "to": "3"}),
     );
     assert_eq!(allowed["free"], false, "{allowed}");
     assert_eq!(allowed["labels"].as_array().unwrap().len(), 1, "{allowed}");
     assert_eq!(allowed["labels"][0]["label"], "created");
     let refused = as_page(
-        "/api/element/create",
+        "/api/ui/element/create",
         serde_json::json!({"kind": "edge", "label": "knows", "from": "1", "to": "3"}),
     );
     assert_eq!(refused["errors"][0]["field"], "label", "{refused}");
@@ -457,12 +463,17 @@ fn neighbourhood_sample_and_meta_graph_over_http() {
     let server = start(&["--graph", "modern", "--ui-dir", ui.to_str().unwrap()]);
     let port = server.port;
 
-    let n = post(port, "/api/neighbourhood", r#"{"ids": ["2"], "hops": 1}"#).json();
+    let n = post(
+        port,
+        "/api/ui/neighbourhood",
+        r#"{"ids": ["2"], "hops": 1}"#,
+    )
+    .json();
     assert_eq!(n["vertexIds"].as_array().unwrap().len(), 2, "{n}");
     assert_eq!(n["hiddenEdges"], 2);
     let grown = post(
         port,
-        "/api/neighbourhood",
+        "/api/ui/neighbourhood",
         r#"{"ids": ["1"], "keep": ["1", "2"], "maxNodes": 3}"#,
     )
     .json();
@@ -471,32 +482,32 @@ fn neighbourhood_sample_and_meta_graph_over_http() {
     // Depth and direction from the same centre; a cut result says how much is left out.
     let inn = post(
         port,
-        "/api/neighbourhood",
+        "/api/ui/neighbourhood",
         r#"{"ids": ["3"], "hops": 1, "direction": "in"}"#,
     )
     .json();
     assert_eq!(inn["vertexIds"].as_array().unwrap().len(), 4, "{inn}");
     let deep = post(
         port,
-        "/api/neighbourhood",
+        "/api/ui/neighbourhood",
         r#"{"ids": ["2"], "hops": 3, "direction": "both", "maxNodes": 3}"#,
     )
     .json();
     assert_eq!(deep["leftOut"]["vertices"], 3, "{deep}");
     let bad = post(
         port,
-        "/api/neighbourhood",
+        "/api/ui/neighbourhood",
         r#"{"ids": ["2"], "direction": "up"}"#,
     );
     assert_eq!(bad.status, 422, "{}", bad.body);
-    let unknown = post(port, "/api/neighbourhood", r#"{"ids": ["nope"]}"#);
+    let unknown = post(port, "/api/ui/neighbourhood", r#"{"ids": ["nope"]}"#);
     assert_eq!(unknown.status, 422, "{}", unknown.body);
     assert!(unknown.body.contains("no vertex"), "{}", unknown.body);
-    assert_eq!(post(port, "/api/neighbourhood", "[1]").status, 422);
+    assert_eq!(post(port, "/api/ui/neighbourhood", "[1]").status, 422);
 
     let sample = post(
         port,
-        "/api/sample",
+        "/api/ui/sample",
         r#"{"edge": {"label": "knows"}, "maxEdges": 1}"#,
     )
     .json();
@@ -504,12 +515,12 @@ fn neighbourhood_sample_and_meta_graph_over_http() {
     assert_eq!(sample["sample"]["total"], 2);
     assert_eq!(sample["edgeIds"].as_array().unwrap().len(), 1);
 
-    let meta = get(port, "/api/meta-graph").json();
+    let meta = get(port, "/api/ui/meta-graph").json();
     assert_eq!(meta["labels"].as_array().unwrap().len(), 2, "{meta}");
     assert_eq!(meta["edgeCount"], 6);
 
     let body = serde_json::json!({ "script": "g.v()", "options": { "subgraph_max_elements": 3 } });
-    let r = post(port, "/api/execute", &body.to_string()).json();
+    let r = post(port, "/api/ui/execute", &body.to_string()).json();
     assert_eq!(
         r["subgraph"]["vertexIds"].as_array().unwrap().len(),
         3,
@@ -526,14 +537,14 @@ fn the_force_layout_runs_in_slices_over_http() {
     let ui = ui_dir("layout");
     let server = start(&["--graph", "modern", "--ui-dir", ui.to_str().unwrap()]);
     let port = server.port;
-    let view = get(port, "/api/graph-view?maxNodes=100&maxEdges=100").json();
+    let view = get(port, "/api/ui/graph-view?maxNodes=100&maxEdges=100").json();
     let body = json!({
         "vertexCount": 6,
         "edgeSource": view["edgeSource"],
         "edgeTarget": view["edgeTarget"],
         "budgetMs": 0,
     });
-    let mut status = post(port, "/api/layout", &body.to_string()).json();
+    let mut status = post(port, "/api/ui/layout", &body.to_string()).json();
     assert_eq!(status["state"], "running", "{status}");
     assert_eq!(status["iterations"], 1);
     assert!(
@@ -544,7 +555,7 @@ fn the_force_layout_runs_in_slices_over_http() {
     while status["state"] == "running" {
         let step = post(
             port,
-            "/api/layout/step",
+            "/api/ui/layout/step",
             &json!({"job": job, "budgetMs": 50}).to_string(),
         );
         assert_eq!(step.status, 200, "{}", step.body);
@@ -556,23 +567,27 @@ fn the_force_layout_runs_in_slices_over_http() {
     assert!(positions.iter().all(|v| v.as_f64().unwrap().is_finite()));
     // The job is forgotten once its positions were answered; the same drawing comes from the
     // cache with the same positions.
-    let gone = post(port, "/api/layout/step", &json!({"job": job}).to_string());
+    let gone = post(
+        port,
+        "/api/ui/layout/step",
+        &json!({"job": job}).to_string(),
+    );
     assert_eq!(gone.status, 422, "{}", gone.body);
-    let cached = post(port, "/api/layout", &body.to_string()).json();
+    let cached = post(port, "/api/ui/layout", &body.to_string()).json();
     assert_eq!(cached["state"], "done");
     assert_eq!(cached["cached"], true);
     assert_eq!(cached["positions"].as_array().unwrap(), &positions);
     // Cancel keeps the positions reached so far.
     let other = post(
         port,
-        "/api/layout",
+        "/api/ui/layout",
         &json!({"vertexCount": 3, "edgeSource": [0], "edgeTarget": [1], "seed": 4, "budgetMs": 0})
             .to_string(),
     )
     .json();
     let cancelled = post(
         port,
-        "/api/layout/cancel",
+        "/api/ui/layout/cancel",
         &json!({"job": other["job"]}).to_string(),
     )
     .json();
@@ -581,17 +596,17 @@ fn the_force_layout_runs_in_slices_over_http() {
     // Refused: an edge to a vertex that is not there, a malformed body, a missing job, GET.
     let bad = post(
         port,
-        "/api/layout",
+        "/api/ui/layout",
         &json!({"vertexCount": 2, "edgeSource": [0], "edgeTarget": [7]}).to_string(),
     );
     assert_eq!(bad.status, 422, "{}", bad.body);
     assert!(bad.body.contains("not a vertex index"), "{}", bad.body);
     assert_eq!(
-        post(port, "/api/layout", r#"{"vertexCount": -1}"#).status,
+        post(port, "/api/ui/layout", r#"{"vertexCount": -1}"#).status,
         400
     );
-    assert_eq!(post(port, "/api/layout/step", "{}").status, 400);
-    assert_eq!(get(port, "/api/layout").status, 405);
+    assert_eq!(post(port, "/api/ui/layout/step", "{}").status, 400);
+    assert_eq!(get(port, "/api/ui/layout").status, 405);
 }
 
 #[test]
@@ -615,7 +630,7 @@ fn info_execute_graph_and_static_files() {
     // A mutation is kept; the graph info follows it.
     let r = execute(port, r#"g.addV("x").next()"#);
     assert_eq!(r["mutated"], true, "{r}");
-    assert_eq!(get(port, "/api/graph").json()["vertexCount"], 7);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 7);
 
     let index = get(port, "/");
     assert_eq!(index.status, 200);
@@ -646,7 +661,7 @@ fn info_execute_graph_and_static_files() {
     }
 }
 
-/// `POST /api/gql` over real HTTP: a parameterized read, a write that commits, and the refusal
+/// `POST /api/v1/gql` over real HTTP: a parameterized read, a write that commits, and the refusal
 /// of a write on a server started with `--read-only`.
 #[test]
 fn a_gql_query_with_parameters_runs_over_http() {
@@ -656,7 +671,7 @@ fn a_gql_query_with_parameters_runs_over_http() {
         "query": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name ORDER BY name",
         "params": { "min": 30 },
     });
-    let answer = post(port, "/api/gql", &read.to_string());
+    let answer = post(port, "/api/v1/gql", &read.to_string());
     assert_eq!(answer.status, 200, "{}", answer.body);
     let answer = answer.json();
     assert_eq!(answer["ok"], true, "{answer}");
@@ -666,18 +681,21 @@ fn a_gql_query_with_parameters_runs_over_http() {
     );
     let write =
         serde_json::json!({ "query": "INSERT (:city {name: $name})", "params": {"name": "Rome"} });
-    let answer = post(port, "/api/gql", &write.to_string()).json();
+    let answer = post(port, "/api/v1/gql", &write.to_string()).json();
     assert_eq!(answer["mutated"], true, "{answer}");
-    assert_eq!(get(port, "/api/graph").json()["vertexCount"], 7);
-    assert_eq!(post(port, "/api/gql", r#"{"params": {}}"#).status, 400);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 7);
+    assert_eq!(post(port, "/api/v1/gql", r#"{"params": {}}"#).status, 400);
 
     let read_only = start(&["--graph", "modern", "--read-only"]);
-    let answer = post(read_only.port, "/api/gql", &write.to_string());
+    let answer = post(read_only.port, "/api/v1/gql", &write.to_string());
     assert_eq!(answer.status, 200, "{}", answer.body);
     let answer = answer.json();
     assert_eq!(answer["ok"], false, "{answer}");
     assert_eq!(answer["mutated"], false, "{answer}");
-    assert_eq!(get(read_only.port, "/api/graph").json()["vertexCount"], 6);
+    assert_eq!(
+        get(read_only.port, "/api/v1/graph").json()["vertexCount"],
+        6
+    );
 }
 
 #[test]
@@ -722,24 +740,33 @@ fn malformed_and_foreign_requests_are_4xx_json() {
     let server = start(&["--graph", "empty", "--ui-dir", ui.to_str().unwrap()]);
     let port = server.port;
     let cases = [
-        (post(port, "/api/execute", "{not json"), 400),
-        (post(port, "/api/execute", r#"{"options": {}}"#), 400),
+        (post(port, "/api/ui/execute", "{not json"), 400),
+        (post(port, "/api/ui/execute", r#"{"options": {}}"#), 400),
         (
             post(
                 port,
-                "/api/execute",
+                "/api/ui/execute",
                 r#"{"script": "1", "options": {"bogus": 1}}"#,
             ),
             400,
         ),
         (
-            request(port, "POST", "/api/execute", Some(r#"{"script":"1"}"#), &[]),
+            request(
+                port,
+                "POST",
+                "/api/ui/execute",
+                Some(r#"{"script":"1"}"#),
+                &[],
+            ),
             415,
         ),
-        (get(port, "/api/execute"), 405),
-        (get(port, "/api/nope"), 404),
-        (post(port, "/api/save", ""), 409),
-        (post(port, "/api/schema/set", r#"{"mode": "bogus"}"#), 400),
+        (get(port, "/api/ui/execute"), 405),
+        (get(port, "/api/v1/nope"), 404),
+        (post(port, "/api/v1/save", ""), 409),
+        (
+            post(port, "/api/v1/schema/set", r#"{"mode": "bogus"}"#),
+            400,
+        ),
         (
             request(port, "GET", "/api/info", None, &["Host: evil.example:80"]),
             403,
@@ -777,7 +804,7 @@ fn schema_view_of_a_given_schema_over_http() {
     let draft = r#"{"mode": "none", "vertices": {"city": {"schema": {"type": "object",
         "properties": {"name": {"type": "string"}}}}, "person": {"schema": {"type": "object"}}},
         "edges": {"lives in": {"connections": [{"from": "person", "to": "city"}]}}}"#;
-    let view = post(port, "/api/schema/view", draft);
+    let view = post(port, "/api/ui/schema/view", draft);
     assert_eq!(view.status, 200, "{}", view.body);
     let view = view.json();
     assert_eq!(view["source"], "given");
@@ -792,8 +819,8 @@ fn schema_view_of_a_given_schema_over_http() {
     let person = nodes.iter().find(|n| n["label"] == "person").unwrap();
     assert_eq!(person["count"], 4, "{person}");
     // nothing stored
-    assert_eq!(get(port, "/api/schema/stored").body, "null");
-    let bad = post(port, "/api/schema/view", r#"{"vertices": 1}"#);
+    assert_eq!(get(port, "/api/v1/schema/stored").body, "null");
+    let bad = post(port, "/api/ui/schema/view", r#"{"vertices": 1}"#);
     // An invalid schema document: 400, code 1020.
     assert_eq!(bad.status, 400, "{}", bad.body);
 }
@@ -803,24 +830,37 @@ fn schema_methods_over_http() {
     let ui = ui_dir("schema");
     let server = start(&["--graph", "modern", "--ui-dir", ui.to_str().unwrap()]);
     let port = server.port;
-    assert_eq!(get(port, "/api/schema/stored").body, "null");
-    let inferred = get(port, "/api/schema/infer").json();
+    assert_eq!(get(port, "/api/v1/schema/stored").body, "null");
+    let inferred = get(port, "/api/v1/schema/infer").json();
     assert!(inferred["vertices"]["person"].is_object(), "{inferred}");
-    let info = post(port, "/api/schema/set", &inferred.to_string());
+    let info = post(port, "/api/v1/schema/set", &inferred.to_string());
     assert_eq!(info.status, 200, "{}", info.body);
-    let patched = post(port, "/api/schema/patch", r#"{"mode": "open"}"#);
+    let patched = post(port, "/api/v1/schema/patch", r#"{"mode": "open"}"#);
     assert_eq!(patched.status, 200, "{}", patched.body);
     assert_eq!(patched.json()["mode"], "open");
-    assert_eq!(get(port, "/api/graph").json()["schemaMode"], "open");
-    let view = get(port, "/api/schema").json();
+    assert_eq!(get(port, "/api/v1/graph").json()["schemaMode"], "open");
+    let view = get(port, "/api/ui/schema").json();
     assert_eq!(view["source"], "stored");
-    let validation = post(port, "/api/schema/validate-patch", r#"{"mode": "closed"}"#).json();
+    let validation = post(
+        port,
+        "/api/v1/schema/validate-patch",
+        r#"{"mode": "closed"}"#,
+    )
+    .json();
     assert!(validation["violations"].is_object(), "{validation}");
     // Freeze: the inferred schema with a mode (the query parameter replaces the schema's own).
-    let frozen = post(port, "/api/schema/set?mode=closed", &inferred.to_string());
+    let frozen = post(
+        port,
+        "/api/v1/schema/set?mode=closed",
+        &inferred.to_string(),
+    );
     assert_eq!(frozen.status, 200, "{}", frozen.body);
     assert_eq!(frozen.json()["schemaMode"], "closed");
-    let bad = post(port, "/api/schema/set?mode=Closed", &inferred.to_string());
+    let bad = post(
+        port,
+        "/api/v1/schema/set?mode=Closed",
+        &inferred.to_string(),
+    );
     assert_eq!(bad.status, 400, "{}", bad.body);
     assert!(bad.body.contains("unknown mode"), "{}", bad.body);
 }
@@ -830,7 +870,7 @@ fn schema_methods_over_http() {
 fn token_values_come_from_the_engine() {
     let ui = ui_dir("token-values");
     let server = start(&["--graph", "modern", "--ui-dir", ui.to_str().unwrap()]);
-    let tokens = get(server.port, "/api/token-values").json();
+    let tokens = get(server.port, "/api/ui/token-values").json();
     assert_eq!(
         tokens["Order"],
         serde_json::json!(["asc", "desc", "shuffle"])
@@ -858,7 +898,7 @@ fn statistics_report_counts_memory_presets_and_defaults() {
         "1000",
     ]);
     let port = server.port;
-    let stats = get(port, "/api/statistics").json();
+    let stats = get(port, "/api/v1/statistics").json();
     assert_eq!(stats["statistics"]["vertex_count"], 6, "{stats}");
     assert_eq!(stats["statistics"]["edge_count"], 6, "{stats}");
     assert_eq!(
@@ -881,7 +921,7 @@ fn statistics_report_counts_memory_presets_and_defaults() {
     assert_eq!(get(port, "/api/info").json()["presets"], limits["presets"]);
     // A write is counted on the next call.
     execute(port, r#"g.addV("person").next()"#);
-    let stats = get(port, "/api/statistics").json();
+    let stats = get(port, "/api/v1/statistics").json();
     assert_eq!(stats["statistics"]["vertex_count"], 7, "{stats}");
 }
 
@@ -911,7 +951,7 @@ fn cancel_stops_a_running_query_and_rolls_it_back() {
         assert_eq!(r["ok"], false, "{r}");
         let message = r["execution"]["error"]["diagnostic"].as_str().unwrap();
         assert!(message.contains("cancelled"), "{message}");
-        assert_eq!(get(port, "/api/graph").json()["vertexCount"], 6);
+        assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
     }
     // The next query runs normally.
     assert_eq!(execute(port, "g.v().count().next()")["ok"], true);
@@ -927,7 +967,7 @@ fn page_run(port: u16, page: &str, script: &str, run_id: Option<u64>) -> Value {
     let answer = request(
         port,
         "POST",
-        "/api/execute",
+        "/api/ui/execute",
         Some(&body.to_string()),
         &[JSON, &client],
     );
@@ -935,14 +975,20 @@ fn page_run(port: u16, page: &str, script: &str, run_id: Option<u64>) -> Value {
     answer.json()
 }
 
-/// `POST /api/cancel` of the page `page`, for its run `run_id` or all its runs: `cancelled`.
+/// `POST /api/v1/cancel` of the page `page`, for its run `run_id` or all its runs: `cancelled`.
 fn page_stop(port: u16, page: &str, run_id: Option<u64>) -> bool {
     let body = match run_id {
         Some(id) => serde_json::json!({ "runId": id }).to_string(),
         None => String::new(),
     };
     let client = format!("X-Graphersal-Client: {page}");
-    let answer = request(port, "POST", "/api/cancel", Some(&body), &[JSON, &client]);
+    let answer = request(
+        port,
+        "POST",
+        "/api/v1/cancel",
+        Some(&body),
+        &[JSON, &client],
+    );
     assert_eq!(answer.status, 200, "{}", answer.body);
     answer.json()["cancelled"].as_bool().unwrap()
 }
@@ -999,13 +1045,19 @@ fn a_stop_reaches_only_the_pages_own_runs_also_while_they_wait() {
     let refused = request(
         port,
         "POST",
-        "/api/cancel",
+        "/api/v1/cancel",
         Some(r#"{"runId": "7"}"#),
         &[JSON, client],
     );
     assert_eq!(refused.status, 400, "{}", refused.body);
     let long = serde_json::json!({ "script": "1", "runId": "x" }).to_string();
-    let refused = request(port, "POST", "/api/execute", Some(&long), &[JSON, client]);
+    let refused = request(
+        port,
+        "POST",
+        "/api/ui/execute",
+        Some(&long),
+        &[JSON, client],
+    );
     assert_eq!(refused.status, 400, "{}", refused.body);
 }
 
@@ -1018,7 +1070,7 @@ fn the_run_administration_lists_and_kills_other_clients_runs() {
     // Off by default.
     let off = start(&["--graph", "modern", "--ui-dir", ui_arg]);
     assert!(get(off.port, "/api/info").json().get("adminRuns").is_none());
-    let refused = get(off.port, "/api/admin/runs");
+    let refused = get(off.port, "/api/v1/admin/runs");
     assert_eq!(refused.status, 404, "{}", refused.body);
     assert!(refused.body.contains("--admin-runs"), "{}", refused.body);
     drop(off);
@@ -1037,14 +1089,14 @@ fn the_run_administration_lists_and_kills_other_clients_runs() {
         get(port, "/api/info").json()["adminRuns"],
         serde_json::json!({ "tokenRequired": true })
     );
-    assert_eq!(get(port, "/api/admin/runs").status, 403);
+    assert_eq!(get(port, "/api/v1/admin/runs").status, 403);
     let token = "X-Graphersal-Admin-Token: s3cret";
     let endless = "let n = 0; loop { n += 1; }";
     let a = std::thread::spawn(move || page_run(port, "a", endless, Some(1)));
     // The admin page sees page a's run once it runs.
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
     let run = loop {
-        let listed = request(port, "GET", "/api/admin/runs", None, &[token]);
+        let listed = request(port, "GET", "/api/v1/admin/runs", None, &[token]);
         assert_eq!(listed.status, 200, "{}", listed.body);
         let runs = listed.json()["runs"]
             .as_array()
@@ -1061,12 +1113,18 @@ fn the_run_administration_lists_and_kills_other_clients_runs() {
     assert_eq!(run["kind"], "query");
     assert_eq!(run["text"], endless);
     let kill = serde_json::json!({ "id": run["id"] }).to_string();
-    let no_token = request(port, "POST", "/api/admin/runs/cancel", Some(&kill), &[JSON]);
+    let no_token = request(
+        port,
+        "POST",
+        "/api/v1/admin/runs/cancel",
+        Some(&kill),
+        &[JSON],
+    );
     assert_eq!(no_token.status, 403, "{}", no_token.body);
     let killed = request(
         port,
         "POST",
-        "/api/admin/runs/cancel",
+        "/api/v1/admin/runs/cancel",
         Some(&kill),
         &[JSON, token, "X-Graphersal-Client: admin"],
     );
@@ -1171,7 +1229,7 @@ fn save_writes_the_graph_back_to_its_file() {
     let info = get(port, "/api/info").json();
     assert_eq!(info["saveable"], true);
     assert_eq!(execute(port, r#"g.addV("saved").next()"#)["ok"], true);
-    let saved = post(port, "/api/save", "");
+    let saved = post(port, "/api/v1/save", "");
     assert_eq!(saved.status, 200, "{}", saved.body);
     assert_eq!(saved.json()["format"], "graphson");
     // The file now holds 7 vertices, and no temporary file is left behind.
@@ -1192,7 +1250,7 @@ fn save_writes_the_graph_back_to_its_file() {
         .collect();
     assert!(leftovers.is_empty());
     // The export endpoint returns the same structure as the wasm `saveGraph`.
-    let export = get(port, "/api/export?format=graphml").json();
+    let export = get(port, "/api/v1/export?format=graphml").json();
     assert_eq!(export["format"], "graphml");
     assert!(export["text"].as_str().unwrap().contains("<graphml"));
 }
@@ -1214,10 +1272,10 @@ fn a_packed_snapshot_is_served_and_saved_back_as_a_snapshot() {
         ui.to_str().unwrap(),
     ]);
     let port = server.port;
-    assert_eq!(get(port, "/api/graph").json()["vertexCount"], 6);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
     assert_eq!(get(port, "/api/info").json()["saveable"], true);
     assert_eq!(execute(port, r#"g.addV("saved").next()"#)["ok"], true);
-    let saved = post(port, "/api/save", "");
+    let saved = post(port, "/api/v1/save", "");
     assert_eq!(saved.status, 200, "{}", saved.body);
     assert_eq!(saved.json()["format"], "gsnap");
     // The file is still a snapshot, now with 7 vertices.
@@ -1431,7 +1489,7 @@ fn a_wildcard_host_warns_and_accepts_network_names() {
     let answer = request(
         port,
         "POST",
-        "/api/execute",
+        "/api/ui/execute",
         Some(r#"{"script": "1 + 1"}"#),
         &[
             "Host: 192.168.1.5:8080",
@@ -1485,7 +1543,7 @@ fn an_allowed_host_admits_a_public_name_and_its_https_origin() {
         let answer = request(
             port,
             "POST",
-            "/api/execute",
+            "/api/ui/execute",
             Some(r#"{"script": "1 + 1"}"#),
             &[host, origin, "Content-Type: application/json"],
         );
@@ -1717,7 +1775,7 @@ fn a_file_of_the_ui_directory_wins_over_the_embedded_copy() {
     }
 }
 
-/// The diagnostic of a failed `/api/execute` answer.
+/// The diagnostic of a failed `/api/ui/execute` answer.
 fn diagnostic(answer: &Value) -> String {
     assert_eq!(answer["ok"], false, "{answer}");
     answer["execution"]["error"]["diagnostic"]
@@ -1796,7 +1854,7 @@ fn the_limit_options_are_session_presets() {
         message.contains("Resource limit 'memory.limit' exceeded (limit 64000000"),
         "{message}"
     );
-    assert_eq!(get(port, "/api/graph").json()["vertexCount"], 0);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 0);
     // The server serves on.
     assert_eq!(execute(port, "g.v().count().next()")["ok"], true);
 }
@@ -1869,22 +1927,22 @@ fn a_server_on_a_store_directory_keeps_its_writes_across_restarts() {
         r#"g.add_v("person").property("name", "ann").to_list()"#,
     );
     assert_eq!(r["ok"], true, "{r}");
-    let snapshot = post(port, "/api/store/checkpoint", r#"{"name": "first"}"#).json();
+    let snapshot = post(port, "/api/v1/store/checkpoint", r#"{"name": "first"}"#).json();
     assert_eq!(snapshot["snapshot"]["commitSeq"], 1, "{snapshot}");
     assert_eq!(snapshot["snapshot"]["name"], "first");
-    let mark = post(port, "/api/store/mark", r#"{"name": "after-ann"}"#).json();
+    let mark = post(port, "/api/v1/store/mark", r#"{"name": "after-ann"}"#).json();
     assert_eq!(mark["mark"]["commitSeq"], 1, "{mark}");
-    let dup = post(port, "/api/store/mark", r#"{"name": "after-ann"}"#);
+    let dup = post(port, "/api/v1/store/mark", r#"{"name": "after-ann"}"#);
     assert_eq!(dup.status, 409, "{}", dup.body);
     execute(
         port,
         r#"g.add_v("person").property("name", "bob").to_list()"#,
     );
-    let store = get(port, "/api/store").json();
+    let store = get(port, "/api/v1/store").json();
     assert_eq!(store["store"]["commitSeq"], 2, "{store}");
     assert_eq!(store["store"]["snapshots"].as_array().unwrap().len(), 2);
     assert_eq!(store["store"]["marks"][0]["name"], "after-ann");
-    let download = get(port, "/api/store/snapshot?commit=1");
+    let download = get(port, "/api/v1/store/snapshot?commit=1");
     assert_eq!(download.status, 200);
     assert!(
         download.headers.contains("graph-1.gsnap"),
@@ -1892,10 +1950,10 @@ fn a_server_on_a_store_directory_keeps_its_writes_across_restarts() {
         download.headers
     );
     assert!(download.body.starts_with("GRSLPACK"));
-    let current = get(port, "/api/export?format=gsnap");
+    let current = get(port, "/api/v1/export?format=gsnap");
     assert_eq!(current.status, 200);
     assert!(current.body.starts_with("GRSLPACK"));
-    assert_eq!(get(port, "/api/store/snapshot?commit=99").status, 404);
+    assert_eq!(get(port, "/api/v1/store/snapshot?commit=99").status, 404);
     drop(server); // killed: no clean close
 
     let server = start(&["--graph", &data_arg, "--ui-dir", &ui_arg]);
@@ -1909,8 +1967,14 @@ fn a_server_on_a_store_directory_keeps_its_writes_across_restarts() {
 
     // Without a store: no store endpoints.
     let server = start(&["--graph", "modern", "--ui-dir", &ui_arg]);
-    assert_eq!(get(server.port, "/api/store").json()["store"], Value::Null);
-    assert_eq!(post(server.port, "/api/store/checkpoint", "{}").status, 409);
+    assert_eq!(
+        get(server.port, "/api/v1/store").json()["store"],
+        Value::Null
+    );
+    assert_eq!(
+        post(server.port, "/api/v1/store/checkpoint", "{}").status,
+        409
+    );
 }
 
 /// Ctrl+C (SIGINT) stops the server and closes its store cleanly; a damaged store is served
@@ -1968,7 +2032,7 @@ fn ctrl_c_closes_the_store_cleanly_and_a_damaged_store_is_served_read_only() {
     let server = start(&["--graph", &data_arg, "--ui-dir", &ui_arg]);
     let info = get(server.port, "/api/info").json();
     assert_eq!(info["maintenance"]["recoverable"], false, "{info}");
-    let store = get(server.port, "/api/store").json();
+    let store = get(server.port, "/api/v1/store").json();
     let damage = store["store"]["maintenance"]["damage"].as_array().unwrap();
     assert_eq!(damage[0]["kind"], "wal_record", "{store}");
     assert_eq!(damage[0]["lost"], true, "{store}");
@@ -1980,7 +2044,7 @@ fn ctrl_c_closes_the_store_cleanly_and_a_damaged_store_is_served_read_only() {
     );
     assert_eq!(r["ok"], false, "{r}");
     assert!(r.to_string().contains("maintenance mode"), "{r}");
-    let checkpoint = post(server.port, "/api/store/checkpoint", "{}");
+    let checkpoint = post(server.port, "/api/v1/store/checkpoint", "{}");
     // Maintenance mode is store damage: 500, code 4003.
     assert_eq!(checkpoint.status, 500, "{}", checkpoint.body);
     assert_eq!(checkpoint.json()["code"], 4003, "{}", checkpoint.body);
@@ -1988,7 +2052,7 @@ fn ctrl_c_closes_the_store_cleanly_and_a_damaged_store_is_served_read_only() {
     let _ = std::fs::remove_dir_all(&data);
 }
 
-/// A backup directory is served READ-ONLY: `/api/info` and `/api/store` carry the marker for
+/// A backup directory is served READ-ONLY: `/api/info` and `/api/v1/store` carry the marker for
 /// the banner, queries read it, writes, checkpoints and marks are refused, a read-only view of
 /// an older commit it holds works.
 #[test]
@@ -2031,14 +2095,14 @@ fn a_backup_directory_is_served_read_only() {
             .contains("store restore"),
         "{info}"
     );
-    let store = get(server.port, "/api/store").json();
+    let store = get(server.port, "/api/v1/store").json();
     assert_eq!(store["store"]["backup"]["commitSeq"], 1, "{store}");
     let r = execute(server.port, r#"g.v().count().next()"#);
     assert_eq!(r["execution"]["results"], serde_json::json!([7]), "{r}");
     let r = execute(server.port, r#"g.add_v("x").to_list()"#);
     assert_eq!(r["ok"], false, "{r}");
     assert!(r.to_string().contains("is a backup"), "{r}");
-    for path in ["/api/store/checkpoint", "/api/store/mark"] {
+    for path in ["/api/v1/store/checkpoint", "/api/v1/store/mark"] {
         let answer = post(server.port, path, r#"{"name": "x"}"#);
         // A backup is read-only: 409, code 7003.
         assert_eq!(answer.status, 409, "{path}: {}", answer.body);
@@ -2046,7 +2110,7 @@ fn a_backup_directory_is_served_read_only() {
     }
     let view = ok_json(post(
         server.port,
-        "/api/store/view",
+        "/api/v1/store/view",
         r#"{"target": {"commit": 0}}"#,
     ));
     assert_eq!(view["view"]["commitSeq"], 0, "{view}");
@@ -2095,11 +2159,11 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
         assert_eq!(r["ok"], true, "{r}");
     };
     add("ann"); // commit 1
-    ok_json(post(port, "/api/store/mark", r#"{"name": "m1"}"#));
+    ok_json(post(port, "/api/v1/store/mark", r#"{"name": "m1"}"#));
     add("bob"); // commit 2
-    ok_json(post(port, "/api/store/checkpoint", r#"{"name": "two"}"#));
+    ok_json(post(port, "/api/v1/store/checkpoint", r#"{"name": "two"}"#));
     add("cy"); // commit 3
-    let store = ok_json(get(port, "/api/store"))["store"].clone();
+    let store = ok_json(get(port, "/api/v1/store"))["store"].clone();
     assert_eq!(store["commitSeq"], 3, "{store}");
     assert_eq!(store["view"], Value::Null, "{store}");
     let mark_time = store["marks"][0]["time"].as_i64().unwrap();
@@ -2107,7 +2171,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     // A read-only view at the mark: queries read it, writes are refused, Checkpoint too.
     let view = ok_json(post(
         port,
-        "/api/store/view",
+        "/api/v1/store/view",
         r#"{"target": {"mark": "m1"}}"#,
     ));
     assert_eq!(view["view"]["commitSeq"], 1, "{view}");
@@ -2130,36 +2194,46 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     assert!(r.to_string().contains("Back to the live graph"), "{r}");
     assert!(!r.to_string().contains("write-ahead"), "{r}");
     assert_eq!(names(port), serde_json::json!(["ann"]));
-    let refused = post(port, "/api/store/checkpoint", "{}");
+    let refused = post(port, "/api/v1/store/checkpoint", "{}");
     assert_eq!(refused.status, 409, "{}", refused.body);
     // By commit, by time (microseconds and RFC 3339).
     let view = ok_json(post(
         port,
-        "/api/store/view",
+        "/api/v1/store/view",
         r#"{"target": {"commit": 2}}"#,
     ));
     assert_eq!(view["view"]["commitSeq"], 2, "{view}");
     assert_eq!(names(port), serde_json::json!(["ann", "bob"]));
     let body = format!(r#"{{"target": {{"time": {mark_time}}}}}"#);
-    let view = ok_json(post(port, "/api/store/view", &body));
+    let view = ok_json(post(port, "/api/v1/store/view", &body));
     assert_eq!(view["view"]["commitSeq"], 1, "{view}");
     let view = ok_json(post(
         port,
-        "/api/store/view",
+        "/api/v1/store/view",
         r#"{"target": {"time": "2000-01-01T00:00Z"}}"#,
     ));
     assert_eq!(view["view"]["commitSeq"], 0, "{view}");
     assert_eq!(names(port), serde_json::json!([]));
     assert_eq!(
-        post(port, "/api/store/view", r#"{"target": {"mark": "nope"}}"#).status,
+        post(
+            port,
+            "/api/v1/store/view",
+            r#"{"target": {"mark": "nope"}}"#
+        )
+        .status,
         409
     );
-    assert_eq!(post(port, "/api/store/view", r#"{}"#).status, 400);
+    assert_eq!(post(port, "/api/v1/store/view", r#"{}"#).status, 400);
     assert_eq!(
-        post(port, "/api/store/view", r#"{"target": {"time": "noon"}}"#).status,
+        post(
+            port,
+            "/api/v1/store/view",
+            r#"{"target": {"time": "noon"}}"#
+        )
+        .status,
         400
     );
-    let live = ok_json(post(port, "/api/store/live", "{}"));
+    let live = ok_json(post(port, "/api/v1/store/live", "{}"));
     assert_eq!(live["view"], Value::Null);
     assert_eq!(names(port), serde_json::json!(["ann", "bob", "cy"]));
     assert_eq!(get(port, "/api/info").json()["view"], Value::Null);
@@ -2167,7 +2241,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     // A fork next to the store (the default directory), then a taken directory.
     let fork = ok_json(post(
         port,
-        "/api/store/fork",
+        "/api/v1/store/fork",
         r#"{"target": {"commit": 2}}"#,
     ));
     let fork_dir = fork["fork"]["dir"].as_str().unwrap().to_string();
@@ -2183,13 +2257,13 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     assert_eq!(String::from_utf8_lossy(&count.stdout).trim(), "2");
     let taken = post(
         port,
-        "/api/store/fork",
+        "/api/v1/store/fork",
         r#"{"target": {"commit": 2}, "dir": "data-fork-commit-2"}"#,
     );
     assert_eq!(taken.status, 409, "{}", taken.body);
     let again = ok_json(post(
         port,
-        "/api/store/fork",
+        "/api/v1/store/fork",
         r#"{"target": {"mark": "m1"}}"#,
     ));
     assert!(
@@ -2216,8 +2290,8 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
         assert_eq!(r["ok"], false, "cancelled by its Stop: {r}");
         ok_json(action.join().unwrap())
     };
-    waits_for_the_query("/api/store/view", r#"{"target": {"commit": 2}}"#);
-    let rolled = waits_for_the_query("/api/store/rollback", r#"{"target": {"mark": "m1"}}"#);
+    waits_for_the_query("/api/v1/store/view", r#"{"target": {"commit": 2}}"#);
+    let rolled = waits_for_the_query("/api/v1/store/rollback", r#"{"target": {"mark": "m1"}}"#);
     assert_eq!(rolled["rollback"]["target"], 1, "{rolled}");
     assert_eq!(rolled["rollback"]["previousCommitSeq"], 3, "{rolled}");
     assert!(
@@ -2236,7 +2310,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     assert_eq!(entry["restorable"], true, "{rolled}");
     assert_eq!(entry["firstCommitSeq"], 2, "{rolled}");
     assert!(entry["bytes"].as_u64().unwrap() > 0, "{rolled}");
-    let changes = ok_json(get(port, &format!("/api/store/attic/changes?id={id}")));
+    let changes = ok_json(get(port, &format!("/api/v1/store/attic/changes?id={id}")));
     assert_eq!(changes["commitCount"], 2, "{changes}");
     assert_eq!(changes["totals"]["addVertex"], 2, "{changes}");
     assert!(
@@ -2249,7 +2323,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     // Page by page: the second commit alone, the totals still over all.
     let page = ok_json(get(
         port,
-        &format!("/api/store/attic/changes?id={id}&offset=1&limit=1"),
+        &format!("/api/v1/store/attic/changes?id={id}&offset=1&limit=1"),
     ));
     assert_eq!(page["commits"].as_array().unwrap().len(), 1, "{page}");
     assert_eq!(page["commits"][0]["commitSeq"], 3, "{page}");
@@ -2257,19 +2331,23 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     assert_eq!(page["hasMore"], false, "{page}");
     assert_eq!(changes["limit"], 100, "{changes}");
     assert_eq!(
-        get(port, &format!("/api/store/attic/changes?id={id}&offset=x")).status,
+        get(
+            port,
+            &format!("/api/v1/store/attic/changes?id={id}&offset=x")
+        )
+        .status,
         400
     );
-    assert_eq!(get(port, "/api/store/attic/changes").status, 400);
+    assert_eq!(get(port, "/api/v1/store/attic/changes").status, 400);
     // An unknown attic entry is a state conflict: 409, code 7000.
-    assert_eq!(get(port, "/api/store/attic/changes?id=nope").status, 409);
-    let verified = ok_json(post(port, "/api/store/verify", "{}"));
+    assert_eq!(get(port, "/api/v1/store/attic/changes?id=nope").status, 409);
+    let verified = ok_json(post(port, "/api/v1/store/verify", "{}"));
     assert_eq!(verified["verify"]["ok"], true, "{verified}");
 
     // Restore: back at commit 3 with everything.
     let restored = ok_json(post(
         port,
-        "/api/store/attic/restore",
+        "/api/v1/store/attic/restore",
         &format!(r#"{{"id": "{id}"}}"#),
     ));
     assert_eq!(restored["restored"]["commitSeq"], 3, "{restored}");
@@ -2284,12 +2362,12 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     // After a new commit the entry can only be forked or removed.
     let rolled = ok_json(post(
         port,
-        "/api/store/rollback",
+        "/api/v1/store/rollback",
         r#"{"target": {"commit": 1}}"#,
     ));
     let id = rolled["rollback"]["attic"].as_str().unwrap().to_string();
     add("eve");
-    let store = ok_json(get(port, "/api/store"))["store"].clone();
+    let store = ok_json(get(port, "/api/v1/store"))["store"].clone();
     assert_eq!(store["attic"][0]["restorable"], false, "{store}");
     assert!(
         store["attic"][0]["restoreBlocked"]
@@ -2300,14 +2378,14 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     );
     let refused = post(
         port,
-        "/api/store/attic/restore",
+        "/api/v1/store/attic/restore",
         &format!(r#"{{"id": "{id}"}}"#),
     );
     // The store moved on since the rollback: a state conflict, 409 (code 7000).
     assert_eq!(refused.status, 409, "{}", refused.body);
     let forked = ok_json(post(
         port,
-        "/api/store/attic/fork",
+        "/api/v1/store/attic/fork",
         &format!(r#"{{"id": "{id}"}}"#),
     ));
     let attic_fork = forked["fork"]["dir"].as_str().unwrap().to_string();
@@ -2318,24 +2396,28 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     assert_eq!(String::from_utf8_lossy(&count.stdout).trim(), "3");
     ok_json(post(
         port,
-        "/api/store/attic/remove",
+        "/api/v1/store/attic/remove",
         &format!(r#"{{"id": "{id}"}}"#),
     ));
-    let store = ok_json(get(port, "/api/store"))["store"].clone();
+    let store = ok_json(get(port, "/api/v1/store"))["store"].clone();
     assert_eq!(store["attic"].as_array().unwrap().len(), 0, "{store}");
 
     // Delete mode: no attic entry; a target at or after the position is refused.
     let rolled = ok_json(post(
         port,
-        "/api/store/rollback",
+        "/api/v1/store/rollback",
         r#"{"target": {"commit": 0}, "delete": true}"#,
     ));
     assert_eq!(rolled["rollback"]["attic"], Value::Null, "{rolled}");
     assert_eq!(names(port), serde_json::json!([]));
-    let nothing = post(port, "/api/store/rollback", r#"{"target": {"commit": 5}}"#);
+    let nothing = post(
+        port,
+        "/api/v1/store/rollback",
+        r#"{"target": {"commit": 5}}"#,
+    );
     // Nothing after the target: a state conflict, 409 (code 7000).
     assert_eq!(nothing.status, 409, "{}", nothing.body);
-    assert_eq!(get(port, "/api/store/rollback").status, 405);
+    assert_eq!(get(port, "/api/v1/store/rollback").status, 405);
     drop(server);
 
     // Without a store: 409.
@@ -2343,7 +2425,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     assert_eq!(
         post(
             server.port,
-            "/api/store/view",
+            "/api/v1/store/view",
             r#"{"target": {"commit": 0}}"#
         )
         .status,
@@ -2381,18 +2463,18 @@ fn compact_answers_409_with_the_marks_it_would_make_unreachable() {
         assert_eq!(r["ok"], true, "{r}");
         if round < 2 {
             let body = format!(r#"{{"name": "m{round}"}}"#);
-            ok_json(post(port, "/api/store/mark", &body));
+            ok_json(post(port, "/api/v1/store/mark", &body));
         }
-        ok_json(post(port, "/api/store/checkpoint", "{}"));
+        ok_json(post(port, "/api/v1/store/checkpoint", "{}"));
     }
-    let store = ok_json(get(port, "/api/store"))["store"].clone();
+    let store = ok_json(get(port, "/api/v1/store"))["store"].clone();
     assert_eq!(
         store["compaction"]["pruneMarksUnreachable"],
         serde_json::json!(["m0", "m1"]),
         "{store}"
     );
     for body in ["{}", "", r#"{"dropMarks": false}"#] {
-        let refused = post(port, "/api/store/compact", body);
+        let refused = post(port, "/api/v1/store/compact", body);
         assert_eq!(refused.status, 409, "{}", refused.body);
         let answer = refused.json();
         assert_eq!(
@@ -2404,19 +2486,23 @@ fn compact_answers_409_with_the_marks_it_would_make_unreachable() {
         assert!(error.contains("\"m0\", \"m1\""), "{error}");
         assert!(error.contains("dropMarks"), "{error}");
     }
-    let after = ok_json(get(port, "/api/store"))["store"].clone();
+    let after = ok_json(get(port, "/api/v1/store"))["store"].clone();
     assert_eq!(after["marks"].as_array().unwrap().len(), 2, "{after}");
     assert_eq!(after["snapshots"], store["snapshots"], "nothing removed");
-    let done = ok_json(post(port, "/api/store/compact", r#"{"dropMarks": true}"#));
+    let done = ok_json(post(
+        port,
+        "/api/v1/store/compact",
+        r#"{"dropMarks": true}"#,
+    ));
     assert_eq!(
         done["compact"]["marksUnreachable"],
         serde_json::json!(["m0", "m1"]),
         "{done}"
     );
-    let after = ok_json(get(port, "/api/store"))["store"].clone();
+    let after = ok_json(get(port, "/api/v1/store"))["store"].clone();
     assert!(after["marks"].as_array().unwrap().is_empty(), "{after}");
     // No mark affected any more: no confirmation needed.
-    ok_json(post(port, "/api/store/compact", "{}"));
+    ok_json(post(port, "/api/v1/store/compact", "{}"));
     drop(server);
     for entry in std::fs::read_dir(&base).unwrap().flatten() {
         if entry.file_name().to_string_lossy().starts_with("data") {
@@ -2448,9 +2534,9 @@ fn a_single_file_store_is_served_with_the_compaction_advice_and_compact() {
             ),
         );
         assert_eq!(r["ok"], true, "{r}");
-        ok_json(post(port, "/api/store/checkpoint", "{}"));
+        ok_json(post(port, "/api/v1/store/checkpoint", "{}"));
     }
-    let store = ok_json(get(port, "/api/store"))["store"].clone();
+    let store = ok_json(get(port, "/api/v1/store"))["store"].clone();
     assert_eq!(store["kind"], "file", "{store}");
     assert!(
         store["space"]["totalBytes"].as_u64().unwrap() > 0,
@@ -2461,11 +2547,11 @@ fn a_single_file_store_is_served_with_the_compaction_advice_and_compact() {
     assert_eq!(advice["recommended"], false, "small: {advice}");
     assert_eq!(advice["decidedBy"], "total_bytes", "{advice}");
     assert_eq!(advice["pruneFirst"], true, "{advice}");
-    let polled = ok_json(get(port, "/api/store/compaction"));
+    let polled = ok_json(get(port, "/api/v1/store/compaction"));
     assert_eq!(polled["compaction"]["totalBytes"], advice["totalBytes"]);
     // Compact (the menu enables it only when recommended; the endpoint always runs it).
     let size = std::fs::metadata(&data).unwrap().len();
-    let compacted = ok_json(post(port, "/api/store/compact", "{}"));
+    let compacted = ok_json(post(port, "/api/v1/store/compact", "{}"));
     assert_eq!(compacted["compact"]["compacted"], true, "{compacted}");
     assert!(
         !compacted["compact"]["snapshotsRemoved"]
@@ -2483,10 +2569,10 @@ fn a_single_file_store_is_served_with_the_compaction_advice_and_compact() {
     );
     assert_eq!(r["ok"], true, "{r}");
     // A fork of a single-file store is a single file next to it.
-    ok_json(post(port, "/api/store/mark", r#"{"name": "here"}"#));
+    ok_json(post(port, "/api/v1/store/mark", r#"{"name": "here"}"#));
     let fork = ok_json(post(
         port,
-        "/api/store/fork",
+        "/api/v1/store/fork",
         r#"{"target": {"mark": "here"}}"#,
     ));
     let fork_path = fork["fork"]["dir"].as_str().unwrap().to_string();
@@ -2495,7 +2581,7 @@ fn a_single_file_store_is_served_with_the_compaction_advice_and_compact() {
         "{fork}"
     );
     assert!(std::path::Path::new(&fork_path).is_file());
-    assert_eq!(get(port, "/api/store/compact").status, 405);
+    assert_eq!(get(port, "/api/v1/store/compact").status, 405);
     drop(server);
     for entry in std::fs::read_dir(&base).unwrap().flatten() {
         if entry.file_name().to_string_lossy().starts_with("data") {
@@ -2608,7 +2694,7 @@ fn mcp_post(port: u16, extra: &[String], body: &str) -> Answer {
 }
 
 fn changes(port: u16) -> Value {
-    get(port, "/api/changes").json()
+    get(port, "/api/v1/changes").json()
 }
 
 #[test]
@@ -2703,7 +2789,7 @@ fn mcp_lifecycle_tools_resources_and_the_change_feed() {
         text.contains("rolled back") && text.contains("bogus"),
         "{text}"
     );
-    assert_eq!(get(port, "/api/graph").json()["vertexCount"], 7);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 7);
     let (error, text) = mcp.call("query", serde_json::json!({}));
     assert!(error && text.contains("script"), "{text}");
 
@@ -2711,7 +2797,7 @@ fn mcp_lifecycle_tools_resources_and_the_change_feed() {
     let r = request(
         port,
         "POST",
-        "/api/execute",
+        "/api/ui/execute",
         Some(r#"{"script": "g.add_v(\"tab\").next()"}"#),
         &[JSON, "X-Graphersal-Client: tab-1"],
     );
@@ -2896,7 +2982,7 @@ fn non_finite_floats_over_http_and_mcp() {
         serde_json::json!([[nan]]),
         "{r}"
     );
-    let element = get(port, "/api/element?kind=vertex&id=a").json();
+    let element = get(port, "/api/ui/element?kind=vertex&id=a").json();
     assert_eq!(element["properties"]["w"], nan, "{element}");
 
     let mut mcp = McpClient::connect(port, &[]);
@@ -2980,7 +3066,7 @@ fn mcp_read_only_token_and_off() {
         assert!(error, "{script}: {text}");
         assert!(text.to_lowercase().contains("denied"), "{script}: {text}");
     }
-    assert_eq!(get(port, "/api/graph").json()["vertexCount"], 6);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
     assert_eq!(changes(port)["version"], 0);
     // The browser is not read-only.
     assert_eq!(execute(port, r#"g.add_v("ok").next()"#)["mutated"], true);
@@ -3001,36 +3087,39 @@ fn saved_queries_over_http() {
     let ui = ui_dir("queries");
     let server = start(&["--graph", "modern", "--ui-dir", ui.to_str().unwrap()]);
     let port = server.port;
-    assert_eq!(get(port, "/api/queries").json(), serde_json::json!([]));
-    let defined = post(port, "/api/queries/define", OLDER_THAN).json();
+    assert_eq!(get(port, "/api/v1/queries").json(), serde_json::json!([]));
+    let defined = post(port, "/api/v1/queries/define", OLDER_THAN).json();
     assert_eq!(defined["ok"], true, "{defined}");
     assert_eq!(defined["query"]["params"][0]["default"], 30);
     // A catalog change is a commit: the change feed records it.
     assert_eq!(changes(port)["commitSeq"], 1);
     let refused = post(
         port,
-        "/api/queries/define",
+        "/api/v1/queries/define",
         r#"{"name": "x y", "body": "fn x() {}"}"#,
     );
     assert_eq!(refused.status, 400);
     assert_eq!(refused.json()["details"]["errors"][0]["field"], "name");
 
     assert_eq!(
-        get(port, "/api/queries?folder=people").json()[0]["name"],
+        get(port, "/api/v1/queries?folder=people").json()[0]["name"],
         "older_than"
     );
     assert_eq!(
-        get(port, "/api/queries?folder=other").json(),
+        get(port, "/api/v1/queries?folder=other").json(),
         serde_json::json!([])
     );
     assert_eq!(
-        get(port, "/api/queries/get?name=older_than").json()["status"],
+        get(port, "/api/v1/queries/get?name=older_than").json()["status"],
         "ok"
     );
-    assert_eq!(get(port, "/api/queries/get?name=none").json(), Value::Null);
+    assert_eq!(
+        get(port, "/api/v1/queries/get?name=none").json(),
+        Value::Null
+    );
     let text = post(
         port,
-        "/api/queries/call-text",
+        "/api/ui/queries/call-text",
         r#"{"name": "older_than", "args": {"age": 29}}"#,
     )
     .json();
@@ -3042,28 +3131,28 @@ fn saved_queries_over_http() {
     );
     let moved = post(
         port,
-        "/api/queries/move",
+        "/api/v1/queries/move",
         r#"{"name": "older_than", "folder": "a/b"}"#,
     )
     .json();
     assert_eq!(moved["folder"], "a/b");
     assert_eq!(
-        get(port, "/api/queries?folder=a%2Fb").json()[0]["name"],
+        get(port, "/api/v1/queries?folder=a%2Fb").json()[0]["name"],
         "older_than"
     );
-    let file = get(port, "/api/catalog/export").body;
+    let file = get(port, "/api/v1/catalog/export").body;
     assert!(file.contains("\"definitions\""), "{file}");
     assert_eq!(
-        post(port, "/api/queries/drop", r#"{"name": "older_than"}"#).json()["dropped"],
+        post(port, "/api/v1/queries/drop", r#"{"name": "older_than"}"#).json()["dropped"],
         true
     );
-    assert_eq!(get(port, "/api/graph").json()["savedQueries"], 0);
-    let loaded = post(port, "/api/catalog/load?replace=true", &file).json();
+    assert_eq!(get(port, "/api/v1/graph").json()["savedQueries"], 0);
+    let loaded = post(port, "/api/v1/catalog/load?replace=true", &file).json();
     assert_eq!(loaded["loaded"], 1, "{loaded}");
     assert_eq!(loaded["graph"]["savedQueries"], 1);
-    let bad = post(port, "/api/catalog/load", r#"{"definitions": 1}"#);
+    let bad = post(port, "/api/v1/catalog/load", r#"{"definitions": 1}"#);
     assert_eq!(bad.status, 422, "{}", bad.body);
-    assert_eq!(post(port, "/api/queries/drop", "{}").status, 400);
+    assert_eq!(post(port, "/api/v1/queries/drop", "{}").status, 400);
 }
 
 #[test]
@@ -3071,10 +3160,13 @@ fn compression_rules_over_http() {
     let ui = ui_dir("compression");
     let server = start(&["--graph", "modern", "--ui-dir", ui.to_str().unwrap()]);
     let port = server.port;
-    assert_eq!(get(port, "/api/compression").json(), serde_json::json!([]));
+    assert_eq!(
+        get(port, "/api/v1/compression").json(),
+        serde_json::json!([])
+    );
     let defined = post(
         port,
-        "/api/compression/define",
+        "/api/v1/compression/define",
         r#"{"name": "names", "label": "person", "path": "name", "minBytes": 1}"#,
     )
     .json();
@@ -3084,15 +3176,19 @@ fn compression_rules_over_http() {
     assert_eq!(changes(port)["commitSeq"], 1);
     let refused = post(
         port,
-        "/api/compression/define",
+        "/api/v1/compression/define",
         r#"{"name": "x", "label": "person", "path": "a[0]"}"#,
     );
     assert_eq!(refused.status, 400);
     assert_eq!(refused.json()["details"]["errors"][0]["field"], "path");
-    let listed = get(port, "/api/compression").json();
+    let listed = get(port, "/api/v1/compression").json();
     assert_eq!(listed[0]["name"], "names");
     assert!(listed[0]["stats"]["compressedValues"].is_u64());
-    let recompressed = post(port, "/api/compression/recompress", r#"{"name": "names"}"#);
+    let recompressed = post(
+        port,
+        "/api/v1/compression/recompress",
+        r#"{"name": "names"}"#,
+    );
     assert_eq!(recompressed.status, 200, "{}", recompressed.body);
     // Reads stay plain.
     let run = execute(
@@ -3103,20 +3199,24 @@ fn compression_rules_over_http() {
         run["execution"]["results"],
         serde_json::json!(["marko", "vadas", "josh", "peter"])
     );
-    assert_eq!(get(port, "/api/graph").json()["compressionRules"], 1);
-    let missing = post(port, "/api/compression/recompress", r#"{"name": "nope"}"#);
+    assert_eq!(get(port, "/api/v1/graph").json()["compressionRules"], 1);
+    let missing = post(
+        port,
+        "/api/v1/compression/recompress",
+        r#"{"name": "nope"}"#,
+    );
     assert_eq!(missing.status, 422, "{}", missing.body);
     // The catalog file carries the rule; loading it brings it back.
-    let file = get(port, "/api/catalog/export").body;
+    let file = get(port, "/api/v1/catalog/export").body;
     assert!(file.contains("\"compression\""), "{file}");
     assert_eq!(
-        post(port, "/api/compression/drop", r#"{"name": "names"}"#).json()["dropped"],
+        post(port, "/api/v1/compression/drop", r#"{"name": "names"}"#).json()["dropped"],
         true
     );
-    assert_eq!(get(port, "/api/graph").json()["compressionRules"], 0);
-    let loaded = post(port, "/api/catalog/load?replace=true", &file).json();
+    assert_eq!(get(port, "/api/v1/graph").json()["compressionRules"], 0);
+    let loaded = post(port, "/api/v1/catalog/load?replace=true", &file).json();
     assert_eq!(loaded["graph"]["compressionRules"], 1, "{loaded}");
-    assert_eq!(get(port, "/api/compression/define").status, 405);
+    assert_eq!(get(port, "/api/v1/compression/define").status, 405);
 }
 
 #[test]
@@ -3124,10 +3224,10 @@ fn property_indexes_over_http() {
     let ui = ui_dir("indexes");
     let server = start(&["--graph", "modern", "--ui-dir", ui.to_str().unwrap()]);
     let port = server.port;
-    assert_eq!(get(port, "/api/indexes").json(), serde_json::json!([]));
+    assert_eq!(get(port, "/api/v1/indexes").json(), serde_json::json!([]));
     let created = post(
         port,
-        "/api/indexes/create",
+        "/api/v1/indexes/create",
         r#"{"label": "person", "key": "age"}"#,
     )
     .json();
@@ -3138,15 +3238,15 @@ fn property_indexes_over_http() {
     assert_eq!(changes(port)["commitSeq"], 1);
     let refused = post(
         port,
-        "/api/indexes/create",
+        "/api/v1/indexes/create",
         r#"{"label": "person", "key": "age", "name": "ages"}"#,
     );
     assert_eq!(refused.status, 400);
     assert_eq!(refused.json()["details"]["errors"][0]["field"], "key");
-    let listed = get(port, "/api/indexes").json();
+    let listed = get(port, "/api/v1/indexes").json();
     assert_eq!(listed[0]["served"], true, "{listed}");
-    assert_eq!(get(port, "/api/graph").json()["propertyIndexes"], 1);
-    let memory = &get(port, "/api/statistics").json()["memory"];
+    assert_eq!(get(port, "/api/v1/graph").json()["propertyIndexes"], 1);
+    let memory = &get(port, "/api/v1/statistics").json()["memory"];
     assert!(
         memory["property_index_bytes"].as_u64().unwrap() > 0,
         "{memory}"
@@ -3160,17 +3260,17 @@ fn property_indexes_over_http() {
         serde_json::json!(["josh", "peter"])
     );
     // The catalog file carries the index; loading it brings it back.
-    let file = get(port, "/api/catalog/export").body;
+    let file = get(port, "/api/v1/catalog/export").body;
     assert!(file.contains("\"property_index\""), "{file}");
     assert_eq!(
-        post(port, "/api/indexes/drop", r#"{"name": "person_age"}"#).json()["dropped"],
+        post(port, "/api/v1/indexes/drop", r#"{"name": "person_age"}"#).json()["dropped"],
         true
     );
     assert_eq!(changes(port)["commitSeq"], 2);
-    assert_eq!(get(port, "/api/graph").json()["propertyIndexes"], 0);
-    let loaded = post(port, "/api/catalog/load?replace=true", &file).json();
+    assert_eq!(get(port, "/api/v1/graph").json()["propertyIndexes"], 0);
+    let loaded = post(port, "/api/v1/catalog/load?replace=true", &file).json();
     assert_eq!(loaded["graph"]["propertyIndexes"], 1, "{loaded}");
-    assert_eq!(get(port, "/api/indexes/create").status, 405);
+    assert_eq!(get(port, "/api/v1/indexes/create").status, 405);
 }
 
 #[test]
@@ -3254,18 +3354,18 @@ fn property_index_types_over_http_and_mcp() {
     // HTTP: the type is listed, an unknown one is an error of the field `type`.
     let created = post(
         port,
-        "/api/indexes/create",
+        "/api/v1/indexes/create",
         r#"{"label": "person", "key": "age", "type": "memory-ordered"}"#,
     )
     .json();
     assert_eq!(created["ok"], true, "{created}");
     assert_eq!(created["index"]["type"], "memory-ordered", "{created}");
-    let listed = get(port, "/api/indexes").json();
+    let listed = get(port, "/api/v1/indexes").json();
     assert_eq!(listed[0]["type"], "memory-ordered", "{listed}");
     assert_eq!(listed[0]["reason"], Value::Null, "{listed}");
     let refused = post(
         port,
-        "/api/indexes/create",
+        "/api/v1/indexes/create",
         r#"{"label": "person", "key": "name", "type": "hash"}"#,
     )
     .json();
@@ -3283,7 +3383,7 @@ fn property_index_types_over_http_and_mcp() {
     assert_eq!(set["ok"], true, "{set}");
     let refused = post(
         port,
-        "/api/indexes/create",
+        "/api/v1/indexes/create",
         r#"{"label": "doc", "key": "emb"}"#,
     )
     .json();
@@ -3364,7 +3464,7 @@ fn mcp_saved_query_tools_and_resource() {
     assert!(!error && text.contains("no saved queries"), "{text}");
 
     assert_eq!(
-        post(port, "/api/queries/define", OLDER_THAN).json()["ok"],
+        post(port, "/api/v1/queries/define", OLDER_THAN).json()["ok"],
         true
     );
     let (error, text) = mcp.call("list_saved_queries", serde_json::json!({"search": "OLDER"}));
@@ -3427,13 +3527,13 @@ fn mcp_saved_query_tools_and_resource() {
     ]);
     let port = server.port;
     assert_eq!(
-        post(port, "/api/queries/define", OLDER_THAN).json()["ok"],
+        post(port, "/api/v1/queries/define", OLDER_THAN).json()["ok"],
         true
     );
     // A query named like a built-in tool is reached through run_saved_query only.
     let statistics = r#"{"name": "statistics", "body": "fn statistics() { g.v().count() }"}"#;
     assert_eq!(
-        post(port, "/api/queries/define", statistics).json()["ok"],
+        post(port, "/api/v1/queries/define", statistics).json()["ok"],
         true
     );
     let mut mcp = McpClient::connect(port, &[]);
@@ -3457,7 +3557,7 @@ fn mcp_saved_query_tools_and_resource() {
     let (error, text) = mcp.call("run_saved_query", serde_json::json!({"name": "statistics"}));
     assert!(!error && text.contains('6'), "{text}");
     // tools/list follows the catalog.
-    post(port, "/api/queries/drop", r#"{"name": "older_than"}"#);
+    post(port, "/api/v1/queries/drop", r#"{"name": "older_than"}"#);
     assert!(!mcp.tool_names().iter().any(|n| n == "older_than"));
     let gone = mcp.rpc(
         "tools/call",
@@ -3487,8 +3587,11 @@ fn saved_queries_that_write_over_http_and_mcp() {
         "--mcp-query-tools",
     ]);
     let port = server.port;
-    assert_eq!(post(port, "/api/queries/define", define).json()["ok"], true);
-    let preview = post(port, "/api/queries/preview", r#"{"name": "add_ghost"}"#).json();
+    assert_eq!(
+        post(port, "/api/v1/queries/define", define).json()["ok"],
+        true
+    );
+    let preview = post(port, "/api/ui/queries/preview", r#"{"name": "add_ghost"}"#).json();
     assert_eq!(preview["changes"]["vertices_added"], 1, "{preview}");
     assert_eq!(ghosts(port), 0);
     let mut mcp = McpClient::connect(port, &[]);
@@ -3541,7 +3644,10 @@ fn saved_queries_that_write_over_http_and_mcp() {
         "--mcp-query-tools",
     ]);
     let port = server.port;
-    assert_eq!(post(port, "/api/queries/define", define).json()["ok"], true);
+    assert_eq!(
+        post(port, "/api/v1/queries/define", define).json()["ok"],
+        true
+    );
     let mut mcp = McpClient::connect(port, &[]);
     let (_, text) = mcp.call("list_saved_queries", serde_json::json!({}));
     assert!(text.contains("no saved queries"), "{text}");
@@ -3577,7 +3683,7 @@ fn saved_queries_written_in_gql_over_http_and_mcp() {
         "--mcp-query-tools",
     ]);
     let port = server.port;
-    let defined = post(port, "/api/queries/define", older).json();
+    let defined = post(port, "/api/v1/queries/define", older).json();
     assert_eq!(defined["ok"], true, "{defined}");
     assert_eq!(defined["query"]["language"], "gql");
     assert_eq!(defined["query"]["dialect"], "graphersal-gql/1");
@@ -3643,9 +3749,12 @@ fn saved_queries_written_in_gql_over_http_and_mcp() {
         "--mcp-read-only",
     ]);
     let port = server.port;
-    assert_eq!(post(port, "/api/queries/define", older).json()["ok"], true);
+    assert_eq!(
+        post(port, "/api/v1/queries/define", older).json()["ok"],
+        true
+    );
     let add = r#"{"name": "add_person", "language": "gql", "params": [{"name": "name", "schema": {"type": "string"}}], "body": "INSERT (:person {name: $name})"}"#;
-    assert_eq!(post(port, "/api/queries/define", add).json()["ok"], true);
+    assert_eq!(post(port, "/api/v1/queries/define", add).json()["ok"], true);
     let mut mcp = McpClient::connect(port, &[]);
     let (_, text) = mcp.call("list_saved_queries", serde_json::json!({}));
     assert!(
@@ -3665,7 +3774,7 @@ fn saved_queries_written_in_gql_over_http_and_mcp() {
 }
 
 /// The memory report of a graph with many labels is bounded on every path: the playground's
-/// `POST /api/memory/report` keeps 500 rows per list by default, MCP 50 (`limit` changes both),
+/// `POST /api/v1/memory/report` keeps 500 rows per list by default, MCP 50 (`limit` changes both),
 /// and both count the rows left out with their bytes.
 #[test]
 fn the_memory_report_of_many_labels_is_bounded_over_http_and_mcp() {
@@ -3685,7 +3794,7 @@ fn the_memory_report_of_many_labels_is_bounded_over_http_and_mcp() {
     );
     assert!(!error, "{text}");
 
-    let answer = post(port, "/api/memory/report", "{}").json();
+    let answer = post(port, "/api/v1/memory/report", "{}").json();
     assert_eq!(answer["ok"], true, "{answer}");
     let report = &answer["report"];
     assert_eq!(report["properties"].as_array().unwrap().len(), 500);
@@ -3812,7 +3921,7 @@ fn mcp_on_a_store_offers_the_graph_tools_only() {
     let opened = request(
         port,
         "POST",
-        "/api/store/view",
+        "/api/v1/store/view",
         Some(r#"{"target": {"commit": 0}}"#),
         &[JSON, "X-Graphersal-Client: tab-1"],
     );
@@ -3847,7 +3956,7 @@ fn mcp_on_a_store_offers_the_graph_tools_only() {
     );
 
     // Back to live (browser): no note, writes work again.
-    assert_eq!(post(port, "/api/store/live", "{}").status, 200);
+    assert_eq!(post(port, "/api/v1/store/live", "{}").status, 200);
     let (error, text) = mcp.call("graph_info", serde_json::json!({}));
     assert!(!error && !text.contains("\"note\""), "{text}");
     let (error, text) = mcp.call("query", serde_json::json!({"script": r#"g.add_v("x")"#}));
@@ -4042,109 +4151,115 @@ fn api_bodies() -> Vec<(&'static str, Value)> {
         "name": {"type": "string"}}}}});
     vec![
         (
-            "/api/execute",
+            "/api/ui/execute",
             json!({"script": "g.v().count()", "options": {"profile": true}}),
         ),
         (
-            "/api/execute",
+            "/api/ui/execute",
             json!({"script": "g.add_v(\"fz\").to_list()", "options": {}}),
         ),
         (
-            "/api/execute",
+            "/api/ui/execute",
             json!({"script": "1 + 1", "options": {"maxRows": 2, "maxItems": 2}}),
         ),
-        ("/api/schema/set", schema.clone()),
-        ("/api/schema/validate", schema.clone()),
-        ("/api/schema/diff", schema.clone()),
-        ("/api/schema/patch", json!({"vertices": {"person": null}})),
+        ("/api/v1/schema/set", schema.clone()),
+        ("/api/v1/schema/validate", schema.clone()),
+        ("/api/v1/schema/diff", schema.clone()),
         (
-            "/api/schema/validate-patch",
+            "/api/v1/schema/patch",
+            json!({"vertices": {"person": null}}),
+        ),
+        (
+            "/api/v1/schema/validate-patch",
             json!({"vertices": {"x": {"properties": {}}}}),
         ),
-        ("/api/store/checkpoint", json!({"name": "fz"})),
-        ("/api/store/mark", json!({"name": "fz"})),
-        ("/api/store/view", json!({"target": {"commit": 1}})),
-        ("/api/store/live", json!({})),
+        ("/api/v1/store/checkpoint", json!({"name": "fz"})),
+        ("/api/v1/store/mark", json!({"name": "fz"})),
+        ("/api/v1/store/view", json!({"target": {"commit": 1}})),
+        ("/api/v1/store/live", json!({})),
         (
-            "/api/store/rollback",
+            "/api/v1/store/rollback",
             json!({"target": {"commit": 1}, "delete": false}),
         ),
-        ("/api/store/attic/restore", json!({"id": "nope"})),
-        ("/api/store/attic/remove", json!({"id": "nope"})),
-        ("/api/store/verify", json!({})),
-        ("/api/cancel", json!({})),
+        ("/api/v1/store/attic/restore", json!({"id": "nope"})),
+        ("/api/v1/store/attic/remove", json!({"id": "nope"})),
+        ("/api/v1/store/verify", json!({})),
+        ("/api/v1/cancel", json!({})),
         (
-            "/api/layout",
+            "/api/ui/layout",
             json!({"vertexCount": 3, "edgeSource": [0, 1], "edgeTarget": [1, 2], "budgetMs": 5}),
         ),
-        ("/api/layout/step", json!({"job": 1, "budgetMs": 5})),
-        ("/api/layout/cancel", json!({"job": 1})),
-        ("/api/save", json!({})),
+        ("/api/ui/layout/step", json!({"job": 1, "budgetMs": 5})),
+        ("/api/ui/layout/cancel", json!({"job": 1})),
+        ("/api/v1/save", json!({})),
         (
-            "/api/queries/define",
+            "/api/v1/queries/define",
             json!({"name": "fz", "params": [{"name": "n", "schema": {"type": "integer"}, "default": 1}],
                    "body": "fn fz(n) { g.v().limit(n) }"}),
         ),
-        ("/api/queries/move", json!({"name": "fz", "folder": "a/b"})),
         (
-            "/api/queries/call-text",
+            "/api/v1/queries/move",
+            json!({"name": "fz", "folder": "a/b"}),
+        ),
+        (
+            "/api/ui/queries/call-text",
             json!({"name": "fz", "args": {"n": 2, "s": "x\"y"}}),
         ),
-        ("/api/queries/drop", json!({"name": "fz"})),
+        ("/api/v1/queries/drop", json!({"name": "fz"})),
         (
-            "/api/catalog/load",
+            "/api/v1/catalog/load",
             json!({"definitions": [{"kind": "query", "name": "fz", "source": "fn fz() { 1 }"}]}),
         ),
         (
-            "/api/compression/define",
+            "/api/v1/compression/define",
             json!({"name": "fz", "label": "person", "path": "name", "minBytes": 1}),
         ),
-        ("/api/compression/recompress", json!({"name": "fz"})),
-        ("/api/compression/drop", json!({"name": "fz"})),
+        ("/api/v1/compression/recompress", json!({"name": "fz"})),
+        ("/api/v1/compression/drop", json!({"name": "fz"})),
         (
-            "/api/indexes/create",
+            "/api/v1/indexes/create",
             json!({"label": "person", "key": "name", "name": "fz"}),
         ),
         (
-            "/api/indexes/create",
+            "/api/v1/indexes/create",
             json!({"label": "", "key": "a\u{0}b", "name": "fz fz", "element": "nope"}),
         ),
-        ("/api/indexes/drop", json!({"name": "fz"})),
+        ("/api/v1/indexes/drop", json!({"name": "fz"})),
     ]
 }
 
 /// GET paths with hostile query values.
 const API_GETS: &[&str] = &[
     "/api/info",
-    "/api/changes",
-    "/api/graph",
-    "/api/schema",
-    "/api/schema/stored",
-    "/api/schema/infer",
-    "/api/graph-view?maxNodes=18446744073709551615&maxEdges=18446744073709551615",
-    "/api/graph-view?maxNodes=-1&maxEdges=x",
-    "/api/element?kind=vertex&id=%ZZ",
-    "/api/element?kind=%00&id=1",
-    "/api/element?kind=edge",
-    "/api/element?kind=vertex&id=%F0%9F%9A%80",
-    "/api/completions",
-    "/api/token-values",
-    "/api/memory",
-    "/api/statistics",
-    "/api/export?format=gsnap",
-    "/api/export?format=graphml",
-    "/api/export?format=%00",
-    "/api/store",
-    "/api/store/snapshot?commit=18446744073709551615",
-    "/api/store/snapshot?commit=-1",
-    "/api/store/attic/changes?id=%ZZ&offset=18446744073709551615&limit=18446744073709551615",
-    "/api/store/attic/changes?id=nope&offset=x",
-    "/api/store/attic/changes?id=%F0%9F%9A%80+%2e%2e",
-    "/api/queries?folder=%ZZ",
-    "/api/queries?folder=a%2Fb",
-    "/api/queries/get?name=%F0%9F%9A%80",
-    "/api/catalog/export",
-    "/api/indexes",
+    "/api/v1/changes",
+    "/api/v1/graph",
+    "/api/ui/schema",
+    "/api/v1/schema/stored",
+    "/api/v1/schema/infer",
+    "/api/ui/graph-view?maxNodes=18446744073709551615&maxEdges=18446744073709551615",
+    "/api/ui/graph-view?maxNodes=-1&maxEdges=x",
+    "/api/ui/element?kind=vertex&id=%ZZ",
+    "/api/ui/element?kind=%00&id=1",
+    "/api/ui/element?kind=edge",
+    "/api/ui/element?kind=vertex&id=%F0%9F%9A%80",
+    "/api/ui/completions",
+    "/api/ui/token-values",
+    "/api/v1/memory",
+    "/api/v1/statistics",
+    "/api/v1/export?format=gsnap",
+    "/api/v1/export?format=graphml",
+    "/api/v1/export?format=%00",
+    "/api/v1/store",
+    "/api/v1/store/snapshot?commit=18446744073709551615",
+    "/api/v1/store/snapshot?commit=-1",
+    "/api/v1/store/attic/changes?id=%ZZ&offset=18446744073709551615&limit=18446744073709551615",
+    "/api/v1/store/attic/changes?id=nope&offset=x",
+    "/api/v1/store/attic/changes?id=%F0%9F%9A%80+%2e%2e",
+    "/api/v1/queries?folder=%ZZ",
+    "/api/v1/queries?folder=a%2Fb",
+    "/api/v1/queries/get?name=%F0%9F%9A%80",
+    "/api/v1/catalog/export",
+    "/api/v1/indexes",
     "/%FF%FE",
     "/%2",
     "/api/",
@@ -4401,7 +4516,7 @@ fn hostile_api_and_mcp_requests_get_clean_answers() {
     // Still serving, and nothing panicked.
     assert_eq!(get(port, "/api/info").status, 200);
     // Back to the live graph if a fuzzed view is open, then a run.
-    post(port, "/api/store/live", "{}");
+    post(port, "/api/v1/store/live", "{}");
     let r = execute(port, "1 + 1");
     assert_eq!(r["ok"], true, "{r}");
     drop(server);
@@ -4431,7 +4546,7 @@ fn an_absurd_content_length_does_not_abort_the_server() {
     let port = server.port;
     for (method, path) in [
         ("GET", "/api/info"),
-        ("POST", "/api/execute"),
+        ("POST", "/api/ui/execute"),
         ("POST", "/mcp"),
     ] {
         for length in [1u64 << 62, u64::MAX / 2, 1 << 40] {
@@ -4457,10 +4572,10 @@ fn an_absurd_content_length_does_not_abort_the_server() {
     assert_eq!(execute(port, "1 + 1")["ok"], true);
 }
 
-/// Backups over HTTP (`POST /api/store/backup`: full next to the store, then increments) and
+/// Backups over HTTP (`POST /api/v1/store/backup`: full next to the store, then increments) and
 /// damage found while the store is served: the backup is refused with the report, the store
-/// turns read-only (its damage policy `maintenance`), `/api/info`, `/api/changes`,
-/// `/api/store` and the MCP `graph_info` show it, and a backup from memory saves the graph.
+/// turns read-only (its damage policy `maintenance`), `/api/info`, `/api/v1/changes`,
+/// `/api/v1/store` and the MCP `graph_info` show it, and a backup from memory saves the graph.
 #[test]
 fn backups_over_http_and_damage_found_while_served() {
     let ui = ui_dir("bk1");
@@ -4489,7 +4604,7 @@ fn backups_over_http_and_damage_found_while_served() {
         r#"g.add_v("person").property("name", "ann").to_list()"#,
     );
     assert_eq!(r["ok"], true, "{r}");
-    let store = get(port, "/api/store").json();
+    let store = get(port, "/api/v1/store").json();
     assert_eq!(store["store"]["damagePolicy"], "maintenance", "{store}");
     assert_eq!(
         store["store"]["storeId"].as_str().map(str::len),
@@ -4497,7 +4612,7 @@ fn backups_over_http_and_damage_found_while_served() {
         "{store}"
     );
     assert_eq!(store["store"]["frozenByDamage"], false, "{store}");
-    let first = ok_json(post(port, "/api/store/backup", "{}"));
+    let first = ok_json(post(port, "/api/v1/store/backup", "{}"));
     assert_eq!(first["backup"]["incremental"], false, "{first}");
     assert!(default_backup.join("GRAPH").exists());
     let r = execute(
@@ -4505,13 +4620,13 @@ fn backups_over_http_and_damage_found_while_served() {
         r#"g.add_v("person").property("name", "bob").to_list()"#,
     );
     assert_eq!(r["ok"], true, "{r}");
-    let second = ok_json(post(port, "/api/store/backup", "{}"));
+    let second = ok_json(post(port, "/api/v1/store/backup", "{}"));
     assert_eq!(second["backup"]["incremental"], true, "{second}");
     assert_eq!(second["backup"]["commitSeq"], 2, "{second}");
     // Refused while no damage is known.
     let refused = post(
         port,
-        "/api/store/backup",
+        "/api/v1/store/backup",
         r#"{"from_memory": true, "dir": "bk1-saved"}"#,
     );
     assert_eq!(refused.status, 409, "{}", refused.body);
@@ -4526,7 +4641,7 @@ fn backups_over_http_and_damage_found_while_served() {
     let at = bytes.len() - 5;
     bytes[at] ^= 0x40;
     std::fs::write(&wal, bytes).unwrap();
-    let damaged = post(port, "/api/store/backup", r#"{"dir": "bk1-other"}"#);
+    let damaged = post(port, "/api/v1/store/backup", r#"{"dir": "bk1-other"}"#);
     // A backup stopped on damage: 500, code 4008.
     assert_eq!(damaged.status, 500, "{}", damaged.body);
     assert_eq!(damaged.json()["code"], 4008, "{}", damaged.body);
@@ -4537,7 +4652,7 @@ fn backups_over_http_and_damage_found_while_served() {
     assert_eq!(info["damageFound"]["frozen"], true, "{info}");
     assert_eq!(info["damageFound"]["foundBy"], "backup", "{info}");
     assert_eq!(changes(port)["damageFound"]["frozen"], true);
-    let store = get(port, "/api/store").json();
+    let store = get(port, "/api/v1/store").json();
     assert_eq!(store["store"]["frozenByDamage"], true, "{store}");
     assert_eq!(store["store"]["backupFromMemory"], true, "{store}");
     assert!(
@@ -4562,7 +4677,7 @@ fn backups_over_http_and_damage_found_while_served() {
     // Saved from memory, restored: the live graph.
     let from_memory = ok_json(post(
         port,
-        "/api/store/backup",
+        "/api/v1/store/backup",
         r#"{"from_memory": true, "dir": "bk1-saved"}"#,
     ));
     assert_eq!(from_memory["backup"]["fromMemory"], true, "{from_memory}");
@@ -4633,7 +4748,7 @@ fn schema_flag_loads_the_graph_against_the_schema() {
     let answer = execute(port, r#"type_of(g.v().values("uid").next())"#);
     assert_eq!(answer["ok"], true, "{answer}");
     assert!(answer.to_string().contains("Uuid"), "{answer}");
-    assert_eq!(get(port, "/api/graph").json()["name"], "graph.graphml");
+    assert_eq!(get(port, "/api/v1/graph").json()["name"], "graph.graphml");
     drop(server);
 
     // Data that violates the schema stops the start with exit code 1, nothing served.
@@ -4675,7 +4790,7 @@ fn the_server_listens_on_the_ipv6_loopback_too() {
         .unwrap();
     write!(
         stream,
-        "GET /api/graph HTTP/1.1\r\nConnection: close\r\nHost: [::1]:{port}\r\n\r\n"
+        "GET /api/v1/graph HTTP/1.1\r\nConnection: close\r\nHost: [::1]:{port}\r\n\r\n"
     )
     .unwrap();
     let mut raw = String::new();
@@ -4704,15 +4819,15 @@ fn save_without_schema_flag_warns_about_a_stored_schema() {
     ]);
     let port = server.port;
     // No schema: no warning.
-    let saved = post(port, "/api/save", "").json();
+    let saved = post(port, "/api/v1/save", "").json();
     assert!(saved["warning"].is_null(), "{saved}");
     assert!(saved["schemaPath"].is_null(), "{saved}");
     // A stored schema cannot go into GraphML: the answer says so, and no file is written
     // beside the graph.
-    let inferred = get(port, "/api/schema/infer").json();
-    let set = post(port, "/api/schema/set?mode=open", &inferred.to_string());
+    let inferred = get(port, "/api/v1/schema/infer").json();
+    let set = post(port, "/api/v1/schema/set?mode=open", &inferred.to_string());
     assert_eq!(set.status, 200, "{}", set.body);
-    let saved = post(port, "/api/save", "").json();
+    let saved = post(port, "/api/v1/save", "").json();
     let warning = saved["warning"].as_str().unwrap_or_default();
     assert!(warning.contains("--schema FILE"), "{saved}");
     assert!(warning.contains("Save schema"), "{saved}");
@@ -4760,11 +4875,11 @@ fn save_writes_the_schema_back_to_the_schema_file() {
     // A new label in the schema and a vertex of it in the data.
     let patch = r#"{"vertices": {"gadget": {"schema": {"type": "object",
         "properties": {"size": {"type": "integer"}}}}}}"#;
-    let patched = post(port, "/api/schema/patch", patch);
+    let patched = post(port, "/api/v1/schema/patch", patch);
     assert_eq!(patched.status, 200, "{}", patched.body);
     let added = execute(port, r#"g.add_v("gadget").property("size", 3).next()"#);
     assert_eq!(added["ok"], true, "{added}");
-    let saved = post(port, "/api/save", "").json();
+    let saved = post(port, "/api/v1/save", "").json();
     assert!(saved["warning"].is_null(), "{saved}");
     assert_eq!(
         saved["schemaPath"],
@@ -5083,7 +5198,7 @@ mod ai_chat {
     }
 
     fn create(port: u16, who: &str) -> String {
-        let answer = call(port, "POST", "/api/ai/conversations", Some("{}"), who);
+        let answer = call(port, "POST", "/api/ui/ai/conversations", Some("{}"), who);
         assert_eq!(answer.status, 200, "{}", answer.body);
         let id = answer.json()["id"].as_str().unwrap().to_string();
         assert_eq!(id.len(), 32, "a random 128-bit id: {id}");
@@ -5094,21 +5209,21 @@ mod ai_chat {
         call(
             port,
             "POST",
-            &format!("/api/ai/conversations/{id}/messages"),
+            &format!("/api/ui/ai/conversations/{id}/messages"),
             Some(&json!({ "text": text }).to_string()),
             who,
         )
     }
 
     fn stop(port: u16, who: &str, id: &str) -> Value {
-        let path = format!("/api/ai/conversations/{id}/stop");
+        let path = format!("/api/ui/ai/conversations/{id}/stop");
         let answer = call(port, "POST", &path, Some("{}"), who);
         assert_eq!(answer.status, 200, "{}", answer.body);
         answer.json()
     }
 
     fn events(port: u16, who: &str, id: &str) -> Value {
-        let path = format!("/api/ai/conversations/{id}/events?after=0");
+        let path = format!("/api/ui/ai/conversations/{id}/events?after=0");
         let answer = call(port, "GET", &path, None, who);
         assert_eq!(answer.status, 200, "{}", answer.body);
         answer.json()
@@ -5157,7 +5272,13 @@ mod ai_chat {
         let port = server.port;
         let define =
             r#"{"name": "add_ghost", "body": "fn add_ghost() { g.add_v(\"ghost\").next() }"}"#;
-        let answer = request(port, "POST", "/api/queries/define", Some(define), &[JSON]);
+        let answer = request(
+            port,
+            "POST",
+            "/api/v1/queries/define",
+            Some(define),
+            &[JSON],
+        );
         assert_eq!(answer.json()["ok"], true, "{}", answer.body);
         let count = || {
             super::execute(port, "g.v().has_label(\"ghost\").count().next()")["execution"]
@@ -5216,14 +5337,14 @@ mod ai_chat {
         let mock = MockLlm::start();
         let server = start_ai("ai-process", &mock, "");
         let port = server.port;
-        let empty = get(port, "/api/statistics").json();
+        let empty = get(port, "/api/v1/statistics").json();
         assert_eq!(empty["process"]["aiChat"]["conversations"], 0, "{empty}");
         assert_eq!(empty["process"]["aiChat"]["historyBytes"], 0, "{empty}");
         assert_eq!(empty["process"]["models"], serde_json::json!([]), "{empty}");
         let id = create(port, "page-p");
         assert_eq!(send(port, "page-p", &id, "hello there").status, 200);
         finished(port, "page-p", &id);
-        let stats = get(port, "/api/statistics").json();
+        let stats = get(port, "/api/v1/statistics").json();
         assert_eq!(stats["process"]["aiChat"]["conversations"], 1, "{stats}");
         let bytes = stats["process"]["aiChat"]["historyBytes"].as_u64().unwrap();
         assert!(bytes >= "hello there".len() as u64, "{stats}");
@@ -5270,13 +5391,13 @@ mod ai_chat {
             assert_eq!(event["seq"], n + 1);
         }
         // The query really ran on the served graph, and the feed names the agent.
-        assert_eq!(get(port, "/api/graph").json()["vertexCount"], 7);
-        let feed = get(port, "/api/changes").json();
+        assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 7);
+        let feed = get(port, "/api/v1/changes").json();
         let last = feed["recent"].as_array().unwrap().last().unwrap().clone();
         assert_eq!(last["by"], "ai", "{feed}");
         assert_eq!(last["detail"], id.as_str(), "{feed}");
         // Polling with `after` returns only the new events.
-        let path = format!("/api/ai/conversations/{id}/events?after=4");
+        let path = format!("/api/ui/ai/conversations/{id}/events?after=4");
         let tail = call(port, "GET", &path, None, "page-1").json();
         assert_eq!(tail["events"].as_array().unwrap().len(), 1, "{tail}");
         assert_eq!(tail["last"], 5);
@@ -5382,7 +5503,7 @@ mod ai_chat {
         assert_eq!(result["ok"], false, "{result}");
         let text = result["text"].as_str().unwrap();
         assert!(text.contains("denied"), "{text}");
-        assert_eq!(get(port, "/api/graph").json()["vertexCount"], 6);
+        assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
         let first = &mock.requests()[0];
         let tools: Vec<&str> = first["tools"]
             .as_array()
@@ -5464,7 +5585,7 @@ mod ai_chat {
         assert!(system.contains("at most 2 tool calls"), "{system}");
 
         // The finished turn is stored compressed and still continues the chat.
-        let stats = get(port, "/api/statistics").json();
+        let stats = get(port, "/api/v1/statistics").json();
         let chat = &stats["process"]["aiChat"];
         let stored = chat["historyBytes"].as_u64().unwrap();
         let raw = chat["historyUncompressedBytes"].as_u64().unwrap();
@@ -5490,27 +5611,33 @@ mod ai_chat {
         let port = server.port;
 
         // A conversation needs the page's id.
-        let anonymous = request(port, "POST", "/api/ai/conversations", Some("{}"), &[JSON]);
+        let anonymous = request(
+            port,
+            "POST",
+            "/api/ui/ai/conversations",
+            Some("{}"),
+            &[JSON],
+        );
         assert_eq!(anonymous.status, 400, "{}", anonymous.body);
         let mine = create(port, "page-a");
         let other = create(port, "page-b");
         assert_ne!(mine, other);
         // Another client can neither read nor post to it, nor stop or delete it.
-        let path = format!("/api/ai/conversations/{mine}/events?after=0");
+        let path = format!("/api/ui/ai/conversations/{mine}/events?after=0");
         assert_eq!(call(port, "GET", &path, None, "page-b").status, 403);
         assert_eq!(send(port, "page-b", &mine, "hi").status, 403);
-        let stop_path = format!("/api/ai/conversations/{mine}/stop");
+        let stop_path = format!("/api/ui/ai/conversations/{mine}/stop");
         assert_eq!(
             call(port, "POST", &stop_path, Some("{}"), "page-b").status,
             403
         );
-        let conversation = format!("/api/ai/conversations/{mine}");
+        let conversation = format!("/api/ui/ai/conversations/{mine}");
         assert_eq!(
             call(port, "DELETE", &conversation, None, "page-b").status,
             403
         );
         // Unknown ids are 404.
-        let unknown = "/api/ai/conversations/0123456789abcdef0123456789abcdef/events";
+        let unknown = "/api/ui/ai/conversations/0123456789abcdef0123456789abcdef/events";
         assert_eq!(call(port, "GET", unknown, None, "page-a").status, 404);
 
         // Concurrent turns of two conversations; a second send while a turn runs is 409.
@@ -5556,7 +5683,13 @@ mod ai_chat {
         let ui = ui_dir("ai-off");
         let plain = start(&["--graph", "modern", "--ui-dir", ui.to_str().unwrap()]);
         assert_eq!(get(plain.port, "/api/info").json()["ai"], Value::Null);
-        let off = call(plain.port, "POST", "/api/ai/conversations", Some("{}"), "p");
+        let off = call(
+            plain.port,
+            "POST",
+            "/api/ui/ai/conversations",
+            Some("{}"),
+            "p",
+        );
         assert_eq!(off.status, 404, "{}", off.body);
     }
 
@@ -5741,7 +5874,7 @@ mod ai_chat {
         assert_eq!(stop(port, "page-a", &a)["stopped"], true);
         let a_events = finished(port, "page-a", &a);
         assert_eq!(a_events.last().unwrap()["stopped"], true);
-        assert_eq!(get(port, "/api/graph").json()["vertexCount"], 6);
+        assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
         // Nothing runs any more: a second stop stops nothing.
         assert_eq!(stop(port, "page-a", &a)["stopped"], false);
         // The stopped conversation takes a new message; its history stays valid.
@@ -5803,7 +5936,7 @@ fn property_index_transforms_over_http_and_mcp() {
     // HTTP: the transform is stored, listed and names the default; a plain index beside it.
     let created = post(
         port,
-        "/api/indexes/create",
+        "/api/v1/indexes/create",
         r#"{"label": "person", "key": "name", "transform": "to_lower"}"#,
     )
     .json();
@@ -5816,16 +5949,16 @@ fn property_index_transforms_over_http_and_mcp() {
     assert_eq!(created["index"]["stats"]["skipped"], 0, "{created}");
     let plain = post(
         port,
-        "/api/indexes/create",
+        "/api/v1/indexes/create",
         r#"{"label": "person", "key": "name"}"#,
     )
     .json();
     assert_eq!(plain["index"]["transform"], Value::Null, "{plain}");
-    let listed = get(port, "/api/indexes").json();
+    let listed = get(port, "/api/v1/indexes").json();
     assert_eq!(listed.as_array().unwrap().len(), 2, "{listed}");
     let refused = post(
         port,
-        "/api/indexes/create",
+        "/api/v1/indexes/create",
         r#"{"label": "person", "key": "name", "transform": "upper"}"#,
     )
     .json();
@@ -6004,12 +6137,12 @@ fn the_banner_lists_the_database_models() {
     let _ = std::fs::remove_dir_all(store.parent().unwrap());
 }
 
-/// `GET /api/statistics` carries `process.memory`: the whole process (RSS where the OS gives
+/// `GET /api/v1/statistics` carries `process.memory`: the whole process (RSS where the OS gives
 /// one, the live heap of the installed tracking allocator).
 #[test]
 fn the_statistics_report_the_memory_of_the_whole_process() {
     let server = start(&["--graph", "modern"]);
-    let stats = get(server.port, "/api/statistics").json();
+    let stats = get(server.port, "/api/v1/statistics").json();
     let memory = &stats["process"]["memory"];
     assert!(memory["source"].is_string(), "{stats}");
     assert!(memory["liveHeapBytes"].as_u64().unwrap() > 0, "{stats}");
@@ -6020,12 +6153,12 @@ fn the_statistics_report_the_memory_of_the_whole_process() {
     }
 }
 
-/// `GET /api/statistics` and the MCP `statistics` tool carry the process memory bar: used,
+/// `GET /api/v1/statistics` and the MCP `statistics` tool carry the process memory bar: used,
 /// limit (the `--memory-limit`), its source, the percentage and the segments.
 #[test]
 fn statistics_report_used_limit_and_percent() {
     let server = start(&["--graph", "modern", "--memory-limit", "4294967296", "--mcp"]);
-    let stats = get(server.port, "/api/statistics").json();
+    let stats = get(server.port, "/api/v1/statistics").json();
     let memory = &stats["process"]["memory"];
     assert_eq!(memory["limitBytes"], 4_294_967_296u64, "{memory}");
     assert_eq!(memory["limitSource"], "configured", "{memory}");
@@ -6091,7 +6224,7 @@ fn the_start_banner_shows_the_ceiling_percentage() {
 }
 
 /// A store's model with `--server`: once a query loaded it, the process memory block of
-/// `GET /api/statistics` lists it with its estimated size, and has no AI Chat member without
+/// `GET /api/v1/statistics` lists it with its estimated size, and has no AI Chat member without
 /// `--ai`.
 #[cfg(feature = "model2vec")]
 #[test]
@@ -6103,7 +6236,7 @@ fn the_statistics_list_a_loaded_model_in_the_process_memory() {
         r#"g.v().has_label("software").embed("name").to_list().len()"#,
     );
     assert_eq!(r["ok"], true, "{r}");
-    let stats = get(server.port, "/api/statistics").json();
+    let stats = get(server.port, "/api/v1/statistics").json();
     let models = stats["process"]["models"].as_array().expect("models");
     assert_eq!(models.len(), 1, "{stats}");
     assert_eq!(models[0]["name"], "acme/tiny");
@@ -6128,7 +6261,7 @@ fn the_statistics_show_the_measured_size_of_a_loaded_model() {
         r#"g.v().has_label("software").embed("name").to_list().len()"#,
     );
     assert_eq!(r["ok"], true, "{r}");
-    let stats = get(server.port, "/api/statistics").json();
+    let stats = get(server.port, "/api/v1/statistics").json();
     let model = &stats["process"]["models"][0];
     assert_eq!(model["measured"], true, "{stats}");
     let bytes = model["bytes"].as_u64().unwrap();
@@ -6158,7 +6291,7 @@ fn the_read_only_statistics_list_a_loaded_model_too() {
         r#"g.v().has_label("software").embed("name").to_list().len()"#,
     );
     assert_eq!(r["ok"], true, "{r}");
-    let stats = get(server.port, "/api/statistics").json();
+    let stats = get(server.port, "/api/v1/statistics").json();
     let models = stats["process"]["models"].as_array().expect("models");
     assert_eq!(models.len(), 1, "{stats}");
     assert_eq!(models[0]["name"], "acme/tiny");
@@ -6170,7 +6303,7 @@ fn the_read_only_statistics_list_a_loaded_model_too() {
     let _ = std::fs::remove_dir_all(store.parent().unwrap());
 }
 
-/// Issue #12: `POST /api/compression/estimate` and the MCP tool `estimate_compression` answer
+/// Issue #12: `POST /api/v1/compression/estimate` and the MCP tool `estimate_compression` answer
 /// the candidates and change nothing; the tool is a reading one, offered and allowed in
 /// read-only mode.
 #[test]
@@ -6188,7 +6321,7 @@ fn a_compression_estimate_over_http_and_mcp_changes_nothing() {
     let port = server.port;
     let answer = post(
         port,
-        "/api/compression/estimate",
+        "/api/v1/compression/estimate",
         r#"{"label": "person", "path": "name"}"#,
     )
     .json();
@@ -6204,7 +6337,7 @@ fn a_compression_estimate_over_http_and_mcp_changes_nothing() {
     );
     let refused = post(
         port,
-        "/api/compression/estimate",
+        "/api/v1/compression/estimate",
         r#"{"label": "person", "path": "a[0]"}"#,
     )
     .json();
@@ -6212,7 +6345,7 @@ fn a_compression_estimate_over_http_and_mcp_changes_nothing() {
         refused["details"]["errors"][0]["field"], "path",
         "{refused}"
     );
-    assert_eq!(get(port, "/api/compression/estimate").status, 405);
+    assert_eq!(get(port, "/api/v1/compression/estimate").status, 405);
 
     let mut mcp = McpClient::connect(port, &[]);
     let tools = mcp.rpc("tools/list", serde_json::json!({}));
@@ -6241,7 +6374,10 @@ fn a_compression_estimate_over_http_and_mcp_changes_nothing() {
     );
     assert!(!error && text.contains('4'), "{text}");
     assert_eq!(changes(port)["version"], 0, "nothing was committed");
-    assert_eq!(get(port, "/api/compression").json(), serde_json::json!([]));
+    assert_eq!(
+        get(port, "/api/v1/compression").json(),
+        serde_json::json!([])
+    );
 }
 
 /// GQL over HTTP runs on the dev server's session thread: the deepest nesting the parser accepts
@@ -6260,7 +6396,7 @@ fn gql_runs_on_the_dev_server_session_thread() {
         )
     };
     let body = serde_json::json!({ "script": nested(126), "options": {} });
-    let answer = post(port, "/api/execute", &body.to_string());
+    let answer = post(port, "/api/ui/execute", &body.to_string());
     assert_eq!(answer.status, 200, "{}", answer.body);
     assert!(
         answer.body.contains(r#"{"n":"marko","a":29}"#),
@@ -6758,7 +6894,7 @@ fn mcp_saved_query_tools_page() {
     let (server, mut mcp) = items_server("mcp_query_paging", &["--mcp-query-tools"]);
     let spec = r#"{"name": "items", "body": "fn items() { g.v().has_label(\"item\").order().by(\"n\").values(\"n\") }"}"#;
     assert_eq!(
-        post(server.port, "/api/queries/define", spec).json()["ok"],
+        post(server.port, "/api/v1/queries/define", spec).json()["ok"],
         true
     );
     let tools = mcp.rpc("tools/list", serde_json::json!({}));
@@ -6815,7 +6951,7 @@ fn mcp_max_chars_is_checked() {
 }
 
 /// The workload statistics of a store's graph count the page's and the agent's queries under
-/// their channels (`playground`, `mcp`), never the page's own drawing; `GET /api/workload` and
+/// their channels (`playground`, `mcp`), never the page's own drawing; `GET /api/v1/workload` and
 /// the MCP tool `workload_statistics` show them.
 #[test]
 fn workload_statistics_count_queries_per_channel() {
@@ -6838,7 +6974,7 @@ fn workload_statistics_count_queries_per_channel() {
         r#"g.add_v("person").property("name", "ann").iterate()"#,
     );
     assert_eq!(r["ok"], true, "{r}");
-    let view = get(port, "/api/graph-view");
+    let view = get(port, "/api/ui/graph-view");
     assert_eq!(view.status, 200, "{}", view.body);
     let mut mcp = McpClient::connect(port, &[]);
     let (error, _) = mcp.call(
@@ -6846,7 +6982,7 @@ fn workload_statistics_count_queries_per_channel() {
         serde_json::json!({"script": "g.v().has_label(\"person\").values(\"name\").to_list()"}),
     );
     assert!(!error);
-    let report = get(port, "/api/workload").json();
+    let report = get(port, "/api/v1/workload").json();
     assert_eq!(report["level"], "persisted", "{report}");
     let queries = report["queries"].as_array().unwrap();
     let channel_of = |prefix: &str| {
@@ -6869,7 +7005,7 @@ fn workload_statistics_count_queries_per_channel() {
     assert!(text.contains("\"channel\":\"mcp\"") || text.contains("\"channel\":\"playground\""));
 }
 
-/// `GET /api/workload?history=minutes` and the MCP tool's `history` add every row's buckets
+/// `GET /api/v1/workload?history=minutes` and the MCP tool's `history` add every row's buckets
 /// (chart data); an unknown tier is a 422 / a tool error naming the tiers.
 #[test]
 fn workload_history_over_http_and_mcp() {
@@ -6889,11 +7025,11 @@ fn workload_history_over_http_and_mcp() {
     let port = server.port;
     let r = execute(port, r#"g.add_v("person").iterate()"#);
     assert_eq!(r["ok"], true, "{r}");
-    let report = get(port, "/api/workload?history=minutes").json();
+    let report = get(port, "/api/v1/workload?history=minutes").json();
     assert_eq!(report["history_tier"], "minutes", "{report}");
     let history = report["queries"][0]["history"].as_array().unwrap();
     assert_eq!(history[0]["count"], 1, "{report}");
-    let bad = get(port, "/api/workload?history=weeks");
+    let bad = get(port, "/api/v1/workload?history=weeks");
     assert_eq!(bad.status, 400, "{}", bad.body);
     assert!(bad.body.contains("minutes"), "{}", bad.body);
     let mut mcp = McpClient::connect(port, &[]);
@@ -6910,7 +7046,7 @@ fn workload_history_over_http_and_mcp() {
     assert!(error, "{text}");
 }
 
-/// The scheduled jobs over HTTP (`/api/jobs*`, `graphersal_session::jobs`): define with field
+/// The scheduled jobs over HTTP (`/api/v1/jobs*`, `graphersal_session::jobs`): define with field
 /// errors, a backup job (the dev server's user may write files), switch, run now, history, a
 /// system job's schedule, drop.
 #[test]
@@ -6936,7 +7072,7 @@ fn scheduled_jobs_over_http() {
         "name": "nightly_backup", "schedule": "0 2 * * *", "action": "backup",
         "path": backups.to_str().unwrap(),
     });
-    let defined = post(port, "/api/jobs/define", &spec.to_string()).json();
+    let defined = post(port, "/api/v1/jobs/define", &spec.to_string()).json();
     assert_eq!(defined["ok"], true, "{defined}");
     assert_eq!(
         defined["job"]["effects"][0]["action"], "Create",
@@ -6946,31 +7082,31 @@ fn scheduled_jobs_over_http() {
     assert_eq!(changes(port)["commitSeq"], 1);
     let refused = post(
         port,
-        "/api/jobs/define",
+        "/api/v1/jobs/define",
         r#"{"name": "x", "schedule": "every day", "action": "checkpoint"}"#,
     );
     assert_eq!(refused.status, 400);
     assert_eq!(refused.json()["details"]["errors"][0]["field"], "schedule");
-    let ran = post(port, "/api/jobs/run", r#"{"name": "nightly_backup"}"#).json();
+    let ran = post(port, "/api/v1/jobs/run", r#"{"name": "nightly_backup"}"#).json();
     assert!(ran["last"]["error"].is_null(), "{ran}");
     assert!(backups.join("GRAPH").exists() || backups.read_dir().unwrap().next().is_some());
-    let history = get(port, "/api/jobs/history?name=nightly_backup&tier=hours").json();
+    let history = get(port, "/api/v1/jobs/history?name=nightly_backup&tier=hours").json();
     assert_eq!(history["buckets"][0]["count"], 1, "{history}");
     let off = post(
         port,
-        "/api/jobs/enable",
+        "/api/v1/jobs/enable",
         r#"{"name": "nightly_backup", "enabled": false}"#,
     )
     .json();
     assert_eq!(off["enabled"], false, "{off}");
     let compact = post(
         port,
-        "/api/jobs/schedule",
+        "/api/v1/jobs/schedule",
         r#"{"name": "compact", "schedule": "15 4 * * *"}"#,
     )
     .json();
     assert_eq!(compact["schedule"], "15 4 * * *", "{compact}");
-    let listed = get(port, "/api/jobs").json();
+    let listed = get(port, "/api/v1/jobs").json();
     let names: Vec<&str> = listed["jobs"]
         .as_array()
         .unwrap()
@@ -6982,13 +7118,13 @@ fn scheduled_jobs_over_http() {
         ["stats_flush", "compact", "nightly_backup"],
         "{listed}"
     );
-    let unknown = post(port, "/api/jobs/run", r#"{"name": "nowhere"}"#);
+    let unknown = post(port, "/api/v1/jobs/run", r#"{"name": "nowhere"}"#);
     assert_eq!(unknown.status, 422, "{}", unknown.body);
     assert_eq!(
-        post(port, "/api/jobs/drop", r#"{"name": "nightly_backup"}"#).json()["dropped"],
+        post(port, "/api/v1/jobs/drop", r#"{"name": "nightly_backup"}"#).json()["dropped"],
         true
     );
-    assert_eq!(get(port, "/api/jobs/define").status, 405);
+    assert_eq!(get(port, "/api/v1/jobs/define").status, 405);
     let _ = std::fs::remove_dir_all(&backups);
 }
 
@@ -7006,13 +7142,13 @@ fn a_running_job_holds_up_no_other_request() {
     let execute = |script: &str| {
         post(
             port,
-            "/api/execute",
+            "/api/ui/execute",
             &serde_json::json!({ "script": script }).to_string(),
         )
         .json()
     };
     let running = |name: &str| {
-        let jobs = get(port, "/api/jobs").json();
+        let jobs = get(port, "/api/v1/jobs").json();
         jobs["jobs"]
             .as_array()
             .unwrap()
@@ -7035,11 +7171,12 @@ fn a_running_job_holds_up_no_other_request() {
         "timeout_ms": 3000,
     });
     assert_eq!(
-        post(port, "/api/jobs/define", &spec.to_string()).json()["job"]["running"],
+        post(port, "/api/v1/jobs/define", &spec.to_string()).json()["job"]["running"],
         false
     );
 
-    let runner = std::thread::spawn(move || post(port, "/api/jobs/run", r#"{"name": "slow_job"}"#));
+    let runner =
+        std::thread::spawn(move || post(port, "/api/v1/jobs/run", r#"{"name": "slow_job"}"#));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !running("slow_job") {
         assert!(
@@ -7054,12 +7191,12 @@ fn a_running_job_holds_up_no_other_request() {
     // A script run, a write and a panel are all answered during the run.
     assert_eq!(execute("1 + 1")["ok"], true);
     assert_eq!(execute(r#"g.add_v("person").iterate()"#)["ok"], true);
-    assert_eq!(get(port, "/api/statistics").status, 200);
+    assert_eq!(get(port, "/api/v1/statistics").status, 200);
     // No overlap, and no store operation that would disturb the run.
-    let again = post(port, "/api/jobs/run", r#"{"name": "slow_job"}"#);
+    let again = post(port, "/api/v1/jobs/run", r#"{"name": "slow_job"}"#);
     assert_eq!(again.status, 422);
     assert!(again.json()["detail"].as_str().unwrap().contains("running"));
-    let checkpoint = post(port, "/api/store/checkpoint", r#"{"name": ""}"#);
+    let checkpoint = post(port, "/api/v1/store/checkpoint", r#"{"name": ""}"#);
     assert_eq!(checkpoint.status, 409);
     assert!(
         checkpoint.json()["detail"]
@@ -7078,16 +7215,16 @@ fn a_running_job_holds_up_no_other_request() {
         ran["last"]["micros"].as_u64().unwrap() >= 3_000_000,
         "{ran}"
     );
-    let history = get(port, "/api/jobs/history?name=slow_job&tier=hours").json();
+    let history = get(port, "/api/v1/jobs/history?name=slow_job&tier=hours").json();
     assert_eq!(history["buckets"][0]["count"], 1, "{history}");
     assert_eq!(history["buckets"][0]["failed"], 1, "{history}");
     assert_eq!(
-        post(port, "/api/store/checkpoint", r#"{"name": ""}"#).status,
+        post(port, "/api/v1/store/checkpoint", r#"{"name": ""}"#).status,
         200
     );
 
     // A job's commit, made away from the session, reaches the change feed.
-    let before = get(port, "/api/changes").json();
+    let before = get(port, "/api/v1/changes").json();
     assert_eq!(
         execute(
             r#"g.define_query(#{name: "grow", body: "fn grow() { g.add_v(\"grown\").iterate(); 1 }"})"#
@@ -7098,14 +7235,14 @@ fn a_running_job_holds_up_no_other_request() {
         "name": "grow_job", "schedule": "0 3 1 1 *", "action": "query", "query": "grow",
     });
     assert_eq!(
-        post(port, "/api/jobs/define", &spec.to_string()).json()["job"]["running"],
+        post(port, "/api/v1/jobs/define", &spec.to_string()).json()["job"]["running"],
         false
     );
-    let defined = get(port, "/api/changes").json();
+    let defined = get(port, "/api/v1/changes").json();
     assert!(defined["commitSeq"].as_u64() > before["commitSeq"].as_u64());
-    let ran = post(port, "/api/jobs/run", r#"{"name": "grow_job"}"#).json();
+    let ran = post(port, "/api/v1/jobs/run", r#"{"name": "grow_job"}"#).json();
     assert!(ran["last"]["error"].is_null(), "{ran}");
-    let after = get(port, "/api/changes").json();
+    let after = get(port, "/api/v1/changes").json();
     assert_eq!(
         after["commitSeq"].as_u64().unwrap(),
         defined["commitSeq"].as_u64().unwrap() + 1,
@@ -7117,7 +7254,7 @@ fn a_running_job_holds_up_no_other_request() {
     );
 }
 
-/// The storage advisor over HTTP (`/api/advise*`) and MCP (`advise`): a key filtered often is
+/// The storage advisor over HTTP (`/api/v1/advise*`) and MCP (`advise`): a key filtered often is
 /// advised an index; applying the recommendation by its id creates it, and the advice is gone.
 #[test]
 fn storage_advice_over_http_and_mcp() {
@@ -7149,7 +7286,7 @@ fn storage_advice_over_http_and_mcp() {
         assert_eq!(r["ok"], true, "{r}");
     }
     let spec = r#"{"everything": true}"#;
-    let advice = post(port, "/api/advise", spec).json();
+    let advice = post(port, "/api/v1/advise", spec).json();
     assert_eq!(advice["ok"], true, "{advice}");
     let id = "create_index:vertex:person:name";
     assert!(
@@ -7166,43 +7303,43 @@ fn storage_advice_over_http_and_mcp() {
     assert!(text.contains(id), "{text}");
     let applied = post(
         port,
-        "/api/advise/apply",
+        "/api/v1/advise/apply",
         &serde_json::json!({"id": id, "spec": {"everything": true}}).to_string(),
     )
     .json();
     assert_eq!(applied["ok"], true, "{applied}");
-    assert_eq!(get(port, "/api/graph").json()["propertyIndexes"], 1);
-    let again = post(port, "/api/advise", spec).json();
+    assert_eq!(get(port, "/api/v1/graph").json()["propertyIndexes"], 1);
+    let again = post(port, "/api/v1/advise", spec).json();
     assert!(
         !again["advice"]["recommendations"].to_string().contains(id),
         "{again}"
     );
-    assert_eq!(post(port, "/api/advise/apply", "{}").status, 400);
-    assert_eq!(get(port, "/api/advise").status, 405);
+    assert_eq!(post(port, "/api/v1/advise/apply", "{}").status, 400);
+    assert_eq!(get(port, "/api/v1/advise").status, 405);
     // The applied recommendation reports its outcome; a dismissal hides one and Restore lists
     // it again.
     assert_eq!(again["advice"]["applied"][0]["id"], id, "{again}");
     let drop_id = "drop_index:person_name";
     let dismissed = post(
         port,
-        "/api/advise/dismiss",
+        "/api/v1/advise/dismiss",
         &serde_json::json!({"id": drop_id, "days": 7}).to_string(),
     )
     .json();
     assert_eq!(dismissed["ok"], true, "{dismissed}");
-    let hidden = post(port, "/api/advise", spec).json();
+    let hidden = post(port, "/api/v1/advise", spec).json();
     assert_eq!(hidden["advice"]["dismissed"][0]["id"], drop_id, "{hidden}");
     let restored = post(
         port,
-        "/api/advise/restore",
+        "/api/v1/advise/restore",
         &serde_json::json!({"id": drop_id}).to_string(),
     )
     .json();
     assert_eq!(restored["ok"], true);
-    assert_eq!(post(port, "/api/advise/dismiss", "{}").status, 400);
+    assert_eq!(post(port, "/api/v1/advise/dismiss", "{}").status, 400);
 }
 
-/// Several recommendations at once (stage V1b): `/api/advise/apply` with `ids` and the MCP
+/// Several recommendations at once (stage V1b): `/api/v1/advise/apply` with `ids` and the MCP
 /// tool `apply_recommendations` apply a pick in one commit, all or nothing; the read-only MCP
 /// mode does not offer the tool.
 #[test]
@@ -7227,7 +7364,7 @@ fn several_recommendations_are_applied_at_once_over_http_and_mcp() {
     );
     assert_eq!(r["ok"], true, "{r}");
     let spec = serde_json::json!({"everything": true});
-    let advice = post(port, "/api/advise", &spec.to_string()).json();
+    let advice = post(port, "/api/v1/advise", &spec.to_string()).json();
     let group = advice["advice"]["groups"]
         .as_array()
         .unwrap()
@@ -7245,15 +7382,15 @@ fn several_recommendations_are_applied_at_once_over_http_and_mcp() {
     // HTTP: the first two, one commit.
     let applied = post(
         port,
-        "/api/advise/apply",
+        "/api/v1/advise/apply",
         &serde_json::json!({"ids": &ids[..2], "spec": spec}).to_string(),
     )
     .json();
     assert_eq!(applied["ok"], true, "{applied}");
     assert_eq!(applied["applied"].as_array().unwrap().len(), 2);
-    assert_eq!(get(port, "/api/graph").json()["compressionRules"], 2);
+    assert_eq!(get(port, "/api/v1/graph").json()["compressionRules"], 2);
     assert_eq!(
-        post(port, "/api/advise/apply", r#"{"ids": "x"}"#).status,
+        post(port, "/api/v1/advise/apply", r#"{"ids": "x"}"#).status,
         400
     );
     // MCP: the rest, plus an id no longer advised: nothing applied.
@@ -7264,7 +7401,7 @@ fn several_recommendations_are_applied_at_once_over_http_and_mcp() {
     );
     assert!(error, "{text}");
     assert!(text.contains("not advised any more"), "{text}");
-    assert_eq!(get(port, "/api/graph").json()["compressionRules"], 2);
+    assert_eq!(get(port, "/api/v1/graph").json()["compressionRules"], 2);
     let (error, text) = mcp.call(
         "apply_recommendations",
         serde_json::json!({"ids": &ids[2..], "everything": true}),
@@ -7272,7 +7409,7 @@ fn several_recommendations_are_applied_at_once_over_http_and_mcp() {
     assert!(!error, "{text}");
     assert!(text.contains("Applied in one commit"), "{text}");
     assert_eq!(
-        get(port, "/api/graph").json()["compressionRules"],
+        get(port, "/api/v1/graph").json()["compressionRules"],
         ids.len()
     );
     let (error, text) = mcp.call("apply_recommendations", serde_json::json!({}));
@@ -7331,7 +7468,16 @@ fn the_openapi_description_matches_the_router() {
             file["paths"][path] = item.clone();
         }
     }
-    let described = |method: &str, path: &str| file["paths"][path].get(method).is_some();
+    // A route `/api/<endpoint>` is described under its versioned path (`/api/v1/` or
+    // `/api/ui/`: the class table decides which); only `info` is unversioned.
+    let described = |method: &str, path: &str| {
+        let endpoint = path.strip_prefix("/api/").unwrap_or(path);
+        ["/api/v1/", "/api/ui/", "/api/"].iter().any(|prefix| {
+            file["paths"][format!("{prefix}{endpoint}")]
+                .get(method)
+                .is_some()
+        })
+    };
 
     // Every route of the router's source is described.
     let mut routes: Vec<(String, String)> = Vec::new();
@@ -7383,7 +7529,13 @@ fn the_openapi_description_matches_the_router() {
     let served = get(port, "/openapi.json");
     assert_eq!(served.status, 200);
     assert_eq!(served.json()["info"]["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(get(port, "/api/openapi.json").json(), served.json());
+    assert_eq!(get(port, "/api/v1/openapi.json").json(), served.json());
+    // The unversioned aliases are gone (0.12.0): `endpoint_moved` naming the versioned path.
+    let old = get(port, &format!("/api/{}", "statistics"));
+    assert_eq!(old.status, 404, "{}", old.body);
+    assert_eq!(old.json()["code"], 9, "{}", old.body);
+    assert!(old.body.contains("/api/v1/statistics"), "{}", old.body);
+    assert_eq!(get(port, "/api/info").status, 200);
     for (path, item) in file["paths"].as_object().unwrap() {
         for method in item.as_object().unwrap().keys() {
             let url = path.replace("{id}", "nowhere");
@@ -7414,7 +7566,7 @@ fn send_only(port: u16, script: &str) -> TcpStream {
     let body = serde_json::json!({ "script": script }).to_string();
     let mut stream = connect(port).unwrap();
     let head = format!(
-        "POST /api/execute HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\
+        "POST /api/ui/execute HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\
          Content-Type: application/json\r\nX-Graphersal-Client: stopper\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
@@ -7664,19 +7816,19 @@ fn a_read_only_server_refuses_every_write_and_writes_nothing() {
             .contains("the graph is served read-only"),
         "{write}"
     );
-    let schema = post(port, "/api/schema/set?mode=open", r#"{"mode": "open"}"#);
+    let schema = post(port, "/api/v1/schema/set?mode=open", r#"{"mode": "open"}"#);
     // The database's read-only mode: 409, code 7003.
     assert_eq!(schema.status, 409, "{}", schema.body);
     assert_eq!(schema.json()["code"], 7003, "{}", schema.body);
     assert!(schema.body.contains("read-only"), "{}", schema.body);
     let saved = post(
         port,
-        "/api/queries/define",
+        "/api/v1/queries/define",
         r#"{"name": "x", "folder": "kb", "body": "fn x() { g.v().count().next() }"}"#,
     );
     assert!(saved.body.contains("read-only"), "{}", saved.body);
-    assert_eq!(post(port, "/api/save", "{}").status, 409);
-    assert_eq!(get(port, "/api/graph").json()["vertexCount"], 1);
+    assert_eq!(post(port, "/api/v1/save", "{}").status, 409);
+    assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 1);
     drop(server);
     assert!(std::fs::read(&data).unwrap() == bytes, "the store changed");
     let _ = std::fs::remove_file(&data);
@@ -7715,7 +7867,7 @@ fn max_materialized_bytes_is_a_session_preset() {
     assert_eq!(own["ok"], true, "{own}");
 }
 
-/// `GET /api/journal` pages the served store's system journal by cursor and filters it; the
+/// `GET /api/v1/journal` pages the served store's system journal by cursor and filters it; the
 /// MCP tool `journal` reads the same records.
 #[test]
 fn the_journal_endpoint_pages_by_cursor() {
@@ -7733,7 +7885,7 @@ fn the_journal_endpoint_pages_by_cursor() {
         "--mcp",
     ]);
     let port = server.port;
-    let page = get(port, "/api/journal").json();
+    let page = get(port, "/api/v1/journal").json();
     let records = page["records"].as_array().unwrap();
     let kinds: Vec<&str> = records.iter().filter_map(|r| r["kind"].as_str()).collect();
     assert!(kinds.contains(&"store.created"), "{page}");
@@ -7744,7 +7896,7 @@ fn the_journal_endpoint_pages_by_cursor() {
     let mut after = 0;
     let mut paged = Vec::new();
     loop {
-        let page = get(port, &format!("/api/journal?after={after}&limit=1")).json();
+        let page = get(port, &format!("/api/v1/journal?after={after}&limit=1")).json();
         for record in page["records"].as_array().unwrap() {
             paged.push(record["seq"].as_u64().unwrap());
         }
@@ -7756,7 +7908,7 @@ fn the_journal_endpoint_pages_by_cursor() {
     let all: Vec<u64> = records.iter().map(|r| r["seq"].as_u64().unwrap()).collect();
     assert_eq!(paged, all);
 
-    let notice = get(port, "/api/journal?level=notice").json();
+    let notice = get(port, "/api/v1/journal?level=notice").json();
     assert!(
         notice["records"]
             .as_array()
@@ -7765,7 +7917,7 @@ fn the_journal_endpoint_pages_by_cursor() {
             .all(|r| r["level"] == "notice" || r["level"] == "warn" || r["level"] == "error"),
         "{notice}"
     );
-    let bad = get(port, "/api/journal?level=loud");
+    let bad = get(port, "/api/v1/journal?level=loud");
     assert_eq!(bad.status, 400, "{}", bad.body);
 
     let mut mcp = McpClient::connect(port, &[]);
@@ -7795,8 +7947,8 @@ fn journal_records_of_requests_name_the_channel_and_the_host() {
         "--mcp",
     ]);
     let port = server.port;
-    ok_json(post(port, "/api/store/checkpoint", "{}"));
-    let page = get(port, "/api/journal?kind=store.checkpoint_done").json();
+    ok_json(post(port, "/api/v1/store/checkpoint", "{}"));
+    let page = get(port, "/api/v1/journal?kind=store.checkpoint_done").json();
     let record = &page["records"][0];
     assert_eq!(record["principal"], "playground", "{page}");
     let name = record["origin"]["name"].as_str().unwrap_or_default();
@@ -7811,7 +7963,7 @@ fn journal_records_of_requests_name_the_channel_and_the_host() {
     let rule = serde_json::json!({"vertices": {"doc": {"schema": {"type": "object", "properties": {"text": {"type": "string"}, "emb": {"type": "array", "format": "vector", "embedder": "hash-ngram/1", "from": "text"}}}}}});
     let (error, text) = mcp.call("set_schema", serde_json::json!({"schema": rule}));
     assert!(!error, "{text}");
-    let page = get(port, "/api/journal?kind=vector_fill.started").json();
+    let page = get(port, "/api/v1/journal?kind=vector_fill.started").json();
     assert_eq!(page["records"][0]["principal"], "mcp", "{page}");
     drop(server);
     let _ = std::fs::remove_dir_all(&data);
@@ -7902,9 +8054,9 @@ fn mcp_set_schema_with_a_vector_rule_notes_the_fill() {
     assert!(!error && text.contains('4'), "{text}");
 }
 
-/// The Store menu's two calls over HTTP: `GET /api/store/summary` (everything but the sizes and
-/// the compaction advice, `detailsPending`) and `GET /api/store/details` (those figures), which
-/// together answer what `GET /api/store` answers.
+/// The Store menu's two calls over HTTP: `GET /api/v1/store/summary` (everything but the sizes and
+/// the compaction advice, `detailsPending`) and `GET /api/v1/store/details` (those figures), which
+/// together answer what `GET /api/v1/store` answers.
 #[test]
 fn the_store_menu_loads_its_summary_then_its_details() {
     let ui = ui_dir("store-summary");
@@ -7919,15 +8071,15 @@ fn the_store_menu_loads_its_summary_then_its_details() {
         r#"g.add_v("person").property("name", "ann").to_list()"#,
     );
     assert_eq!(r["ok"], true, "{r}");
-    let summary = get(port, "/api/store/summary").json()["store"].clone();
+    let summary = get(port, "/api/v1/store/summary").json()["store"].clone();
     assert_eq!(summary["detailsPending"], true, "{summary}");
     assert_eq!(summary["commitSeq"], 1, "{summary}");
     assert_eq!(summary["compaction"], Value::Null, "{summary}");
     assert_eq!(summary["storeBytes"], Value::Null, "{summary}");
     assert_eq!(summary["graphBytes"], Value::Null, "{summary}");
-    let details = get(port, "/api/store/details").json()["details"].clone();
+    let details = get(port, "/api/v1/store/details").json()["details"].clone();
     assert_eq!(details["commitSeq"], 1, "{details}");
-    let store = get(port, "/api/store").json()["store"].clone();
+    let store = get(port, "/api/v1/store").json()["store"].clone();
     for key in [
         "compaction",
         "compactionError",
@@ -7942,19 +8094,19 @@ fn the_store_menu_loads_its_summary_then_its_details() {
     assert!(details["graphBytes"].as_u64().unwrap() > 0, "{details}");
     assert_eq!(summary["dir"], store["dir"]);
     assert_eq!(summary["snapshots"], store["snapshots"]);
-    assert_eq!(post(port, "/api/store/summary", "{}").status, 405);
+    assert_eq!(post(port, "/api/v1/store/summary", "{}").status, 405);
     drop(server);
 
     // Without a store: a null summary, no details.
     let server = start(&["--graph", "modern", "--ui-dir", &ui_arg]);
     assert_eq!(
-        get(server.port, "/api/store/summary").json()["store"],
+        get(server.port, "/api/v1/store/summary").json()["store"],
         Value::Null
     );
-    assert_eq!(get(server.port, "/api/store/details").status, 409);
+    assert_eq!(get(server.port, "/api/v1/store/details").status, 409);
 }
 
-/// `GET /api/journal?newest_first=true` (the playground's journal panel opens on it): the
+/// `GET /api/v1/journal?newest_first=true` (the playground's journal panel opens on it): the
 /// newest records first, `next_before` pages backwards, `next_after` follows; MCP too.
 #[test]
 fn the_journal_endpoint_answers_the_newest_records_first() {
@@ -7972,7 +8124,7 @@ fn the_journal_endpoint_answers_the_newest_records_first() {
         "--mcp",
     ]);
     let port = server.port;
-    let all: Vec<u64> = get(port, "/api/journal").json()["records"]
+    let all: Vec<u64> = get(port, "/api/v1/journal").json()["records"]
         .as_array()
         .unwrap()
         .iter()
@@ -7980,7 +8132,7 @@ fn the_journal_endpoint_answers_the_newest_records_first() {
         .collect();
     assert!(all.len() >= 2, "{all:?}");
     let mut newest_first = Vec::new();
-    let mut query = "/api/journal?newest_first=true&limit=1".to_string();
+    let mut query = "/api/v1/journal?newest_first=true&limit=1".to_string();
     let first = get(port, &query).json();
     assert_eq!(first["next_after"], *all.last().unwrap(), "{first}");
     loop {
@@ -7992,12 +8144,12 @@ fn the_journal_endpoint_answers_the_newest_records_first() {
             break;
         }
         let before = page["next_before"].as_u64().unwrap();
-        query = format!("/api/journal?newest_first=true&limit=1&before={before}");
+        query = format!("/api/v1/journal?newest_first=true&limit=1&before={before}");
     }
     let mut expected = all.clone();
     expected.reverse();
     assert_eq!(newest_first, expected);
-    let bad = get(port, "/api/journal?newest_first=maybe");
+    let bad = get(port, "/api/v1/journal?newest_first=maybe");
     assert_eq!(bad.status, 400, "{}", bad.body);
 
     let mut mcp = McpClient::connect(port, &[]);
@@ -8026,7 +8178,7 @@ fn the_memory_report_names_the_servers_components() {
     ]);
     let port = server.port;
     let mut mcp = McpClient::connect(port, &[]);
-    let answer = post(port, "/api/memory/report", "{}").json();
+    let answer = post(port, "/api/v1/memory/report", "{}").json();
     assert_eq!(answer["ok"], true, "{answer}");
     let report = &answer["report"];
     let components = report["components"].as_array().unwrap();
@@ -8168,12 +8320,18 @@ mod read_only_serving {
     fn page_execute(port: u16, page: &str, script: &str) -> Answer {
         let body = json!({ "script": script }).to_string();
         let client = format!("X-Graphersal-Client: {page}");
-        request(port, "POST", "/api/execute", Some(&body), &[JSON, &client])
+        request(
+            port,
+            "POST",
+            "/api/ui/execute",
+            Some(&body),
+            &[JSON, &client],
+        )
     }
 
     fn page_cancel(port: u16, page: &str) -> Value {
         let client = format!("X-Graphersal-Client: {page}");
-        request(port, "POST", "/api/cancel", Some(""), &[&client]).json()
+        request(port, "POST", "/api/v1/cancel", Some(""), &[&client]).json()
     }
 
     /// Waits until the pool runs `running` jobs.
@@ -8415,15 +8573,15 @@ mod read_only_serving {
         let write = execute(port, r#"g.add_v("person").iterate()"#);
         assert_eq!(write["ok"], false, "{write}");
         assert!(write.to_string().contains("read-only"), "{write}");
-        assert_eq!(get(port, "/api/graph").json()["vertexCount"], 6);
+        assert_eq!(get(port, "/api/v1/graph").json()["vertexCount"], 6);
         let mut agent = McpClient::connect(port, &[]);
         let (error, text) = agent.call("gql", json!({"query": "INSERT (:tag {name: 'a'})"}));
         assert!(error, "{text}");
-        let job = post(port, "/api/jobs/define", r#"{"name": "x"}"#);
+        let job = post(port, "/api/v1/jobs/define", r#"{"name": "x"}"#);
         assert_eq!(job.status, 409, "{}", job.body);
         assert!(job.body.contains("read-only serving mode"), "{}", job.body);
-        assert_eq!(get(port, "/api/store").json()["store"], Value::Null);
-        assert_eq!(post(port, "/api/save", "{}").status, 409);
+        assert_eq!(get(port, "/api/v1/store").json()["store"], Value::Null);
+        assert_eq!(post(port, "/api/v1/save", "{}").status, 409);
         // Reads work.
         assert_eq!(execute(port, "g.v().count().next()")["ok"], true);
         let (error, text) = agent.call(
@@ -8603,7 +8761,7 @@ mod read_only_serving {
     }
 }
 
-/// `GET /api/mcp/stats` and the opt-in tool `usage_statistics`: the MCP endpoint's usage
+/// `GET /api/v1/mcp/stats` and the opt-in tool `usage_statistics`: the MCP endpoint's usage
 /// counters, in memory only, in both run modes.
 mod mcp_usage_statistics {
     use std::path::Path;
@@ -8615,7 +8773,7 @@ mod mcp_usage_statistics {
     use super::{JSON, McpClient, get, mcp_post, request, start};
 
     fn stats(port: u16) -> Value {
-        let answer = get(port, "/api/mcp/stats");
+        let answer = get(port, "/api/v1/mcp/stats");
         assert_eq!(answer.status, 200, "{}", answer.body);
         answer.json()
     }
@@ -8631,13 +8789,19 @@ mod mcp_usage_statistics {
     fn page_execute(port: u16, page: &str, script: &str) -> super::Answer {
         let body = json!({ "script": script }).to_string();
         let client = format!("X-Graphersal-Client: {page}");
-        request(port, "POST", "/api/execute", Some(&body), &[JSON, &client])
+        request(
+            port,
+            "POST",
+            "/api/ui/execute",
+            Some(&body),
+            &[JSON, &client],
+        )
     }
 
     #[test]
     fn the_stats_endpoint_counts_tools_errors_and_clients() {
         let server = start(&["--graph", "modern"]);
-        assert_eq!(get(server.port, "/api/mcp/stats").status, 404);
+        assert_eq!(get(server.port, "/api/v1/mcp/stats").status, 404);
         drop(server);
         let server = start(&["--graph", "modern", "--mcp"]);
         let port = server.port;
@@ -8759,7 +8923,7 @@ mod mcp_usage_statistics {
         let cancel = request(
             port,
             "POST",
-            "/api/cancel",
+            "/api/v1/cancel",
             Some(""),
             &["X-Graphersal-Client: a"],
         );
@@ -8839,7 +9003,7 @@ mod mcp_usage_statistics {
             assert!(error);
             let stats = stats(server.port);
             assert_eq!(row(&stats["tools"], "gql")["errors"], 1);
-            assert_eq!(get(server.port, "/api/statistics").status, 200);
+            assert_eq!(get(server.port, "/api/v1/statistics").status, 200);
         }
         let after = listing(&base);
         set_writable(&base, true);
@@ -8853,12 +9017,12 @@ mod mcp_usage_statistics {
 fn the_current_state_download_takes_the_models_choice() {
     let server = start(&["--graph", "modern"]);
     for query in ["", "&models=with", "&models=without"] {
-        let answer = get(server.port, &format!("/api/export?format=gsnap{query}"));
+        let answer = get(server.port, &format!("/api/v1/export?format=gsnap{query}"));
         assert_eq!(answer.status, 200, "{query}");
         assert!(answer.body.starts_with("GRSLPACK"), "{query}");
     }
     assert_eq!(
-        get(server.port, "/api/export?format=gsnap&models=some").status,
+        get(server.port, "/api/v1/export?format=gsnap&models=some").status,
         400
     );
 }
@@ -8925,7 +9089,7 @@ fn save_to_file_keeps_the_models_of_a_served_snapshot() {
     let server = start(&["--graph", file.to_str().unwrap()]);
     for _ in 0..2 {
         execute(server.port, r#"g.add_v("later").to_list()"#);
-        let saved = post(server.port, "/api/save", "{}");
+        let saved = post(server.port, "/api/v1/save", "{}");
         assert_eq!(saved.status, 200, "{}", saved.body);
         assert_eq!(
             saved.json()["warnings"],
@@ -8935,7 +9099,7 @@ fn save_to_file_keeps_the_models_of_a_served_snapshot() {
         );
         assert!(std::fs::metadata(&file).unwrap().len() >= size);
     }
-    let copy = get(server.port, "/api/export?format=gsnap");
+    let copy = get(server.port, "/api/v1/export?format=gsnap");
     assert_eq!(copy.status, 200);
     assert!(copy.body.len() as u64 >= size);
     // The model was not loaded before the saves: it loads from its new place in the file.
@@ -9078,7 +9242,7 @@ fn a_layer_store_server_commits_to_the_layer_store() {
     assert_eq!(wrote["ok"], true, "{wrote}");
     let origin = execute(port, r#"g.v().has("name", "zed").layer().next()"#);
     assert_eq!(origin["ok"], true, "{origin}");
-    let saved = post(port, "/api/save", "{}");
+    let saved = post(port, "/api/v1/save", "{}");
     assert_eq!(saved.status, 409, "{}", saved.body);
     assert!(
         saved.body.contains("layer store") && saved.body.contains("already durable"),
@@ -9129,7 +9293,7 @@ fn save_of_an_in_memory_layer_says_it_is_a_layer() {
     ]);
     let wrote = execute(server.port, r#"g.add_v("person").iterate()"#);
     assert_eq!(wrote["ok"], true, "{wrote}");
-    let saved = post(server.port, "/api/save", "{}");
+    let saved = post(server.port, "/api/v1/save", "{}");
     assert_eq!(saved.status, 409, "{}", saved.body);
     assert!(
         saved.body.contains("layer kept in memory") && !saved.body.contains("did not come"),
@@ -9140,8 +9304,8 @@ fn save_of_an_in_memory_layer_says_it_is_a_layer() {
     assert_eq!(std::fs::read(&file).unwrap(), bytes);
 }
 
-/// The dev server over `--layer` (stage 3.5): `GET /api/graph` carries `layer` (base name,
-/// counts), the drawing carries the origin columns, and `POST /api/layer/diff` answers the
+/// The dev server over `--layer` (stage 3.5): `GET /api/v1/graph` carries `layer` (base name,
+/// counts), the drawing carries the origin columns, and `POST /api/v1/layer/diff` answers the
 /// layer's changes; a server without `--layer` answers no `layer` and an empty diff.
 #[test]
 fn a_layer_server_answers_its_layer_info_origins_and_diff() {
@@ -9153,17 +9317,17 @@ fn a_layer_server_answers_its_layer_info_origins_and_diff() {
         "--ui-dir",
         ui.to_str().unwrap(),
     ]);
-    let info = get(server.port, "/api/graph").json();
+    let info = get(server.port, "/api/v1/graph").json();
     assert_eq!(info["layer"]["added"]["vertices"], 0, "{info}");
     let wrote = execute(
         server.port,
         r#"g.add_v("person").property(T.id, "ada").iterate(); g.v(1).property("age", 30).iterate()"#,
     );
     assert_eq!(wrote["ok"], true, "{wrote}");
-    let info = get(server.port, "/api/graph").json();
+    let info = get(server.port, "/api/v1/graph").json();
     assert_eq!(info["layer"]["added"]["vertices"], 1, "{info}");
     assert_eq!(info["layer"]["modified"]["vertices"], 1, "{info}");
-    let view = post(server.port, "/api/graph-view", r#"{"maxNodes": 100}"#).json();
+    let view = post(server.port, "/api/ui/graph-view", r#"{"maxNodes": 100}"#).json();
     let origins: Vec<(Value, Value)> = view["vertexIds"]
         .as_array()
         .unwrap()
@@ -9173,7 +9337,7 @@ fn a_layer_server_answers_its_layer_info_origins_and_diff() {
         .collect();
     assert!(origins.contains(&("ada".into(), "added".into())), "{view}");
     assert!(origins.contains(&("1".into(), "modified".into())), "{view}");
-    let diff = post(server.port, "/api/layer/diff", r#"{"kinds": "vertex"}"#);
+    let diff = post(server.port, "/api/v1/layer/diff", r#"{"kinds": "vertex"}"#);
     assert_eq!(diff.status, 200, "{}", diff.body);
     let diff = diff.json();
     assert_eq!(diff["ok"], true, "{diff}");
@@ -9182,8 +9346,13 @@ fn a_layer_server_answers_its_layer_info_origins_and_diff() {
     drop(server);
 
     let plain = start(&["--graph", "modern", "--ui-dir", ui.to_str().unwrap()]);
-    assert!(get(plain.port, "/api/graph").json().get("layer").is_none());
-    let diff = post(plain.port, "/api/layer/diff", "{}").json();
+    assert!(
+        get(plain.port, "/api/v1/graph")
+            .json()
+            .get("layer")
+            .is_none()
+    );
+    let diff = post(plain.port, "/api/v1/layer/diff", "{}").json();
     assert_eq!(diff["diff"]["added"], serde_json::json!([]), "{diff}");
 }
 

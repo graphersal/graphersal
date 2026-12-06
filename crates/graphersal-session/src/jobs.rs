@@ -4,7 +4,7 @@
 //! builds a new one when the active store changes. Without a store nothing runs. A host with
 //! threads keeps the session free of the work: [`Session::start_due_jobs`] and
 //! [`Session::start_job_now`] hand out [`JobRun`]s to run anywhere, and
-//! [`Session::finish_job_run`] takes each result back. The operations behind the playground's Catalog ▸ Jobs manager, the dev server's `/api/jobs*`
+//! [`Session::finish_job_run`] takes each result back. The operations behind the playground's Catalog ▸ Jobs manager, the dev server's `/api/v1/jobs*`
 //! endpoints and the MCP tool `list_jobs`.
 //!
 //! JSON forms:

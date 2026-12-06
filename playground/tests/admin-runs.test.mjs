@@ -42,15 +42,15 @@ test('the panel shows only when /api/info names adminRuns', async () => {
 test('the engine lists and kills with the admin token header, never in the URL', async () => {
   const runs = { runs: [{ id: 7, client: 'mcp:s1', kind: 'tool', state: 'running' }], textHeadChars: 200 };
   const { fetch, calls } = fakeFetch({
-    'GET /api/admin/runs': (init) => (init.headers[ADMIN_TOKEN_HEADER] === 's3cret'
+    'GET /api/v1/admin/runs': (init) => (init.headers[ADMIN_TOKEN_HEADER] === 's3cret'
       ? [200, runs]
       : [403, { error: 'the run administration needs its token: send the header X-Graphersal-Admin-Token' }]),
-    'POST /api/admin/runs/cancel': (init) => [200, { cancelled: JSON.parse(init.body).id === 7 }],
+    'POST /api/v1/admin/runs/cancel': (init) => [200, { cancelled: JSON.parse(init.body).id === 7 }],
   });
   const engine = new HttpEngine({ ...INFO, adminRuns: { tokenRequired: true } }, { base: BASE, fetch, headers: { Authorization: 'Bearer host' } });
   assert.deepEqual(await engine.adminRuns(' s3cret '), runs);
   const listed = calls.at(-1);
-  assert.equal(listed.path, '/api/admin/runs');
+  assert.equal(listed.path, '/api/v1/admin/runs');
   assert.equal(listed.init.headers.Authorization, 'Bearer host', 'the host headers stay');
   assert.equal(listed.init.headers['X-Graphersal-Client'], engine.clientId);
   await assert.rejects(engine.adminRuns(''), (err) => err.status === 403 && /needs its token/.test(err.message));
@@ -59,7 +59,7 @@ test('the engine lists and kills with the admin token header, never in the URL',
   assert.deepEqual(await engine.adminKillRun(7, 's3cret'), { cancelled: true });
   const killed = calls.at(-1);
   assert.equal(killed.method, 'POST');
-  assert.equal(killed.path, '/api/admin/runs/cancel');
+  assert.equal(killed.path, '/api/v1/admin/runs/cancel');
   assert.equal(killed.init.headers['Content-Type'], 'application/json');
   assert.equal(killed.init.headers[ADMIN_TOKEN_HEADER], 's3cret');
   assert.deepEqual(JSON.parse(killed.init.body), { id: 7 });

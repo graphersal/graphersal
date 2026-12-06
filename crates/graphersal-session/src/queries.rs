@@ -1,6 +1,6 @@
 //! Saved queries in the session (`book/src/users_guide/saved_queries.md`): the operations behind
 //! the playground's Saved queries menu, editor and run form, the dev server's
-//! `/api/queries*` endpoints and its MCP tools `list_saved_queries` / `run_saved_query`.
+//! `/api/v1/queries*` endpoints and its MCP tools `list_saved_queries` / `run_saved_query`.
 //!
 //! Every operation works on the catalog of the graph the session serves (a Store's graph too:
 //! a change is a commit like any other, journaled and recorded in the dev server's change
@@ -300,7 +300,7 @@ pub fn gql_call_text(query: &str, params: &Value) -> Result<String, SessionError
 /// Which saved queries a client may call by name: folders (each with its subfolders), names,
 /// and names excluded from both. `graphersal-mcp` offers the selected queries as tools of their
 /// own (`saved_query_tools` of its configuration), `graphersal-serve`'s allow-list mode answers
-/// `POST /api/query` only for them; one code for both.
+/// `POST /api/v1/query` only for them; one code for both.
 ///
 /// ```
 /// use graphersal_session::queries::SavedQuerySelection;
@@ -837,7 +837,7 @@ impl Session {
 
     /// Runs the saved query `name` with the named arguments `params` (a JSON object as
     /// [`query_call_text`] takes it; `null`: none) under `authorizer`, stopped by `cancel`: the
-    /// call behind the playground profile API's `query(name, params)`, `POST /api/query` of the
+    /// call behind the playground profile API's `query(name, params)`, `POST /api/v1/query` of the
     /// dev server and the WebAssembly engine's `runSavedQuery`. One run like
     /// [`Self::execute_with_cancel`] (a unit, journaled, in the change feed), without the
     /// display and the drawn subgraph. Answers `{ok: true, results, mutated, changes, counters, commit_seq}`
@@ -944,7 +944,7 @@ impl Session {
 
     /// Runs the GQL query `query` with the parameters `params` (a JSON object, `$name` in the
     /// query reads the entry `name`; `null` or `{}`: none) under `authorizer`, stopped by
-    /// `cancel`: the call behind `POST /api/gql` of the dev server. The query runs as
+    /// `cancel`: the call behind `POST /api/v1/gql` of the dev server. The query runs as
     /// [`gql_call_text`] writes it (`g.gql("..", #{..})`, the parameters typed from JSON exactly
     /// as the playground's GQL tabs and the MCP `gql` tool type them: an integer stays an
     /// integer, a float a float, an object a map), as ONE run like
@@ -996,7 +996,7 @@ impl Session {
         )
     }
 
-    /// Runs the Gremlin text `query` (a script of the Rhai DSL, as `POST /api/execute` takes it)
+    /// Runs the Gremlin text `query` (a script of the Rhai DSL, as `POST /api/ui/execute` takes it)
     /// with the parameters `params` (a JSON object; `null` or `{}`: none) under `authorizer`,
     /// stopped by `cancel`, answered as JSON text: the body `POST /api/v1/gremlin` sends. Each
     /// parameter is a script variable of its name, and all of them the map `params`, typed from

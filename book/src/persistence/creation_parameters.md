@@ -8,7 +8,7 @@ every open, it may differ from one open to the next and is stored nowhere.
 `graphersal store info <dir>` lists the creation parameters under "fixed at creation"; `Store::info`
 / `Store::inspect` return them (`StoreInfo::store_id`, `chunk_bytes`, `damage_policy`, `created_at`,
 `format_version`, `space` for a single file, `layer_base` for a layer store), the dev server's
-`GET /api/store` and the Store menu show them.
+`GET /api/v1/store` and the Store menu show them.
 
 ```text
 $ graphersal store create data/ --from modern --on-damage continue

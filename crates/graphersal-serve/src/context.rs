@@ -26,7 +26,7 @@
 //!
 //! Change feed: every job that changes the commit position of the served graph (or swaps the
 //! graph: a view, a rollback) is recorded with the client that sent it (`X-Graphersal-Client`
-//! of a browser tab, `mcp` for the MCP endpoint, `ai` for the AI Chat); `GET /api/changes`
+//! of a browser tab, `mcp` for the MCP endpoint, `ai` for the AI Chat); `GET /api/v1/changes`
 //! answers it without the session thread, so a tab polls it cheaply and reloads when somebody
 //! else changed the graph.
 
@@ -221,7 +221,7 @@ impl Busy {
 /// per client) is one.
 ///
 /// A context on a host queue offers no scheduled jobs (they need the one session that owns the
-/// Store: `POST /api/jobs/*` answers `409` [`JobQueue::scheduled_jobs_refusal`]) and adds
+/// Store: `POST /api/v1/jobs/*` answers `409` [`JobQueue::scheduled_jobs_refusal`]) and adds
 /// `serving` ([`JobQueue::status`]) to `GET /api/info`. A refusal ([`Busy`]) is a `503` with
 /// `Retry-After: 1`. To let the queue's first worker use the session thread the graph was
 /// loaded on, pass its loop as [`spawn_session`]'s `takeover`.
@@ -234,7 +234,7 @@ pub trait JobQueue: Send + Sync {
     /// The `serving` value of `GET /api/info`: the queue's settings and load.
     fn status(&self) -> Value;
 
-    /// The message of the `409` to `POST /api/jobs/define|drop|enable|schedule|run` on this
+    /// The message of the `409` to `POST /api/v1/jobs/define|drop|enable|schedule|run` on this
     /// queue. Default: [`SCHEDULED_JOBS_REFUSAL`].
     fn scheduled_jobs_refusal(&self) -> String {
         SCHEDULED_JOBS_REFUSAL.to_string()
@@ -273,7 +273,7 @@ pub trait Hooks: Send + Sync {
     }
 
     /// Adds the host's part of the process to the session's statistics (`GET
-    /// /api/statistics`, the MCP `statistics` tool and resource).
+    /// /api/v1/statistics`, the MCP `statistics` tool and resource).
     fn add_process_statistics(&self, context: &Context, statistics: &mut Value) {
         let _ = (context, statistics);
     }
@@ -422,7 +422,7 @@ impl Client {
 }
 
 /// The `by` of a change feed entry made under another identity than the one of the request
-/// that reads the feed (`GET /api/changes`): never that principal's client id. It cannot be a
+/// that reads the feed (`GET /api/v1/changes`): never that principal's client id. It cannot be a
 /// client id (`X-Graphersal-Client` keeps letters, digits, `-` and `_` only), so no page takes
 /// such a change for its own.
 pub(crate) const FEED_OTHER_IDENTITY: &str = "another identity";
@@ -645,9 +645,9 @@ pub struct Context {
     /// rollbacks, the attic.
     pub(crate) store: Option<Arc<Store>>,
     /// The read-only view of a past state the session serves instead of the store's live
-    /// graph (`POST /api/store/view`), as `GET /api/info` reports it; `None`: the live graph.
+    /// graph (`POST /api/v1/store/view`), as `GET /api/info` reports it; `None`: the live graph.
     pub(crate) view: Mutex<Option<Value>>,
-    /// The change feed (`GET /api/changes`), updated by the session jobs.
+    /// The change feed (`GET /api/v1/changes`), updated by the session jobs.
     pub(crate) feed: Arc<Mutex<Feed>>,
     /// Whether the session serves a layered graph, as the last job saw it ([`Layered`]),
     /// refreshed by every job after which the session serves another graph.
@@ -692,7 +692,7 @@ impl fmt::Debug for AdminRuns {
     }
 }
 
-/// The allow-list mode of a context's HTTP API: the saved queries `POST /api/query` runs and
+/// The allow-list mode of a context's HTTP API: the saved queries `POST /api/v1/query` runs and
 /// the access policy they run under.
 #[derive(Debug)]
 pub(crate) struct AllowList {
@@ -769,7 +769,7 @@ impl ContextBuilder {
         self
     }
 
-    /// The answer (409) of "Save to file" (`POST /api/save`) when the graph came from no file
+    /// The answer (409) of "Save to file" (`POST /api/v1/save`) when the graph came from no file
     /// ([`Self::source`] `None`): why nothing is saved, in the host's words (a layer kept in
     /// memory, a layer store that keeps every commit). Default: "the graph did not come from a
     /// file".
@@ -809,7 +809,7 @@ impl ContextBuilder {
     /// `enable`, `schedule`, `run`; save to file keeps its `409` "nothing is saved"); the job
     /// ticker starts no scheduled job (all of them pause, the workload statistics flush too).
     /// Reading, backups, forks, snapshots, views and verify stay allowed. `GET /api/info` and
-    /// `GET /api/changes` answer `readOnly`, as does the MCP status of the context.
+    /// `GET /api/v1/changes` answer `readOnly`, as does the MCP status of the context.
     ///
     /// The hook is on the graph, not on the context: two contexts over one session (or a graph
     /// a host serves in several contexts) refuse each other's writes while either one is
@@ -820,7 +820,7 @@ impl ContextBuilder {
         self
     }
 
-    /// The Store the session serves (`/api/store*`).
+    /// The Store the session serves (`/api/v1/store*`).
     pub fn store(mut self, store: Option<Arc<Store>>) -> Self {
         self.store = store;
         self
@@ -945,7 +945,7 @@ impl ContextBuilder {
     /// target when it builds the [`crate::Request`] (`/db/acme/api/info` -> `/api/info`, `/db/acme/`
     /// -> `/`) and picks the context in its [`crate::GraphResolver`]. The core only tells the
     /// clients where they are: `GET /api/info` answers it as `mountPath` (and `openapi` as
-    /// `<mount>/openapi.json`), the MCP status (`/api/info` and `/api/changes` `mcp.endpoint`)
+    /// `<mount>/openapi.json`), the MCP status (`/api/info` and `/api/v1/changes` `mcp.endpoint`)
     /// as `<mount>/mcp`. The playground's own URLs are relative, so its pages work under the
     /// prefix as long as the host redirects `/db/acme` to `/db/acme/`.
     ///
@@ -959,15 +959,15 @@ impl ContextBuilder {
     }
 
     /// The **allow-list mode** of the HTTP API (EXPERIMENTAL, like this crate): the context
-    /// answers only `GET /api/info` (with `apiMode: "allow-list"`), `GET /api/changes` and
-    /// `POST /api/query` `{name, params}` for the saved queries `selection` selects, each run
+    /// answers only `GET /api/info` (with `apiMode: "allow-list"`), `GET /api/v1/changes` and
+    /// `POST /api/v1/query` `{name, params}` for the saved queries `selection` selects, each run
     /// under `policy` (the engine authorizes the run once, before it starts: a write the policy
     /// does not allow changes nothing and answers `{ok: false, error}`). Every other `/api/`
     /// endpoint (the host's extra routes included), `/mcp` and a saved query outside the
     /// selection (or one that does not exist) answer `403` with a plain message. Static files
     /// of the UI and `/openapi.json` stay served (they carry no data). The [`HostCheck`] and
     /// the request filter still run first. No parameter is bound by the server: the caller
-    /// passes every parameter. Default: off (every endpoint; `POST /api/query` runs any saved
+    /// passes every parameter. Default: off (every endpoint; `POST /api/v1/query` runs any saved
     /// query under the playground's authorizer).
     ///
     /// A host builds the policy from the effects of the queries it selects, for example
@@ -978,12 +978,12 @@ impl ContextBuilder {
         self
     }
 
-    /// The **run administration** (issue #32, EXPERIMENTAL): `GET /api/admin/runs` lists every
+    /// The **run administration** (issue #32, EXPERIMENTAL): `GET /api/v1/admin/runs` lists every
     /// queued or running run of this context's run registry ([`Runs::list`]) whatever its
     /// client (page, MCP session, AI Chat, a host's), with its id, client key, kind, state,
     /// start time, duration, the first [`crate::RUN_TEXT_HEAD_CHARS`] characters of its query
-    /// text, identity and mount; `POST /api/admin/runs/cancel` `{"id": n}` cancels one by its
-    /// id ([`Runs::cancel_run`]), separate from a client's own `POST /api/cancel`. Only the
+    /// text, identity and mount; `POST /api/v1/admin/runs/cancel` `{"id": n}` cancels one by its
+    /// id ([`Runs::cancel_run`]), separate from a client's own `POST /api/v1/cancel`. Only the
     /// runs registered under this context's mount path ([`Self::mount_path`]) are listed and
     /// cancelled, so a host that shares one registry among several mounted graphs offers each
     /// graph's runs at its own mount; the host's own cross-graph view calls [`Runs::list`].
@@ -1005,13 +1005,13 @@ impl ContextBuilder {
     /// lie in, so a client with write access cannot write files anywhere the process can.
     /// `None` (the default, the CLI dev server): any path, as before. With a root:
     ///
-    /// - `POST /api/jobs/define` runs under `AccessPolicy::allow_all().with_file_root(root)`
+    /// - `POST /api/v1/jobs/define` runs under `AccessPolicy::allow_all().with_file_root(root)`
     ///   (`graphersal::auth`): a backup job's relative path is resolved under the root, a path
     ///   leaving it (absolute elsewhere, `..`, a symbolic link pointing out) is refused in the
     ///   answer's field errors, and the job stores the resolved path;
-    /// - `POST /api/catalog/load` refuses (`403`, nothing loaded) a catalog with a job that
+    /// - `POST /api/v1/catalog/load` refuses (`403`, nothing loaded) a catalog with a job that
     ///   writes outside the root, by [`crate::jobs_outside_file_root`];
-    /// - the body's `dir` of `POST /api/store/fork`, `store/attic/fork` and `store/backup` is
+    /// - the body's `dir` of `POST /api/v1/store/fork`, `store/attic/fork` and `store/backup` is
     ///   resolved under the root the same way (a relative `dir` is relative to the root, not to
     ///   the store's parent); outside it the answer is `403` "paths must lie inside the server's
     ///   file root". Without a `dir` the default directory next to the store is kept, wherever
@@ -1586,7 +1586,7 @@ impl Context {
     }
 
     /// How many scheduled-job runs this context handed to its job workers are running or
-    /// waiting for their worker (the runs of [`start_job_ticker`] and of `POST /api/jobs/run`),
+    /// waiting for their worker (the runs of [`start_job_ticker`] and of `POST /api/v1/jobs/run`),
     /// until each one's result is back in the session. Part of the **activity** extension point
     /// beside [`crate::Server::idle_for`] (which counts requests only): a host's idle logic
     /// that must not stop during background work waits for `0`, and a host that closes the
@@ -1597,7 +1597,7 @@ impl Context {
     }
 
     /// The session's statistics with the host's part of the process added
-    /// ([`Hooks::add_process_statistics`]). Served by `GET /api/statistics` and the MCP
+    /// ([`Hooks::add_process_statistics`]). Served by `GET /api/v1/statistics` and the MCP
     /// `statistics` tool.
     pub(crate) fn with_process_memory(&self, mut statistics: Value) -> Value {
         self.hooks.add_process_statistics(self, &mut statistics);

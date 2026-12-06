@@ -158,7 +158,7 @@ fn context_at(dir: &Path, root: Option<PathBuf>) -> Arc<Context> {
     let builder: ContextBuilder = launched.context_builder(check()).file_root(root);
     let context = builder.build();
     assert_ok(
-        &call(&context, "/api/store/mark", &json!({"name": "start"})),
+        &call(&context, "/api/v1/store/mark", &json!({"name": "start"})),
         "mark",
     );
     context
@@ -185,12 +185,12 @@ fn catalog_with_backup(path: &Path) -> String {
 fn load_catalog(context: &Arc<Context>, catalog: &str) -> Response {
     handle(
         context,
-        post("/api/catalog/load", catalog.as_bytes()).with_body_length(Some(catalog.len())),
+        post("/api/v1/catalog/load", catalog.as_bytes()).with_body_length(Some(catalog.len())),
     )
 }
 
 fn has_job(context: &Arc<Context>) -> bool {
-    let jobs = body_json(&handle(context, get("/api/jobs")));
+    let jobs = body_json(&handle(context, get("/api/v1/jobs")));
     jobs.to_string().contains("\"b\"")
 }
 
@@ -200,7 +200,7 @@ fn jobs_define_resolves_backup_paths_under_the_root() {
     let context = context_at(&layout.store, Some(layout.root.clone()));
     for escape in layout.escapes("b") {
         // The refusal is a field error of the definition: 400, code 1040, `details.errors`.
-        let refused = call(&context, "/api/jobs/define", &backup_job(&escape));
+        let refused = call(&context, "/api/v1/jobs/define", &backup_job(&escape));
         assert_eq!(refused.status(), 400, "{escape}: {}", text(&refused));
         let answer = body_json(&refused);
         assert_eq!(answer["code"], 1040, "{escape}: {answer}");
@@ -213,11 +213,14 @@ fn jobs_define_resolves_backup_paths_under_the_root() {
     }
     let inside = layout.root.join("abs").display().to_string();
     for path in ["rel", inside.as_str()] {
-        let answer = assert_ok(&call(&context, "/api/jobs/define", &backup_job(path)), path);
+        let answer = assert_ok(
+            &call(&context, "/api/v1/jobs/define", &backup_job(path)),
+            path,
+        );
         assert_eq!(answer["ok"], true, "{path}: {answer}");
     }
     // The stored file effect is the resolved path inside the root.
-    let catalog = text(&handle(&context, get("/api/catalog/export")));
+    let catalog = text(&handle(&context, get("/api/v1/catalog/export")));
     assert!(
         catalog.contains(
             &layout
@@ -271,14 +274,14 @@ fn fork_and_backup_dirs_must_lie_inside_the_root() {
     // An attic entry to fork: a commit, then a rollback to the mark.
     let added = call(
         &context,
-        "/api/execute",
+        "/api/ui/execute",
         &json!({"script": "g.add_v(\"thing\").iterate()"}),
     );
     assert_ok(&added, "add");
     let rolled = assert_ok(
         &call(
             &context,
-            "/api/store/rollback",
+            "/api/v1/store/rollback",
             &json!({"target": {"mark": "start"}}),
         ),
         "rollback",
@@ -288,9 +291,9 @@ fn fork_and_backup_dirs_must_lie_inside_the_root() {
         .unwrap_or_else(|| panic!("an attic entry: {rolled}"))
         .to_string();
     let routes = [
-        ("/api/store/fork", json!({"target": {"mark": "start"}})),
-        ("/api/store/attic/fork", json!({"id": attic})),
-        ("/api/store/backup", json!({})),
+        ("/api/v1/store/fork", json!({"target": {"mark": "start"}})),
+        ("/api/v1/store/attic/fork", json!({"id": attic})),
+        ("/api/v1/store/backup", json!({})),
     ];
     for (n, (url, body)) in routes.iter().enumerate() {
         for escape in layout.escapes(&format!("t{n}")) {
@@ -312,14 +315,14 @@ fn fork_and_backup_dirs_must_lie_inside_the_root() {
     assert!(layout.outside_is_empty());
     // The default directory next to the store is unchanged, outside the root as it is.
     assert_ok(
-        &call(&context, "/api/store/backup", &json!({})),
+        &call(&context, "/api/v1/store/backup", &json!({})),
         "default backup",
     );
     assert!(layout.base.join("data-backup").is_dir());
     assert_ok(
         &call(
             &context,
-            "/api/store/fork",
+            "/api/v1/store/fork",
             &json!({"target": {"mark": "start"}}),
         ),
         "default fork",
@@ -334,7 +337,7 @@ fn a_missing_root_refuses_a_requested_dir() {
     let context = context_at(&layout.store, Some(layout.base.join("nowhere")));
     let answer = call(
         &context,
-        "/api/store/backup",
+        "/api/v1/store/backup",
         &json!({"dir": layout.base.join("nowhere").join("b").display().to_string()}),
     );
     assert_eq!(answer.status(), 500, "{}", text(&answer));
@@ -349,7 +352,7 @@ fn without_a_root_every_path_is_accepted_as_before() {
     assert_eq!(context.file_root(), None);
     let outside = layout.outside.join("job").display().to_string();
     let answer = assert_ok(
-        &call(&context, "/api/jobs/define", &backup_job(&outside)),
+        &call(&context, "/api/v1/jobs/define", &backup_job(&outside)),
         "define",
     );
     assert_eq!(answer["ok"], true, "{answer}");
@@ -362,7 +365,7 @@ fn without_a_root_every_path_is_accepted_as_before() {
     assert_ok(
         &call(
             &context,
-            "/api/store/fork",
+            "/api/v1/store/fork",
             &json!({"target": {"mark": "start"}, "dir": dir}),
         ),
         "fork",
@@ -370,7 +373,7 @@ fn without_a_root_every_path_is_accepted_as_before() {
     assert!(layout.outside.join("fork").is_dir());
     // A relative dir is next to the store, not under any root.
     assert_ok(
-        &call(&context, "/api/store/backup", &json!({"dir": "bk"})),
+        &call(&context, "/api/v1/store/backup", &json!({"dir": "bk"})),
         "backup",
     );
     assert!(layout.base.join("bk").is_dir());

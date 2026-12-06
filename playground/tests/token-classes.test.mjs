@@ -8,7 +8,7 @@ import { TOKEN_CLASSES, learnTokenClasses } from '../js/editor/token-classes.js'
 import { loadCompletionData } from '../js/editor/completion-data.js';
 
 test('the fallback holds every token class of the engine today, SchemaMode and WithOptions included', () => {
-  // What `GET /api/token-values` reports on 2026-10-11 (the session's `token_values`).
+  // What `GET /api/ui/token-values` reports on 2026-10-11 (the session's `token_values`).
   const engine = ['Barrier', 'By', 'Cardinality', 'CastPolicy', 'Column', 'Direction', 'GType', 'Merge',
     'Operator', 'Order', 'Pick', 'Pop', 'ProfileType', 'SchemaMode', 'Scope', 'T', 'V', 'WithOptions'];
   for (const name of engine) assert.ok(TOKEN_CLASSES.has(name), name);

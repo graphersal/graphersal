@@ -13,7 +13,7 @@
 //!
 //! Threads: one session thread (64 MiB stack, like the CLI's script thread) owns the
 //! [`Session`] and runs the jobs one after the other; every HTTP request gets a thread of its
-//! own that sends a job and waits for its answer. `POST /api/cancel`, `GET /api/info` and the
+//! own that sends a job and waits for its answer. `POST /api/v1/cancel`, `GET /api/info` and the
 //! health probes never wait for the session thread, so Stop works while a query runs.
 //!
 //! Safety for a local endpoint without authentication: the sockets bind the loopback
@@ -35,7 +35,7 @@
 //! The read-only serving mode (`--server --read-only`) queues the session jobs on the reader
 //! pool ([`pool`], plugged into serve's executor-policy point `graphersal_serve::JobQueue`).
 //! MCP (`--mcp`): `POST /mcp` is a Model Context Protocol endpoint on the same session
-//! ([`mcp`]). AI Chat (`--ai FILE`): `/api/ai/conversations*`, an LLM agent loop on the same
+//! ([`mcp`]). AI Chat (`--ai FILE`): `/api/ui/ai/conversations*`, an LLM agent loop on the same
 //! tools (`ai`), mounted through serve's extra-routes point `graphersal_serve::Hooks` with the
 //! CLI's other additions to `GET /api/info` and the statistics (the embedding models it lists).
 
@@ -628,9 +628,9 @@ pub fn run(cli: &Cli) -> i32 {
         server_section.row(
             "run admin",
             if cli.admin_runs_token.is_some() {
-                "on: GET /api/admin/runs, POST /api/admin/runs/cancel (token required)"
+                "on: GET /api/v1/admin/runs, POST /api/v1/admin/runs/cancel (token required)"
             } else {
-                "on: GET /api/admin/runs, POST /api/admin/runs/cancel (no token)"
+                "on: GET /api/v1/admin/runs, POST /api/v1/admin/runs/cancel (no token)"
             },
         );
     }
@@ -727,7 +727,7 @@ pub fn run(cli: &Cli) -> i32 {
     EXIT_OK
 }
 
-/// Why "Save to file" saves nothing for a layer (`POST /api/save` 409): an in-memory layer
+/// Why "Save to file" saves nothing for a layer (`POST /api/v1/save` 409): an in-memory layer
 /// (`--layer`) is never saved over its base's file, a layer store (`--layer-store`) keeps every
 /// commit already. `None`: the default answer (a graph that came from no file).
 fn save_refusal(cli: &Cli) -> Option<String> {
@@ -830,7 +830,7 @@ impl Hooks for CliHooks {
         }
     }
 
-    /// `/api/ai/conversations*` ([`ai::route`]); `404` in a build without the `ai` feature.
+    /// `/api/ui/ai/conversations*` ([`ai::route`]); `404` in a build without the `ai` feature.
     fn route(
         &self,
         context: &Arc<Context>,

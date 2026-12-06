@@ -343,7 +343,7 @@ pub fn command_help(command: &str) -> Option<String> {
              file) is a warning: the backup is intact.\n\
              --from-memory (a damaged store open in a server or a program): only where the store\n\
              is open in that process, through the dev server's Store menu (Back up from\n\
-             memory), POST /api/store/backup {\"from_memory\": true}, or Python\n\
+             memory), POST /api/v1/store/backup {\"from_memory\": true}, or Python\n\
              store.backup(path, from_memory=True).",
             false,
         ),
@@ -2026,7 +2026,7 @@ pub fn run(args: &[String]) -> i32 {
                     "--from-memory backs up the graph of a store OPEN IN THIS PROCESS (whose files \
                      are damaged), and `graphersal store backup` runs in a new process: use the \
                      Store menu of the dev server that has {dir} open (Back up from memory), its \
-                     endpoint POST /api/store/backup {{\"dir\": \"{target}\", \"from_memory\": \
+                     endpoint POST /api/v1/store/backup {{\"dir\": \"{target}\", \"from_memory\": \
                      true}}, or Python store.backup(path, from_memory=True)"
                 ));
             }

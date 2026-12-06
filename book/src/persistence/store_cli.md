@@ -497,7 +497,7 @@ always full: drop --full").
 `--from-memory` is a usage error here (exit 2) that says where it works: a backup from memory
 writes the graph of a store **open in this process** (whose files are damaged), and this command
 runs in a new process. Use the dev server's Store menu (Back up from memory), `POST
-/api/store/backup {"from_memory": true}`, or Python `store.backup(path, from_memory=True)`. See
+/api/v1/store/backup {"from_memory": true}`, or Python `store.backup(path, from_memory=True)`. See
 [Backup and Restore](store_backups.md).
 
 ### restore

@@ -14,7 +14,7 @@ Three different figures, two limits, never mixed:
 | Figure | What it is | Against |
 |---|---|---|
 | the graph's footprint (`g.memory_usage()`, below) | an estimate of the graph's own data | nothing: no percentage |
-| the process memory bar (playground Statistics tab and Optimize -> Memory, REPL `/memory`, `/api/statistics`) | the whole process (tracked live heap), split into structure, properties, compressed, indexes, models, live_graph, store, engine and other | the process ceiling `memory.limit` ([Seeing how full the process is](resource_limits.md#seeing-how-full-the-process-is)) |
+| the process memory bar (playground Statistics tab and Optimize -> Memory, REPL `/memory`, `/api/v1/statistics`) | the whole process (tracked live heap), split into structure, properties, compressed, indexes, models, live_graph, store, engine and other | the process ceiling `memory.limit` ([Seeing how full the process is](resource_limits.md#seeing-how-full-the-process-is)) |
 | a query's peak (`query_memory` of a profile, "Peak memory" in the playground's Profile panel) | the most one execution held at once | the per-query limit `traversal.max_materialized_bytes` |
 
 ## `graph.memory_usage()`
@@ -263,7 +263,7 @@ rows, `Display` as a terminal summary, `to_property()`/`to_json()` as this map; 
 `CancelToken` stops it; `MemoryReportRequest::DEFAULT_LIMIT` is 500, `with_limit(usize::MAX)`
 keeps every row); the REPL's `/memory [delta] [max_elements]` prints the summary (the 20 largest labels
 and properties, then how many more there are; `delta`: the scope `"delta"`, a layer's own
-elements only); the dev server `POST /api/memory/report` (the
+elements only); the dev server `POST /api/v1/memory/report` (the
 playground's Optimize -> Memory, at most 500 rows per list with a "N more not shown" line) and
 the MCP tool `memory_report` (at most 50 property and label rows unless `limit` or
 `max_rows`/`max_labels` say otherwise); Python `graph.memory_report(max_elements=.., limit=..,

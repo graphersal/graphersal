@@ -145,7 +145,7 @@ anonymous.
 
 The page id a browser sends (`X-Graphersal-Client`) is chosen by the client, so it cannot own a
 run alone. When the host's request filter attaches an identity (`Request::set_identity`), every
-run, the Stop of a page (`POST /api/cancel`), MCP request cancellation and the fairness key of a
+run, the Stop of a page (`POST /api/v1/cancel`), MCP request cancellation and the fairness key of a
 host's job queue use the identity together with the page id: a caller with another identity, or
 an anonymous one, that sends the same page id cancels nothing. The key is `<length>:<identity>/`
 before the plain key (`5:alice/page:tab`; `RunInfo::client`, the run administration's `client`).
@@ -153,7 +153,7 @@ Without an identity the key is the plain one, as in the CLI's dev server. The ru
 administration (`ContextBuilder::admin_runs`) keeps its own rules: it lists and cancels runs by
 the registry's id, whatever their identity.
 
-The change feed (`GET /api/changes`) names who made a change (`recent[].by`, `detail`) only to a
+The change feed (`GET /api/v1/changes`) names who made a change (`recent[].by`, `detail`) only to a
 request of the same identity; a change made under another identity, anonymous included, reads
 `by: "another identity"` without `detail`, so a reader learns no other principal's page id.
 Without identities every change is shown as before.
@@ -197,14 +197,14 @@ A host that gives some callers read access only marks their requests:
 request. The mark holds for that one request, and nothing clears it. `graphersal-serve` then
 serves the request like this (the context itself stays writable for every other request):
 
-- `POST /api/execute`, `POST /api/query` and `POST /api/gql` run under the reading authorizer. A
+- `POST /api/ui/execute`, `POST /api/v1/query` and `POST /api/v1/gql` run under the reading authorizer. A
   script, saved query or GQL query that would write fails with a permission error and changes
   nothing.
 - Every other route that writes answers `409` with `the graph is served read-only: writes are
   refused. This request has read access only: ask for write access to change the data.`
   (`READ_ONLY_HEADLINE`, `READ_ONLY_REQUEST_HELP`). That covers the schema, element, catalog,
   compression, index and saved-query writes, the scheduled jobs, the advisor's apply, dismiss
-  and restore, `POST /api/save`, and every Store operation that writes: checkpoint, mark,
+  and restore, `POST /api/v1/save`, and every Store operation that writes: checkpoint, mark,
   rollback, the attic, compaction, and also fork, backup and view, which write directories or
   switch the view every client of the context sees.
 - Reads stay open, downloads included: exports in every format, the `.gsnap` download, Store
@@ -212,7 +212,7 @@ serves the request like this (the context itself stays writable for every other 
 - `/mcp` serves the request under the context's MCP profile made read-only
   (`Profile::with_read_only(true)` in `graphersal-mcp`): only reading tools, and a writing query
   is refused. The same MCP session may write again on a request that is not marked.
-- `GET /api/info` and `GET /api/changes` answer `readOnly: true` for the request, and so does
+- `GET /api/info` and `GET /api/v1/changes` answer `readOnly: true` for the request, and so does
   their `mcp` status.
 
 The host's own extra routes (`Hooks::route`) see the mark with `request.is_read_only()` and
@@ -252,12 +252,12 @@ callers it does not trust with the machine's files sets a file root on each cont
 `ContextBuilder::file_root(Some(root))`. The default, `None`, keeps the old behaviour (the CLI
 dev server never sets one). With a root:
 
-- `POST /api/jobs/define` resolves a backup job's path under the root: a relative path is
+- `POST /api/v1/jobs/define` resolves a backup job's path under the root: a relative path is
   relative to the root, and a path that leaves it (an absolute path elsewhere, `..`, a symbolic
   link pointing out) is refused in the answer. The job stores the resolved path.
-- `POST /api/catalog/load` refuses with `403` a catalog with a job that writes outside the
+- `POST /api/v1/catalog/load` refuses with `403` a catalog with a job that writes outside the
   root, and loads nothing. A stored job path must be absolute and inside the root.
-- The `dir` of `POST /api/store/fork`, `/api/store/attic/fork` and `/api/store/backup` is
+- The `dir` of `POST /api/v1/store/fork`, `/api/v1/store/attic/fork` and `/api/v1/store/backup` is
   resolved the same way: a relative `dir` is relative to the root (not to the store's
   directory), and one outside it answers `403` with `paths must lie inside the server's file
   root`. Without a `dir` the default directory next to the store is used, as before.

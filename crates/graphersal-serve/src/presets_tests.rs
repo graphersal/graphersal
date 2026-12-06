@@ -43,10 +43,10 @@ fn body_json(response: &Response) -> Value {
     serde_json::from_slice(response.body()).expect("a JSON answer")
 }
 
-/// The answer of `POST /api/execute` of `script` (status 200, the session's JSON).
+/// The answer of `POST /api/ui/execute` of `script` (status 200, the session's JSON).
 fn execute(context: &Arc<Context>, script: &str) -> Value {
     let body = json!({ "script": script }).to_string();
-    let answer = handle(context, post("/api/execute", body.as_bytes()));
+    let answer = handle(context, post("/api/ui/execute", body.as_bytes()));
     assert_eq!(
         answer.status(),
         200,
@@ -139,7 +139,7 @@ fn a_running_run_keeps_its_presets_and_the_next_run_gets_the_new_ones() {
         "lowering is allowed: {lowered}"
     );
     // The statistics show the session's new presets.
-    let statistics = body_json(&handle(&context, get("/api/statistics")));
+    let statistics = body_json(&handle(&context, get("/api/v1/statistics")));
     assert_eq!(
         statistics["limits"]["presets"],
         capped(3).to_value(),

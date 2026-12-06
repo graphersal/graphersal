@@ -77,4 +77,4 @@ Help: keep the store's files (do not prune); build a repaired copy, restore a ba
   while donors still exist.
 - Notes (`note: ...`) are not damage: for example a repaired copy of redundant metadata.
 - The dev server's Store menu has **Verify the store**, the playground too (`POST
-  /api/store/verify`); Python `store.verify()` returns `{"ok", "problems", "notes"}`.
+  /api/v1/store/verify`); Python `store.verify()` returns `{"ok", "problems", "notes"}`.

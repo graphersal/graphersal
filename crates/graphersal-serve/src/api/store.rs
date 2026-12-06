@@ -1,4 +1,4 @@
-//! The `/api/store/...` endpoints of a server on a Store directory (`--graph <dir>`): thin
+//! The `/api/v1/store/...` endpoints of a server on a Store directory (`--graph <dir>`): thin
 //! HTTP wrappers of the session's Store operations (`graphersal_session::store`), which the
 //! WebAssembly playground runs on its stores in memory as well. Each one runs on the session
 //! thread; the actions that swap the session's graph (view, back to live, rollback, attic
@@ -23,7 +23,7 @@ use graphersal_session::store::{target_label, target_of};
 use graphersal_session::{ForkInto, Session, StoreError};
 use serde_json::{Value, json};
 
-/// Routes `/api/store` and `/api/store/...` (`endpoint` without the `/api/` prefix).
+/// Routes `/api/v1/store` and `/api/v1/store/...` (`endpoint` without the `/api/` prefix).
 pub(crate) fn route(
     context: &Context,
     request: &mut Request,

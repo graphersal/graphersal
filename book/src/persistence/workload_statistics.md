@@ -128,7 +128,7 @@ A backup opened read-only, a read-only or maintenance-mode store keeps statistic
 |---|---|
 | playground | **Optimize** ▸ Workload: tables with a sparkline per row and a chart per series ([Optimize](optimize.md)) |
 | REPL (`--graph <store>`) | `/workload`: one line per series, last 90 days |
-| dev server | `GET /api/workload` (the JSON below) |
+| dev server | `GET /api/v1/workload` (the JSON below) |
 | MCP | tool `workload_statistics` {max_rows} (at most 50 rows per list by default) |
 | Python | `store.workload_report()` (a dict) |
 | Rust | `store.workload_stats().report(now)`, `WorkloadReport::to_property()` / `to_json()` / `Display` |
