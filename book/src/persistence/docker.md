@@ -190,7 +190,7 @@ curl -s http://localhost:8080/readyz          # {"status":"ready"}
 ```
 
 `--read-only` (a read-only root file system) is the intended way: the server writes no file at
-all, its usage statistics stay in memory (`GET /api/mcp/stats`), diagnostics go to stderr. Pass
+all, its usage statistics stay in memory (`GET /api/v1/mcp/stats`), diagnostics go to stderr. Pass
 more options by repeating the whole command after the image name (the entry point is the
 binary), or set `GRAPHERSAL_ALLOWED_HOSTS` and `GRAPHERSAL_LOG` with `-e`. The limits of the
 read-only serving mode (`--workers`, `--queue`, `--timeout`, ...) are the defaults;

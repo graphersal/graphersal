@@ -95,7 +95,7 @@ test('the HTTP engine names its page on every request and reads the change feed'
   assert.equal((await engine.info()).mcp.endpoint, '/mcp');
   const answer = await engine.changes();
   assert.equal(answer.commitSeq, 5);
-  assert.equal(calls[0].path, '/api/changes');
+  assert.equal(calls[0].path, '/api/v1/changes');
   assert.equal(calls[0].init.headers['X-Graphersal-Client'], 'tab-x');
   await engine.execute('1', {});
   assert.equal(calls[1].init.headers['X-Graphersal-Client'], 'tab-x');

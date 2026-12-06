@@ -4,7 +4,7 @@
 //! engine call to it instead of to its WebAssembly worker
 //! (`playground/js/engine/http-engine.js`). Static paths serve the playground UI ([`Ui`]).
 //!
-//! `POST /api/cancel` and `GET /api/info` never wait for the session thread, so Stop works while
+//! `POST /api/v1/cancel` and `GET /api/info` never wait for the session thread, so Stop works while
 //! a query runs. Every run a client may cancel (a query, a layout slice, an MCP query, an AI Chat
 //! tool call) has a [`CancelToken`] of its own, registered before its job is queued
 //! ([`crate::runs`]): Stop cancels the page's run `runId` or all its runs, never another
@@ -97,12 +97,10 @@ fn client_id(request: &Request) -> String {
 
 /// Answers one request of the API with the context that serves it: the `Host`/`Origin` checks
 /// (always), the host's request filter ([`crate::RequestFilter`], if any), then the endpoint (`/mcp`,
-/// the OpenAPI files, `/api/v1/...`, `/api/ui/...`, the deprecated `/api/...` aliases, the host's
-/// extra routes, else a static file of the UI). A failure is answered as `{"error": message}`; a
-/// `503` (the host's job queue is busy) carries `Retry-After: 1`. Every answer of a deprecated
-/// alias (`/api/<endpoint>` but `/api/info`, and `/api/openapi.json`) carries `Deprecation` and
-/// `Link: <successor>; rel="successor-version", <OpenAPI file>; rel="deprecation"` (under the
-/// context's mount). A host with a lifecycle (probes, loading, stopping) or several graphs calls
+/// the OpenAPI files, `/api/v1/...`, `/api/ui/...`, `/api/info`, the host's extra routes, else a
+/// static file of the UI; the removed unversioned `/api/<endpoint>` aliases answer
+/// `endpoint_moved`). A failure is answered as a problem document; a `503` (the host's job queue
+/// is busy) carries `Retry-After: 1`. A host with a lifecycle (probes, loading, stopping) or several graphs calls
 /// [`crate::Server::handle`], which ends here.
 ///
 /// The client of the request (`X-Graphersal-Client`, `mcp` for `/mcp`) is this thread's client
@@ -131,15 +129,7 @@ pub fn handle(context: &Arc<Context>, mut request: Request) -> Response {
             });
             route(context, &mut request)
         });
-    let response = answer.unwrap_or_else(error_response);
-    let path = request.url().split('?').next().unwrap_or_default();
-    match version::deprecated_successor(path) {
-        Some(deprecated) => {
-            let mount = context.mount_path.as_deref().unwrap_or("");
-            version::with_deprecation(response, &deprecated, mount)
-        }
-        None => response,
-    }
+    answer.unwrap_or_else(error_response)
 }
 
 /// The answer of a failed request: its problem document ([`Response::problem`]:
@@ -780,7 +770,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             codes::METHOD_NOT_ALLOWED,
             format!("method {method} is not allowed on {path}"),
         )),
-        // The host's own endpoints (the CLI's AI Chat `/api/ai/conversations*`), else 404.
+        // The host's own endpoints (the CLI's AI Chat `/api/ui/ai/conversations*`), else 404.
         _ => {
             let client = CLIENT.with(|c| c.borrow().name.clone());
             match context
@@ -798,7 +788,8 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
 }
 
 /// What a context in allow-list mode answers besides the static files and the root OpenAPI files
-/// ([`crate::ContextBuilder::api_allow_list`]), under `/api/v1/` and the unversioned `/api/`.
+/// ([`crate::ContextBuilder::api_allow_list`]), under `/api/v1/` and the version-neutral
+/// `GET /api/info`.
 const ALLOW_LISTED: [(Method, &str); 3] = [
     (Method::Get, "info"),
     (Method::Get, "changes"),
@@ -806,12 +797,13 @@ const ALLOW_LISTED: [(Method, &str); 3] = [
 ];
 
 /// Whether a context in allow-list mode answers `method` on `path`: the three endpoints of
-/// [`ALLOW_LISTED`] (under `/api/v1/` or `/api/`), the static files and the root OpenAPI files;
-/// never another `/api/` endpoint (nothing under `/api/ui/`) or `/mcp`.
+/// [`ALLOW_LISTED`] (under `/api/v1/`, and `info` also unversioned), the static files and the
+/// root OpenAPI files; never another `/api/` endpoint (nothing under `/api/ui/`) or `/mcp`.
 fn allow_listed(method: &Method, path: &str) -> bool {
     match ApiPath::parse(path) {
         Some(api_path) => {
-            api_path.form != PathForm::Ui
+            (api_path.form == PathForm::V1
+                || (api_path.form == PathForm::Legacy && api_path.endpoint == "info"))
                 && ALLOW_LISTED
                     .iter()
                     .any(|(m, e)| m == method && *e == api_path.endpoint)
@@ -824,7 +816,7 @@ fn allow_listed(method: &Method, path: &str) -> bool {
 fn allow_list_refusal(method: &Method, path: &str) -> String {
     format!(
         "{method} {path} is not offered by this server: it answers only GET /api/info, \
-         GET /api/changes and POST /api/query (allow-list mode)"
+         GET /api/v1/changes and POST /api/v1/query (allow-list mode)"
     )
 }
 
@@ -845,7 +837,7 @@ fn query_body(request: &mut Request) -> Result<Value, HttpError> {
     Ok(body)
 }
 
-/// `POST /api/query` `{name, params?, runId?}`: one run of the saved query `name` with the
+/// `POST /api/v1/query` `{name, params?, runId?}`: one run of the saved query `name` with the
 /// named arguments `params` (an object; absent or `null`: none), answered `{ok, results |
 /// error, mutated, changes, counters, commit_seq}` (`Session::run_saved_query`). In allow-list mode only a selected
 /// saved query runs (anything else is `403`), under the context's policy; otherwise any saved
@@ -944,12 +936,12 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
     Ok(Response::text(200, answer))
 }
 
-/// `POST /api/gql` `{query, params?, options?, runId?}`: one run of the GQL query `query` with
+/// `POST /api/v1/gql` `{query, params?, options?, runId?}`: one run of the GQL query `query` with
 /// the parameters `params` (an object, `$name` reads the entry `name`; absent or `null`: none),
-/// answered like `POST /api/query`: `{ok, results | error, mutated, changes, counters, commit_seq}` with status 200
+/// answered like `POST /api/v1/query`: `{ok, results | error, mutated, changes, counters, commit_seq}` with status 200
 /// for a failing query, plus `profile` when `options.profile` is set (`Session::run_gql`).
-/// `options` are those of `POST /api/execute` (only `profile`, `profile_types` and `spelling`
-/// matter here). ONE unit like `POST /api/execute`, under the playground's authorizer (a request
+/// `options` are those of `POST /api/ui/execute` (only `profile`, `profile_types` and `spelling`
+/// matter here). ONE unit like `POST /api/ui/execute`, under the playground's authorizer (a request
 /// the host marked read-only: the reading one); a run of its own kind (`gql`) in the run
 /// registry, named by its call text `g.gql("..", #{..})` (`gql_call_text`). It runs on the
 /// session's client path (`Session::run_gql_text`): the query runs as that call text would (as
@@ -1020,13 +1012,13 @@ fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, Ht
     Ok(Response::text(200, answer))
 }
 
-/// `POST /api/gremlin` `{query, params?, options?, runId?}`: one run of the Gremlin text
+/// `POST /api/v1/gremlin` `{query, params?, options?, runId?}`: one run of the Gremlin text
 /// `query` (a script of the Rhai DSL) with the parameters `params` (an object: each entry is a
 /// script variable of its name, all of them the map `params`; absent or `null`: none), answered
-/// like `POST /api/gql`: `{ok, results | error, mutated, changes, counters, commit_seq}` with status 200 for a failing
+/// like `POST /api/v1/gql`: `{ok, results | error, mutated, changes, counters, commit_seq}` with status 200 for a failing
 /// query, plus `profile` when `options.profile` is set. A value is never spliced into the text,
 /// and the text is parsed once per session thread (`Session::run_gremlin_text`: the client path,
-/// the answer written once, rows included). Same access as `POST /api/gql`: ONE unit under the
+/// the answer written once, rows included). Same access as `POST /api/v1/gql`: ONE unit under the
 /// playground's authorizer (a request the host marked read-only: the reading one), not offered
 /// in allow-list mode (`ALLOW_LISTED`); a run of kind `query` in the run registry, named by the
 /// text itself (the parameters are not part of it).
@@ -1143,7 +1135,7 @@ fn info_fields(context: &Context) -> Value {
         "saveable": context.source.is_some(),
         // The --schema file the graph was loaded with.
         "schemaSource": context.schema_source.as_ref().map(|p| p.display().to_string()),
-        // A Store directory: the UI shows its panel (GET /api/store).
+        // A Store directory: the UI shows its panel (GET /api/v1/store).
         "store": context.store.as_ref().map(|s| s.location()),
         // A damaged store opened read-only: the UI shows a banner and the damage report.
         "maintenance": context.store.as_ref().and_then(|s| s.maintenance()).map(damage_value),
@@ -1161,7 +1153,7 @@ fn info_fields(context: &Context) -> Value {
         }),
         // Where the store lives: on disk here (the browser keeps its stores in memory).
         "storeMemory": false,
-        // A read-only view of a past state of the store (POST /api/store/view): the UI shows a
+        // A read-only view of a past state of the store (POST /api/v1/store/view): the UI shows a
         // banner with "Back to the live graph".
         "view": store::current_view(context),
         // The limits every query runs under (from the command line, or as the host changed
@@ -1199,7 +1191,7 @@ fn info_fields(context: &Context) -> Value {
     info
 }
 
-/// `GET /api/changes`: the change feed (`{version, commitSeq, recent: [{version, by,
+/// `GET /api/v1/changes`: the change feed (`{version, commitSeq, recent: [{version, by,
 /// commitSeq}]}`, a change of another identity than the request's without its client:
 /// `Feed::to_value`) plus what the top bar shows live (`view`, `mcp`); answered without the
 /// session, so a page polls it cheaply while a query runs.
@@ -1367,7 +1359,7 @@ fn text_save(mut saved: Value) -> (Vec<u8>, Value) {
     (text, saved)
 }
 
-/// The client's own id of a run (`runId` of `POST /api/execute` and `/api/cancel`): a string
+/// The client's own id of a run (`runId` of `POST /api/ui/execute` and `/api/v1/cancel`): a string
 /// of 1 to [`runs::MAX_ALIAS_CHARS`] characters, or absent.
 fn run_id_of(body: &Value) -> Result<Option<String>, HttpError> {
     match body.get("runId") {
@@ -1387,7 +1379,7 @@ fn run_id_of(body: &Value) -> Result<Option<String>, HttpError> {
     }
 }
 
-/// The `runId` of a `POST /api/cancel`: its body is optional (a Stop without one cancels all
+/// The `runId` of a `POST /api/v1/cancel`: its body is optional (a Stop without one cancels all
 /// the client's runs), and read only when sent as JSON.
 fn cancel_run_id(request: &mut Request) -> Result<Option<String>, HttpError> {
     let json_type = request.header("Content-Type").is_some_and(|t| {

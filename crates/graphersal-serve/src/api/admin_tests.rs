@@ -55,7 +55,7 @@ fn body_json(response: &Response) -> Value {
     serde_json::from_slice(response.body()).expect("a JSON answer")
 }
 
-/// `POST /api/execute` of `script` by the page `client` on a thread of its own.
+/// `POST /api/ui/execute` of `script` by the page `client` on a thread of its own.
 fn execute(
     context: &Arc<Context>,
     client: &'static str,
@@ -66,16 +66,16 @@ fn execute(
         let body = json!({ "script": script, "runId": "r1" }).to_string();
         handle(
             &context,
-            json_request("/api/execute", body.as_bytes())
+            json_request("/api/ui/execute", body.as_bytes())
                 .with_header("X-Graphersal-Client", client),
         )
     })
 }
 
-/// `GET /api/admin/runs` with `token` (if any), as the admin page `admin`.
+/// `GET /api/v1/admin/runs` with `token` (if any), as the admin page `admin`.
 fn list(context: &Arc<Context>, token: Option<&str>) -> Response {
     let mut req =
-        request(Method::Get, "/api/admin/runs", b"").with_header("X-Graphersal-Client", "admin");
+        request(Method::Get, "/api/v1/admin/runs", b"").with_header("X-Graphersal-Client", "admin");
     if let Some(token) = token {
         req = req.with_header("X-Graphersal-Admin-Token", token);
     }
@@ -86,7 +86,7 @@ fn kill(context: &Arc<Context>, id: u64) -> Response {
     let body = json!({ "id": id }).to_string();
     handle(
         context,
-        json_request("/api/admin/runs/cancel", body.as_bytes())
+        json_request("/api/v1/admin/runs/cancel", body.as_bytes())
             .with_header("X-Graphersal-Client", "admin"),
     )
 }
@@ -124,7 +124,7 @@ fn the_run_administration_is_off_by_default() {
     );
     assert_eq!(kill(&context, 1).status(), 404);
     // A wrong method of an off endpoint says the same (nothing tells it is there).
-    let wrong = handle(&context, request(Method::Delete, "/api/admin/runs", b""));
+    let wrong = handle(&context, request(Method::Delete, "/api/v1/admin/runs", b""));
     assert_eq!(wrong.status(), 404);
 }
 
@@ -172,7 +172,7 @@ fn the_list_sees_other_clients_runs_and_the_kill_cancels_them() {
     // A client's own Stop of the admin page reaches neither run.
     let own = handle(
         &context,
-        request(Method::Post, "/api/cancel", b"").with_header("X-Graphersal-Client", "admin"),
+        request(Method::Post, "/api/v1/cancel", b"").with_header("X-Graphersal-Client", "admin"),
     );
     assert_eq!(body_json(&own)["cancelled"], false);
     assert_eq!(body_json(&kill(&context, id_running))["cancelled"], true);
@@ -186,10 +186,10 @@ fn the_list_sees_other_clients_runs_and_the_kill_cancels_them() {
     assert_eq!(body_json(&kill(&context, id_running))["cancelled"], false);
     let bad = handle(
         &context,
-        json_request("/api/admin/runs/cancel", br#"{"id": "one"}"#),
+        json_request("/api/v1/admin/runs/cancel", br#"{"id": "one"}"#),
     );
     assert_eq!(bad.status(), 400);
-    let wrong = handle(&context, request(Method::Delete, "/api/admin/runs", b""));
+    let wrong = handle(&context, request(Method::Delete, "/api/v1/admin/runs", b""));
     assert_eq!(wrong.status(), 405);
 }
 
@@ -215,7 +215,7 @@ fn the_token_is_checked() {
     let body = br#"{"id": 1}"#;
     let killed = handle(
         &context,
-        json_request("/api/admin/runs/cancel", body)
+        json_request("/api/v1/admin/runs/cancel", body)
             .with_header("X-Graphersal-Admin-Token", "s3cret"),
     );
     assert_eq!(killed.status(), 200);

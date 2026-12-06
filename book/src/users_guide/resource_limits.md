@@ -392,7 +392,7 @@ the session layer):
            compression saves 285.0 MiB (plain 380.0 MiB -> 95.0 MiB, -75 %)
   ```
 
-- **Dev server**: `GET /api/statistics` (and the MCP `statistics` tool) carries
+- **Dev server**: `GET /api/v1/statistics` (and the MCP `statistics` tool) carries
   `process.memory.usedBytes`, `usedTracked`, `limitBytes`, `limitSource`, `usedPercent`,
   `segments` (each `{name, bytes}`, the component segments with `parts: [{name, detail?, bytes}]`)
   and `compression`; the start banner's memory row ends with

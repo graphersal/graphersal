@@ -2,7 +2,7 @@
 //! `Store.journal` and the closed-store `Store.journal_dir` share the keyword filters and the
 //! page form here. A page is the dict of `JournalPage::to_property` (`{"records", "next_after",
 //! "truncated", "more", "notes"}`, plus `"next_before"` of a newest-first page), each record the dict of `JournalRecord::to_property`: the
-//! keys of `graphersal store journal --json` and `GET /api/journal`.
+//! keys of `graphersal store journal --json` and `GET /api/v1/journal`.
 
 use std::sync::Arc;
 

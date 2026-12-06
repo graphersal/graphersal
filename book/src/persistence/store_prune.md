@@ -75,7 +75,7 @@ prune with it, so a mark is never lost without a question:
 |---|---|
 | CLI `store prune`, `store compact` | names the marks, changes nothing and exits 1 unless `--drop-marks` is given ([store CLI](store_cli.md#prune)) |
 | `store compact-advice` | lists them (`marks lost  ...`) and suggests `--drop-marks` |
-| Dev server `POST /api/store/compact` | 409 `{"error", "marksUnreachable": [...]}` unless the body has `{"dropMarks": true}` ([dev server](dev_server.md)) |
+| Dev server `POST /api/v1/store/compact` | 409 `{"error", "marksUnreachable": [...]}` unless the body has `{"dropMarks": true}` ([dev server](dev_server.md)) |
 | Playground Store menu, Compact (server and WebAssembly) | always asks when marks would become unreachable, recommended or not, naming them; sends `dropMarks` only after the confirmation |
 
 ## Compact

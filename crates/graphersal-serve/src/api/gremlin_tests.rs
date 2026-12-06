@@ -5,7 +5,7 @@
 //! that roll back, the `400`s of a malformed body, the reading authorizer of a request the host
 //! marked read-only, the runtime read-only toggle, the playground authorizer's denial, the
 //! allow-list mode (as `POST /api/v1/gql`: not offered), the `profile` option, the script limits,
-//! the run registry and cancellation, the deprecated alias `/api/gremlin`, and the cache of
+//! the run registry and cancellation, the removed alias `/api/gremlin`, and the cache of
 //! compiled scripts on the session thread.
 
 use std::io::Cursor;
@@ -358,20 +358,14 @@ fn a_malformed_body_is_a_400() {
 }
 
 #[test]
-fn the_deprecated_alias_answers_the_same_with_its_headers() {
+fn the_removed_unversioned_alias_names_the_versioned_path() {
     let context = context();
-    let body = json!({ "query": "g.v().has(\"name\", who).values(\"age\")",
-                       "params": {"who": "josh"} })
-    .to_string();
-    let alias = handle(&context, post("/api/gremlin", body.as_bytes()));
-    assert_eq!(alias.status(), 200, "{}", text(&alias));
-    assert_eq!(body_json(&alias)["results"], json!([32]));
-    assert!(header(&alias, "Deprecation").is_some());
-    assert!(
-        header(&alias, "Link").is_some_and(|link| link.contains("</api/v1/gremlin>")),
-        "{:?}",
-        alias.headers()
-    );
+    let alias = handle(&context, post("/api/gremlin", br#"{"query": "1"}"#));
+    assert_eq!(alias.status(), 404, "{}", text(&alias));
+    assert!(text(&alias).contains("/api/v1/gremlin"), "{}", text(&alias));
+    assert_eq!(body_json(&alias)["code"], 9);
+    assert_eq!(header(&alias, "Deprecation"), None);
+    assert_eq!(header(&alias, "Link"), None);
 }
 
 #[test]
@@ -715,9 +709,9 @@ fn a_text_sent_again_with_other_values_hits_the_cache_of_the_session_thread() {
     assert_eq!(ages, [json!(29), json!(27), json!(32)]);
     // `[hits, misses]`: the first call compiled the text, the next two found it.
     assert_eq!(read(), [2, 1]);
-    // The deprecated alias is the same endpoint on the same thread.
+    // A second call of the same endpoint on the same thread.
     let body = json!({ "query": query, "params": { "who": "peter" } }).to_string();
-    let alias = body_json(&handle(&context, post("/api/gremlin", body.as_bytes())));
+    let alias = body_json(&handle(&context, post("/api/v1/gremlin", body.as_bytes())));
     assert_eq!(alias["results"], json!([35]));
     assert_eq!(read(), [3, 1]);
 }

@@ -134,11 +134,11 @@ fn header<'r>(response: &'r Response, name: &str) -> Option<&'r str> {
         .map(|(_, value)| value.as_str())
 }
 
-/// The number of vertices of the mount `name`, through `POST /db/<name>/api/execute`.
+/// The number of vertices of the mount `name`, through `POST /db/<name>/api/ui/execute`.
 fn vertex_count(server: &Server, name: &str) -> Value {
     let answer = post_json(
         server,
-        &format!("/db/{name}/api/execute"),
+        &format!("/db/{name}/api/ui/execute"),
         &json!({"script": "g.v().count().next()"}),
     );
     assert_eq!(
@@ -158,7 +158,7 @@ fn two_mounts_serve_their_own_graph_without_cross_talk() {
     // A write in a is not seen in b.
     let write = post_json(
         &server,
-        "/db/a/api/execute",
+        "/db/a/api/ui/execute",
         &json!({"script": "g.add_v(\"x\").iterate()"}),
     );
     assert_eq!(
@@ -174,7 +174,7 @@ fn two_mounts_serve_their_own_graph_without_cross_talk() {
     let answer = host(
         &server,
         Method::Post,
-        "/db/b/api/execute",
+        "/db/b/api/ui/execute",
         br#"{"script": "g.v().count().next()"}"#,
         &[("Content-Type", "application/json"), (GRAPH_HEADER, "a")],
     );
@@ -264,7 +264,7 @@ fn the_host_checks_run_on_every_mount_with_the_hosts_hint() {
         let write = host(
             &server,
             Method::Post,
-            &format!("/db/{name}/api/execute"),
+            &format!("/db/{name}/api/ui/execute"),
             br#"{"script": "g.add_v(\"x\").iterate()"}"#,
             &[
                 ("Content-Type", "application/json"),
@@ -378,7 +378,7 @@ fn the_mcp_endpoint_is_named_and_served_under_each_mount() {
     for (name, count) in [("a", 7), ("b", 6)] {
         let info = body_json(&get(&server, &format!("/db/{name}/api/info")));
         assert_eq!(info["mcp"]["endpoint"], format!("/db/{name}/mcp"), "{info}");
-        let changes = body_json(&get(&server, &format!("/db/{name}/api/changes")));
+        let changes = body_json(&get(&server, &format!("/db/{name}/api/v1/changes")));
         assert_eq!(
             changes["mcp"]["endpoint"],
             format!("/db/{name}/mcp"),
@@ -439,7 +439,7 @@ impl<R: Read> Read for Watched<R> {
 }
 
 fn upload<'a>(body: impl Read + 'a, declared: Option<usize>) -> Request<'a> {
-    Request::new(Method::Post, "/api/upload", body)
+    Request::new(Method::Post, "/api/v1/upload", body)
         .with_header("Host", HOST)
         .with_body_length(declared)
 }

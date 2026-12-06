@@ -436,7 +436,7 @@ impl McpStats {
             + self.saved_queries.bytes()
     }
 
-    /// The statistics as JSON (`GET /api/mcp/stats`, the `usage_statistics` tool): `since`
+    /// The statistics as JSON (`GET /api/v1/mcp/stats`, the `usage_statistics` tool): `since`
     /// (`startedAtMs`, `uptimeS`), `requests`, `methods`, `sessions`, `refusals`,
     /// `latencyBucketsMs`, `tools`, `savedQueries` and `clients` (lists, most calls first),
     /// and `note`. `Err` is kept for a later source that can fail; the counters cannot.

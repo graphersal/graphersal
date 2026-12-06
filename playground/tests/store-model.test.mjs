@@ -12,7 +12,7 @@ import {
   taskStartText, taskEndText, actionDisabled,
 } from '../js/store-model.js';
 
-/** The `GET /api/store` answer of a store at commit 5 with a mark at 2 and one attic entry. */
+/** The `GET /api/v1/store` answer of a store at commit 5 with a mark at 2 and one attic entry. */
 const STORE = {
   dir: '/home/me/data',
   commitSeq: 5,

@@ -119,7 +119,7 @@ The top bar's **Optimize** opens one panel with three tabs:
 
 | Front end | How |
 |---|---|
-| dev server | `POST /api/advise` with the thresholds (`{}`: the defaults); `POST /api/advise/apply` `{id, spec}` applies one by its id, `{ids: [..], spec}` several in one commit (`{ok, applied: [{id, kind, title, memory_bytes}], memory_bytes}`); `POST /api/advise/dismiss` `{id, days?}` and `POST /api/advise/restore` `{id}` |
+| dev server | `POST /api/v1/advise` with the thresholds (`{}`: the defaults); `POST /api/v1/advise/apply` `{id, spec}` applies one by its id, `{ids: [..], spec}` several in one commit (`{ok, applied: [{id, kind, title, memory_bytes}], memory_bytes}`); `POST /api/v1/advise/dismiss` `{id, days?}` and `POST /api/v1/advise/restore` `{id}` |
 | MCP | tool `advise` {everything} (reading, also in read-only mode); `apply_recommendations` {ids, everything} (writing, not offered in read-only mode) applies the ids the user picked in one commit; one recommendation can also be applied with `create_index`, `drop_index`, `define_compression` or `drop_compression` when the user asks |
 | Python | `graph.advise(everything=False)`, `graph.apply_recommendations(ids, everything=False)` (both take `policy=`) |
 | Rust | `Graph::advise(&AdviceRequest)`, `Graph::apply_recommendations(&ids, &AdviceRequest, authorizer)`, module `graphersal::advisor` (`AdviceGroup`) |

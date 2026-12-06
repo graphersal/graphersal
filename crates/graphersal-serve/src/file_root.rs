@@ -2,12 +2,12 @@
 //! client names must lie in. Without a root (the default, the CLI dev server) a client may name
 //! any path the process can write; with one:
 //!
-//! - `POST /api/jobs/define` runs under `AccessPolicy::allow_all().with_file_root(root)`, so the
+//! - `POST /api/v1/jobs/define` runs under `AccessPolicy::allow_all().with_file_root(root)`, so the
 //!   engine resolves a backup job's path under the root (`..` and symbolic links resolved) and
 //!   refuses one outside it;
-//! - `POST /api/catalog/load` refuses a catalog whose jobs write outside the root
+//! - `POST /api/v1/catalog/load` refuses a catalog whose jobs write outside the root
 //!   ([`jobs_outside_file_root`]), nothing loaded;
-//! - the `dir` of `POST /api/store/fork`, `store/attic/fork` and `store/backup` must resolve
+//! - the `dir` of `POST /api/v1/store/fork`, `store/attic/fork` and `store/backup` must resolve
 //!   inside the root (a relative `dir` is resolved under the root, as a job's path is), else
 //!   `403`; the default directory next to the store is unchanged.
 //!
@@ -49,7 +49,7 @@ pub struct JobOutsideFileRoot {
 ///
 /// A host calls it on the catalog of a store it loads (an imported, restored or cloned store
 /// may carry backup jobs pointing anywhere) and disables or refuses what it returns;
-/// `POST /api/catalog/load` calls it on the uploaded catalog. A root that cannot be resolved
+/// `POST /api/v1/catalog/load` calls it on the uploaded catalog. A root that cannot be resolved
 /// (missing) makes every such path a violation. Never panics.
 pub fn jobs_outside_file_root<'a>(
     definitions: impl IntoIterator<Item = &'a Definition>,

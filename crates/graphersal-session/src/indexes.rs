@@ -1,6 +1,6 @@
 //! Property indexes in the session (`book/src/users_guide/property_indexes.md`; book page
 //! "Property Indexes"): the operations behind the playground's Catalog ▸ Property indexes
-//! manager, the dev server's `/api/indexes*` endpoints and its MCP tools `list_indexes`,
+//! manager, the dev server's `/api/v1/indexes*` endpoints and its MCP tools `list_indexes`,
 //! `create_index`, `drop_index`.
 //!
 //! Every operation works on the catalog of the graph the session serves (a Store's graph too:

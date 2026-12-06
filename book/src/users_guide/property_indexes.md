@@ -579,9 +579,9 @@ contract).
   refusal shows under its field) and drops one after a confirmation. The **Statistics** tab of the Profile panel
   shows *Property indexes* with their memory when the graph has some. Indexes travel with the
   catalog file (**Catalog ▾ ▸ Save catalog**).
-- **Dev server**: `GET /api/indexes`, `POST /api/indexes/create` `{key, label?, element?, name?, type?, transform?, unique?}`
+- **Dev server**: `GET /api/v1/indexes`, `POST /api/v1/indexes/create` `{key, label?, element?, name?, type?, transform?, unique?}`
   (`label` absent or `null`: label-less; listed with `label: null`),
-  `POST /api/indexes/drop` `{name}` (see [the dev server](../persistence/dev_server.md)); a
+  `POST /api/v1/indexes/drop` `{name}` (see [the dev server](../persistence/dev_server.md)); a
   create or drop is a commit recorded in the change feed, so open browsers reload. The start
   block on stderr names the index memory.
 - **MCP**: the tools `list_indexes` (also with `--mcp-read-only`), `create_index` (with an

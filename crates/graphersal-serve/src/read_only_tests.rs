@@ -3,7 +3,7 @@
 //! session see their writes refused while it is on (the commit hook for the units, `409` for
 //! the writes that are no commit) and their reads answered; turned off, writes work again; a
 //! write queued before the flip commits; the job ticker pauses; `GET /api/info` and
-//! `GET /api/changes` answer the flag. Real session threads, a Store in memory, no HTTP library.
+//! `GET /api/v1/changes` answer the flag. Real session threads, a Store in memory, no HTTP library.
 
 use std::io::Cursor;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -52,10 +52,10 @@ fn body_json(response: &Response) -> Value {
     serde_json::from_slice(response.body()).expect("a JSON answer")
 }
 
-/// The answer of `POST /api/execute` of `script` (status 200, the session's JSON).
+/// The answer of `POST /api/ui/execute` of `script` (status 200, the session's JSON).
 fn execute(context: &Arc<Context>, script: &str) -> Value {
     let body = json!({ "script": script }).to_string();
-    let answer = handle(context, post("/api/execute", body.as_bytes()));
+    let answer = handle(context, post("/api/ui/execute", body.as_bytes()));
     assert_eq!(answer.status(), 200, "{}", text(&answer));
     body_json(&answer)
 }
@@ -135,12 +135,15 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
     let defined = handle(
         &context,
         post(
-            "/api/jobs/define",
+            "/api/v1/jobs/define",
             br#"{"name": "cp", "schedule": "0 3 1 1 *", "action": "checkpoint"}"#,
         ),
     );
     assert_eq!(defined.status(), 200, "{}", text(&defined));
-    let mark = handle(&context, post("/api/store/mark", br#"{"name": "start"}"#));
+    let mark = handle(
+        &context,
+        post("/api/v1/store/mark", br#"{"name": "start"}"#),
+    );
     assert_eq!(mark.status(), 200, "{}", text(&mark));
     assert!(!context.is_read_only());
     assert_eq!(
@@ -148,7 +151,7 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
         false
     );
     assert_eq!(
-        body_json(&handle(&context, get("/api/changes")))["readOnly"],
+        body_json(&handle(&context, get("/api/v1/changes")))["readOnly"],
         false
     );
 
@@ -158,7 +161,7 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
         body_json(&handle(&context, get("/api/info")))["readOnly"],
         true
     );
-    let feed = body_json(&handle(&context, get("/api/changes")));
+    let feed = body_json(&handle(&context, get("/api/v1/changes")));
     assert_eq!(feed["readOnly"], true, "{feed}");
 
     // A writing query: the commit hook's one diagnostic, nothing written.
@@ -171,12 +174,12 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
     // The element editor and the schema: the same diagnostic.
     let set = json!([["age", {"type": "int64", "value": "30"}]]);
     let body = json!({"kind": "vertex", "id": "1", "set": set}).to_string();
-    let edit = handle(&context, post("/api/element/update", body.as_bytes()));
+    let edit = handle(&context, post("/api/ui/element/update", body.as_bytes()));
     assert!(text(&edit).contains(READ_ONLY_HEADLINE), "{}", text(&edit));
     let body =
         json!({"kind": "vertex", "labels": ["person"], "properties": [["name", {"type": "string", "value": "ann"}]]})
             .to_string();
-    let create = handle(&context, post("/api/element/create", body.as_bytes()));
+    let create = handle(&context, post("/api/ui/element/create", body.as_bytes()));
     assert!(
         text(&create).contains(READ_ONLY_HEADLINE),
         "{}",
@@ -185,7 +188,7 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
     let schema = handle(
         &context,
         post(
-            "/api/schema/set",
+            "/api/v1/schema/set",
             br#"{"mode": "open", "vertices": {"person": {"schema": {"type": "object"}}}}"#,
         ),
     );
@@ -198,7 +201,7 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
     let saved_query = handle(
         &context,
         post(
-            "/api/queries/define",
+            "/api/v1/queries/define",
             br#"{"name": "people", "body": "fn people() { g.v().has_label(\"person\").to_list() }"}"#,
         ),
     );
@@ -209,23 +212,26 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
     );
     // The writes that are no commit: 409 with the same text.
     for (url, body) in [
-        ("/api/jobs/run", &br#"{"name": "cp"}"#[..]),
+        ("/api/v1/jobs/run", &br#"{"name": "cp"}"#[..]),
         (
-            "/api/jobs/define",
+            "/api/v1/jobs/define",
             br#"{"name": "cp2", "schedule": "0 3 1 1 *", "action": "checkpoint"}"#,
         ),
-        ("/api/jobs/drop", br#"{"name": "cp"}"#),
-        ("/api/jobs/enable", br#"{"name": "cp", "enabled": false}"#),
+        ("/api/v1/jobs/drop", br#"{"name": "cp"}"#),
         (
-            "/api/jobs/schedule",
+            "/api/v1/jobs/enable",
+            br#"{"name": "cp", "enabled": false}"#,
+        ),
+        (
+            "/api/v1/jobs/schedule",
             br#"{"name": "cp", "schedule": "0 4 1 1 *"}"#,
         ),
-        ("/api/store/checkpoint", br#"{"name": "x"}"#),
-        ("/api/store/mark", br#"{"name": "m"}"#),
-        ("/api/store/rollback", br#"{"commit": 0}"#),
-        ("/api/store/attic/restore", br#"{"id": "a"}"#),
-        ("/api/store/attic/remove", br#"{"id": "a"}"#),
-        ("/api/store/compact", br#"{}"#),
+        ("/api/v1/store/checkpoint", br#"{"name": "x"}"#),
+        ("/api/v1/store/mark", br#"{"name": "m"}"#),
+        ("/api/v1/store/rollback", br#"{"commit": 0}"#),
+        ("/api/v1/store/attic/restore", br#"{"id": "a"}"#),
+        ("/api/v1/store/attic/remove", br#"{"id": "a"}"#),
+        ("/api/v1/store/compact", br#"{}"#),
     ] {
         let answer = handle(&context, post(url, body));
         assert_eq!(answer.status(), 409, "{url}: {}", text(&answer));
@@ -233,16 +239,16 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
     }
     // Reads, views and verify stay allowed; nothing changed.
     assert_eq!(vertices(&context), 6);
-    assert_eq!(handle(&context, get("/api/graph")).status(), 200);
-    assert_eq!(handle(&context, get("/api/jobs")).status(), 200);
-    let verify = handle(&context, post("/api/store/verify", b"{}"));
+    assert_eq!(handle(&context, get("/api/v1/graph")).status(), 200);
+    assert_eq!(handle(&context, get("/api/v1/jobs")).status(), 200);
+    let verify = handle(&context, post("/api/v1/store/verify", b"{}"));
     assert_eq!(verify.status(), 200, "{}", text(&verify));
     let view = handle(
         &context,
-        post("/api/store/view", br#"{"target": {"mark": "start"}}"#),
+        post("/api/v1/store/view", br#"{"target": {"mark": "start"}}"#),
     );
     assert_eq!(view.status(), 200, "{}", text(&view));
-    let live = handle(&context, post("/api/store/live", b"{}"));
+    let live = handle(&context, post("/api/v1/store/live", b"{}"));
     assert_eq!(live.status(), 200, "{}", text(&live));
     // Back on the live graph after a view: still refused.
     let refused = execute(&context, "g.add_v(\"thing\").iterate()");
@@ -250,7 +256,7 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
         refused.to_string().contains(READ_ONLY_HEADLINE),
         "{refused}"
     );
-    let feed = body_json(&handle(&context, get("/api/changes")));
+    let feed = body_json(&handle(&context, get("/api/v1/changes")));
     assert_eq!(vertices(&context), 6);
 
     context.set_read_only(false).expect("read-only turns off");
@@ -263,22 +269,25 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
     assert!(written["error"].is_null(), "{written}");
     assert_eq!(vertices(&context), 7);
     assert_ne!(
-        body_json(&handle(&context, get("/api/changes")))["version"],
+        body_json(&handle(&context, get("/api/v1/changes")))["version"],
         feed["version"]
     );
     let edit = handle(
         &context,
         post(
-            "/api/element/update",
+            "/api/ui/element/update",
             json!({"kind": "vertex", "id": "1", "set": set})
                 .to_string()
                 .as_bytes(),
         ),
     );
     assert_eq!(body_json(&edit)["changed"], true, "{}", text(&edit));
-    let checkpoint = handle(&context, post("/api/store/checkpoint", br#"{"name": "x"}"#));
+    let checkpoint = handle(
+        &context,
+        post("/api/v1/store/checkpoint", br#"{"name": "x"}"#),
+    );
     assert_eq!(checkpoint.status(), 200, "{}", text(&checkpoint));
-    let run = handle(&context, post("/api/jobs/run", br#"{"name": "cp"}"#));
+    let run = handle(&context, post("/api/v1/jobs/run", br#"{"name": "cp"}"#));
     assert_eq!(run.status(), 200, "{}", text(&run));
     // On again: the hook registered by the first turn is reused.
     context
@@ -360,14 +369,14 @@ fn a_context_built_read_only_refuses_from_its_first_job_with_the_hosts_help() {
         "{refused}"
     );
     assert!(refused.to_string().contains(help), "{refused}");
-    let answer = handle(&context, post("/api/jobs/define", br#"{"name": "x"}"#));
+    let answer = handle(&context, post("/api/v1/jobs/define", br#"{"name": "x"}"#));
     assert_eq!(answer.status(), 409);
     assert_eq!(
         body_json(&answer)["detail"],
         format!("{READ_ONLY_HEADLINE}. {help}")
     );
     // Save to file keeps its own refusal.
-    let save = handle(&context, post("/api/save", b"{}"));
+    let save = handle(&context, post("/api/v1/save", b"{}"));
     assert_eq!(save.status(), 409);
     assert_eq!(
         body_json(&save)["detail"],
@@ -389,12 +398,12 @@ fn without_the_toggle_read_only_is_fixed_and_cannot_be_set() {
     assert!(err.to_string().contains("runtime_read_only"), "{err}");
     assert!(context.is_read_only());
     // The host refuses the writes itself (the CLI's hook); the core only answers the flag.
-    let feed = body_json(&handle(&context, get("/api/changes")));
+    let feed = body_json(&handle(&context, get("/api/v1/changes")));
     assert_eq!(feed["readOnly"], true, "{feed}");
     let written = execute(&context, "g.add_v(\"thing\").iterate()");
     assert!(written["error"].is_null(), "{written}");
     // The scheduled jobs are not refused by a toggle it does not have.
-    let answer = handle(&context, post("/api/jobs/define", br#"{"name": "x"}"#));
+    let answer = handle(&context, post("/api/v1/jobs/define", br#"{"name": "x"}"#));
     assert_ne!(answer.status(), 409, "{}", text(&answer));
 }
 
@@ -517,9 +526,9 @@ mod mcp {
         // What the endpoint reports follows the toggle (the profile stays as it is).
         assert_eq!(info(&server)["readOnly"], true);
         assert_eq!(info(&server)["mcp"]["readOnly"], true);
-        let changes = body_json(&server.handle(get("/api/changes")));
+        let changes = body_json(&server.handle(get("/api/v1/changes")));
         assert_eq!(changes["mcp"]["readOnly"], true, "{changes}");
-        let stats = body_json(&server.handle(get("/api/mcp/stats")));
+        let stats = body_json(&server.handle(get("/api/v1/mcp/stats")));
         assert_eq!(stats["readOnly"], true, "{stats}");
         let (_, graph_info) =
             exchange(&server, &tool_call("graph_info", json!({})), Some(&session));

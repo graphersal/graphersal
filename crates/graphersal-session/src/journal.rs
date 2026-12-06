@@ -1,5 +1,5 @@
 //! The system journal of the served graph (book page "System Journal"): one page of records
-//! as JSON, for the dev server (`GET /api/journal`), the MCP tool `journal` and the wasm build.
+//! as JSON, for the dev server (`GET /api/v1/journal`), the MCP tool `journal` and the wasm build.
 
 use std::sync::Arc;
 

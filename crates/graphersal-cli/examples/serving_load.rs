@@ -12,7 +12,7 @@
 //! It opens `--idle` MCP sessions that `initialize` and then keep their keep-alive connection
 //! open without a request, then runs `--active` MCP clients (each its own session and
 //! connection) issuing a mix of `run_saved_query`, `gql` and `query` calls for `--seconds`,
-//! and `--tabs` playground pages polling `/api/changes` and running a query now and then. A
+//! and `--tabs` playground pages polling `/api/v1/changes` and running a query now and then. A
 //! 503 is counted and retried after its `Retry-After`. With `--pid` it samples the server's
 //! RSS, thread count and CPU time (`ps`). Prints one JSON summary on stdout.
 //!
@@ -427,12 +427,12 @@ fn main() {
                     .to_string();
                     (
                         "page execute",
-                        connection.send("POST", "/api/execute", &headers, &body),
+                        connection.send("POST", "/api/ui/execute", &headers, &body),
                     )
                 } else {
                     (
                         "page changes",
-                        connection.send("GET", "/api/changes", &headers, ""),
+                        connection.send("GET", "/api/v1/changes", &headers, ""),
                     )
                 };
                 match answer {

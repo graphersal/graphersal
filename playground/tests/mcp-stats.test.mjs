@@ -1,4 +1,4 @@
-// Node tests of the MCP usage panel's model (js/mcp-stats.js): the rows of GET /api/mcp/stats.
+// Node tests of the MCP usage panel's model (js/mcp-stats.js): the rows of GET /api/v1/mcp/stats.
 // Run: node --test playground/tests/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

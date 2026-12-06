@@ -401,22 +401,22 @@ size.
 
 `--admin-runs` (EXPERIMENTAL, off by default) lets whoever runs the server see and stop every
 query of every client: browser pages, MCP agents and AI Chat turns. A page's Stop button
-(`POST /api/cancel`) reaches only that page's own runs (under a host that attaches identities,
+(`POST /api/v1/cancel`) reaches only that page's own runs (under a host that attaches identities,
 only those of the same identity and page id); the run administration reaches all of them.
 
 ```bash
 graphersal --graph data.gstore --server --admin-runs --admin-runs-token my-admin-secret
 ```
 
-- `GET /api/admin/runs` lists every run that waits for the session or runs now, oldest first:
+- `GET /api/v1/admin/runs` lists every run that waits for the session or runs now, oldest first:
   `{runs: [{id, client, alias, kind, state, cancelled, startedAtMs, durationMs, text, identity,
   mount}], textHeadChars}`. `client` is `page:<id>` (a browser tab's `X-Graphersal-Client`),
   `mcp:<MCP session>` or `ai:<conversation>`, under a host that attaches identities prefixed by
-  `<length>:<identity>/` (`5:alice/page:tab`); `kind` is `query` (`POST /api/execute`,
-  `/api/query`, `/api/gremlin`), `gql` (`POST /api/gql`), `layout`,
+  `<length>:<identity>/` (`5:alice/page:tab`); `kind` is `query` (`POST /api/ui/execute`,
+  `/api/v1/query`, `/api/v1/gremlin`), `gql` (`POST /api/v1/gql`), `layout`,
   `tool` (an MCP or AI Chat tool call) or `other`; `state` is `queued` or `running`; `text` is the first 200
   characters of the query (`textHeadChars`).
-- `POST /api/admin/runs/cancel` `{"id": 12}` cancels the run `12` whatever its client: a waiting
+- `POST /api/v1/admin/runs/cancel` `{"id": 12}` cancels the run `12` whatever its client: a waiting
   run runs nothing, a running one stops at its next check, and what it changed is rolled back
   (the client gets its usual "Script cancelled" answer). `{cancelled}` says whether the run was
   there (an ended run answers `false`).
@@ -879,7 +879,7 @@ any file (the process may run with a read-only root filesystem and no volume), a
 starts from zero. The [workload statistics](workload_statistics.md) of a Store are a different
 thing (per query plan, kept in the Store; off in read-only mode).
 
-`GET /api/mcp/stats` (404 without `--mcp`) answers:
+`GET /api/v1/mcp/stats` (404 without `--mcp`) answers:
 
 | Key | What it counts |
 |---|---|
@@ -907,7 +907,7 @@ only when its [configuration](#the-mcp-configuration-file---mcp-config) names it
 
 ### Live refresh in the browser
 
-Every page polls `GET /api/changes` every 2 seconds while it is visible (it pauses in a hidden
+Every page polls `GET /api/v1/changes` every 2 seconds while it is visible (it pauses in a hidden
 tab and checks at once when it becomes visible again). When the graph changed because of
 something this page did not do (an agent over MCP, or another browser tab on the same server),
 the page reloads the graph info, the Graph, Schema and Statistics panels and the Store menu,
@@ -1171,9 +1171,9 @@ each answered by a running server with the server's own version in `info.version
 
 | File | Paths | What | Promise |
 |---|---|---|---|
-| `openapi.json` (`GET /openapi.json`, `GET /api/v1/openapi.json`) | `/api/v1/...` | public **data access**: `POST /api/v1/execute`, `/gql`, `/query`, `/cancel` and their profiling (the `profile` option), the saved query list, the graph summary, schema, statistics, single elements, the change feed; `GET /api/info`, the probes `/healthz` `/readyz`, `POST /mcp` | the [compatibility policy](../compatibility.md#http-api) |
+| `openapi.json` (`GET /openapi.json`, `GET /api/v1/openapi.json`) | `/api/v1/...` | public **data access**: `POST /api/v1/gql`, `/gremlin`, `/query`, `/cancel` and their profiling (the `profile` option), the saved query list, the graph summary, the stored schema and its inference, statistics, the property indexes list, the change feed; `GET /api/info`, the probes `/healthz` `/readyz`, `POST /mcp` | the [compatibility policy](../compatibility.md#http-api) |
 | `openapi-admin.json` (`GET /openapi-admin.json`, `GET /api/v1/openapi-admin.json`) | `/api/v1/...` | public **database management**: schema writes and checks, the catalog (saved query definitions, compression, indexes, export/load), jobs, the Store, memory and workload reports, the advisor, export and save, layers, the journal, the run administration, the MCP statistics | the same |
-| `openapi-ui.json` (`GET /openapi-ui.json`, `GET /api/ui/openapi.json`) | `/api/ui/...` | the endpoints only Graphersal's own UI uses: the Graph panel (views, filters, neighbourhoods, samples, meta graph, layout), completions and token values, the property editor and edit mode, saved query previews and call texts, the AI Chat; `x-internal: true` on every operation | **none**: not a public API, may change in any release without backward compatibility |
+| `openapi-ui.json` (`GET /openapi-ui.json`, `GET /api/ui/openapi.json`) | `/api/ui/...` | the endpoints only Graphersal's own UI uses: the playground's script run (`execute`), the Graph panel (views, filters, neighbourhoods, samples, meta graph, layout), completions and token values, the schema views, single elements, the property editor and edit mode, saved query previews and call texts, the AI Chat; `x-internal: true` on every operation | **none**: not a public API, may change in any release without backward compatibility |
 
 Generate a client from the two public files or open them in any OpenAPI viewer. The schemas in
 them are deliberately loose (objects with the documented keys); the table below and the linked
@@ -1186,33 +1186,24 @@ the host strips the prefix before the core routes, so `/db/<name>/api/v1/...` wo
 
 **`GET /api/info` stays unversioned** (and is also served at `/api/v1/info`): it is the
 version-neutral discovery endpoint a client calls before it knows which versions a host speaks.
-The playground probes it, then calls `/api/v1/...` and `/api/ui/...` when the answer has
-`apiPaths` (the unversioned paths of an older host otherwise). The probes `/healthz` and `/readyz`
+The playground probes it, then calls `/api/v1/...` and `/api/ui/...` (no fallback to unversioned paths). The probes `/healthz` and `/readyz`
 and `POST /mcp` (MCP versions itself in `initialize`) stay where they are.
 
-**Deprecated aliases.** Every former unversioned path `/api/<endpoint>` (but `/api/info`) and
-`/api/openapi.json` is still answered, exactly as its successor, and is **deprecated since
-0.11.0**:
-
-- the OpenAPI files list it as an operation of its own with `deprecated: true`,
-  `x-deprecated-since: "0.11.0"` and `x-replacement: "<successor path>"` (in the file of its
-  successor), so tools and the compatibility check see the deprecation;
-- every answer of it, errors included, carries the header `Deprecation: @<Unix seconds>` (RFC 9745
-  allows only a date there: it is the RELEASE DATE of the version in `x-deprecated-since`, here
-  0.11.0's; the version itself is in the OpenAPI files) and one `Link` header with two links:
-  `</api/v1/<endpoint>>; rel="successor-version"` (or `/api/ui/...`) and
-  `</openapi.json>; rel="deprecation"; type="application/json"` (the file of this server that
-  documents the deprecation: `/openapi-admin.json` or `/openapi-ui.json` for those endpoints),
-  both with the host's mount in front;
-- a public endpoint under `/api/ui/` or a UI endpoint under `/api/v1/` answers `404` "unknown
-  endpoint `<path>`: it is served at `<right path>`".
+**The unversioned aliases are gone (0.12.0).** The former paths `/api/<endpoint>` (all but
+`/api/info`) and `/api/openapi.json`, deprecated since 0.11.0, were removed in 0.12.0 as part of
+the one-time in-place fix of `/api/v1` (see [compatibility](../compatibility.md#http-api)); the
+deprecation headers went with them. A request to one answers `404` with the problem
+`endpoint_moved` (code `9`): "unknown endpoint `<path>`: it is served at `<right path>`" (a
+public endpoint under `/api/ui/`, a UI endpoint under `/api/v1/` and an old unversioned path
+get the same answer). A server in allow-list mode refuses them as it refuses every other
+endpoint it does not offer.
 
 **The deprecation process** for the public files: an operation, parameter or field to be removed
 or changed incompatibly is first marked `deprecated: true` with `x-deprecated-since` (the release)
 and `x-replacement` (what to use instead), and a deprecated operation answers with the
 `Deprecation` and `Link` headers. It keeps working for at least two minor releases: deprecated in
 0.N, still present in 0.N+1, removable from 0.N+2 on; the release notes of the removing release
-name it. The unversioned aliases above are removable from 0.13.0 at the earliest. Additions (new
+name it. Additions (new
 endpoints, optional parameters and fields, response fields) need no deprecation, so a client must
 ignore response fields it does not know. Every test run compares the two public files with the
 snapshot of the last release (`crates/graphersal-serve/openapi-released/`) and writes
@@ -1222,13 +1213,13 @@ deprecated ones, new deprecations; reviewing it is a [release step](../for_devel
 **Allow-list mode** (EXPERIMENTAL, for hosts built on the server's core, `graphersal-serve`; the
 `graphersal` CLI never turns it on): a host that serves a UI profile to a page it does not fully
 trust with the graph builds its context with `ContextBuilder::api_allow_list(selection, policy)`.
-The server then answers only `GET /api/info` (with `apiMode: "allow-list"`), `GET /api/changes`
-and `POST /api/query` for the saved queries the selection names (folders with their subfolders,
+The server then answers only `GET /api/info` (with `apiMode: "allow-list"`), `GET /api/v1/changes`
+and `POST /api/v1/query` for the saved queries the selection names (folders with their subfolders,
 names, excluded names: `graphersal_session::queries::SavedQuerySelection`), each run under the
 access policy (`graphersal::auth::AccessPolicy`: a write the policy does not allow is refused by
 the engine before the query runs, as an answer with `ok: false`). Every other `/api/` endpoint
 (the host's own extra routes too) and `/mcp` answer `403` "`<METHOD> <path>` is not offered by
-this server: it answers only GET /api/info, GET /api/changes and POST /api/query (allow-list
+this server: it answers only GET /api/info, GET /api/v1/changes and POST /api/v1/query (allow-list
 mode)"; a saved query outside the selection, or one that does not exist, answers `403` "the
 saved query "`<name>`" is not offered by this server". The `Host`/`Origin` checks and the host's
 request filter still run first; the static files of the page and the root OpenAPI files
@@ -1248,16 +1239,16 @@ workspace (which reads the whole graph) is shown as an error.
 | `POST /api/ui/ai/conversations/<id>/stop` | `{stopped}`: ends this conversation's turn only: its pending provider call is abandoned, the query it runs is cancelled and rolled back; other conversations are not affected (and `POST /api/v1/cancel` does not stop the agent's query) |
 | `DELETE /api/ui/ai/conversations/<id>` | drops the conversation (history, pending call, running query) |
 | `GET /api/v1/graph` | `graphInfo()`; on a layer (`--layer`, `--layer-store`) it carries `layer: {base, baseRef: {graphId, commitSeq, committedAt} \| null, added: {vertices, edges}, modified: {..}, removed: {..}, ownBytes, sharedBytes}` (counts from the layer's own bookkeeping, no diff walk), absent on any other graph |
-| `POST /api/v1/execute` `{script, options}` | `execute(script, options)` |
+| `POST /api/ui/execute` `{script, options}` (UI endpoint: the playground's run call) | `execute(script, options)` |
 | `POST /api/v1/query` `{name, params?, runId?}` | `runSavedQuery(name, params)`, the profile API's `query`: one run of the saved query `name` with the named arguments `params` (the caller passes every parameter; the server binds none), without the display: `{ok: true, results, mutated, changes}` (every result, never cut) or `{ok: false, error: {message, help?}, mutated, changes}` (an unknown query, a parameter its schema refuses, a denied write; status 200). A malformed call is a 400 |
 | `POST /api/v1/gql` `{query, params?, options?, runId?}` | for GQL users: one run of the GQL query `query` with the parameter values `params` (an object, `$name` reads the entry `name`; typed from JSON like a GQL tab's Parameters field: an integer stays an integer, an object a map), no Rhai string around it. ONE unit like `POST /api/v1/execute` (a write commits on success, a failure rolls everything back), answered like `POST /api/v1/query`: `{ok: true, results, mutated, changes}` (one JSON object per row, every row, never cut) or `{ok: false, error: {message, help?}, mutated, changes}` (a syntax error, a missing parameter, a denied write, a write while the server is read-only; status 200); `options` are those of `POST /api/v1/execute`, where `{"profile": true}` (with `profile_types`, `spelling`) adds `profile`, the traversal metrics. A malformed call is a 400; refused in allow-list mode (403); a run of kind `gql` in the run administration. Example: `curl -s -X POST localhost:8080/api/v1/gql -H 'Content-Type: application/json' -d '{"query": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name", "params": {"min": 30}}'` answers `{"ok":true,"results":[{"name":"josh"},{"name":"peter"}],"mutated":false,"changes":{...}}` |
-| `POST /api/v1/gremlin` `{query, params?, options?, runId?}` | for Gremlin clients: one run of the Gremlin text `query` (a script, as `POST /api/v1/execute` takes it) with the parameter values `params` (an object: each entry is a script variable of its name, all of them the map `params`; typed from JSON like the parameters of `POST /api/v1/gql`), never spliced into the text; the text is parsed once per server thread, so send a fixed text and vary `params` ([Gremlin with parameters](#gremlin-with-parameters)). ONE unit like `POST /api/v1/execute`, answered like `POST /api/v1/gql`: `{ok: true, results, mutated, changes}` or `{ok: false, error: {message, help?, position?}, mutated, changes}` (status 200); `options.profile` adds `profile` for a text whose value is a traversal. A malformed call is a 400; refused in allow-list mode (403); a run of kind `query` in the run administration, its text without the parameters |
-| `POST /api/v1/cancel` | `stop(runId)`: cancels the page's run `runId` (body `{"runId": ".."}`, the id given to `POST /api/v1/execute`), or without a body every run of the page (queries, layout slices); never another client's, and under a host that attaches identities never another identity's with the same page id: `{cancelled}` |
+| `POST /api/v1/gremlin` `{query, params?, options?, runId?}` | for Gremlin clients: one run of the Gremlin text `query` (a script, as `POST /api/ui/execute` takes it) with the parameter values `params` (an object: each entry is a script variable of its name, all of them the map `params`; typed from JSON like the parameters of `POST /api/v1/gql`), never spliced into the text; the text is parsed once per server thread, so send a fixed text and vary `params` ([Gremlin with parameters](#gremlin-with-parameters)). ONE unit like `POST /api/v1/execute`, answered like `POST /api/v1/gql`: `{ok: true, results, mutated, changes}` or `{ok: false, error: {message, help?, position?}, mutated, changes}` (status 200); `options.profile` adds `profile` for a text whose value is a traversal. A malformed call is a 400; refused in allow-list mode (403); a run of kind `query` in the run administration, its text without the parameters |
+| `POST /api/v1/cancel` | `stop(runId)`: cancels the page's run `runId` (body `{"runId": ".."}`, the id given to `POST /api/ui/execute`), or without a body every run of the page (queries, layout slices); never another client's, and under a host that attaches identities never another identity's with the same page id: `{cancelled}` |
 | `GET /api/v1/admin/runs` | with `--admin-runs` (EXPERIMENTAL; [Run administration](#run-administration)): every client's queued and running runs `{runs: [{id, client, alias, kind, state, cancelled, startedAtMs, durationMs, text, identity, mount}], textHeadChars}`; the header `X-Graphersal-Admin-Token` with `--admin-runs-token`; `404` without the flag |
 | `POST /api/v1/admin/runs/cancel` `{id}` | with `--admin-runs`: cancels the run `id` whatever its client: `{cancelled}` |
-| `GET /api/v1/schema` | `schema()` (the schema views) |
+| `GET /api/ui/schema` | `schema()` (the schema views) |
 | `GET /api/v1/schema/stored`, `GET /api/v1/schema/infer` | `getSchema()`, `inferSchema()` |
-| `POST /api/v1/schema/view` (body: a schema) | `schemaViewOf(schema)`: the schema views of that schema (the editor's draft) with the graph's label counts, `source: "given"`; nothing stored |
+| `POST /api/ui/schema/view` (body: a schema) | `schemaViewOf(schema)`: the schema views of that schema (the editor's draft) with the graph's label counts, `source: "given"`; nothing stored |
 | `POST /api/v1/schema/set`, `/patch`, `/validate`, `/validate-patch`, `/diff` | the schema methods (body: the schema or patch; `schema/set?mode=open\|closed\|none` replaces the schema's mode) |
 | `GET /api/ui/graph-view?maxNodes=&maxEdges=` | `graphView()`: the drawing as columns (ids, label indices, captions, edge endpoints as indices), no properties |
 | `POST /api/ui/graph-view` `{maxNodes?, maxEdges?, degrees?, filter?}` | `graphView(limits, filter)`: the same columns with the Graph panel's filter applied BEFORE the limits (`filter`: `{vertices?: {label: [{key, op, value?}]}, edges?: {..}, hideIsolated?}`; `op` `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, `between` (low inclusive, high exclusive), `contains`, `starts_with`, `ends_with`, `regex`, `exists`, `missing`; values of keys the schema declares are coerced like a write) plus `matchedNodes`/`matchedEdges` (everything that passes, counted exactly); `degrees: true` adds `vertexInDegree`/`vertexOutDegree` (edges in the whole graph). On a layer every drawing (also a neighbourhood, a sample and a result's subgraph) has `vertexOrigin`/`edgeOrigin` (`"base"`, `"added"`, `"modified"` per element) and `GET /api/v1/element` an `origin`; absent on any other graph. An invalid filter is a 422 naming the label, key and operator. `POST /api/ui/neighbourhood` and `/api/ui/sample` take `degrees` too, the neighbourhood also `filter` (a display filter: the neighbourhood is computed as without it, then what it hides is dropped) |
@@ -1265,7 +1256,7 @@ workspace (which reads the whole graph) is shown as an error.
 | `POST /api/ui/neighbourhood` | `neighbourhood(request)`: the vertices within `hops` (the depth, 1-5) along `direction` (`both`, `out`, `in`) of the centre `ids`, plus the vertices `keep` (a drawing being expanded), and the edges between them, bounded by `maxNodes`/`maxEdges`: the drawing's columns plus `seeds`, `missing`, `hiddenEdges` and, when the limits cut it, `leftOut: {vertices, edges, complete}`; 422 for an unknown id or a depth above 5 |
 | `POST /api/ui/sample` | `labelSample(request)`: the first vertices of some primary labels (`{vertices: {labels, exclude?}}`) or the first edges of one label pair (`{edge: {label, from?, to?}}`), with `sample: {kind, shown, total, complete}` |
 | `GET /api/ui/meta-graph` | `metaGraph()`: vertex labels with their vertex counts (the 40 largest, the rest as `other`) and label pairs with their edge counts (the 200 largest) |
-| `GET /api/v1/element?kind=vertex\|edge&id=` | `element(kind, id)`: one element with its properties (the inspector), `null` when it no longer exists |
+| `GET /api/ui/element?kind=vertex\|edge&id=` | `element(kind, id)`: one element with its properties (the inspector), `null` when it no longer exists |
 | `GET /api/ui/element/edit?kind=vertex\|edge&id=` | `elementForEdit(kind, id)`: the element for the property editor, its values in the typed form (`{type, value}`: `int64` as decimal text, `uuid`, `object` as `[key, value]` pairs, ...): `{kind, id, label, labels, source?, target?, properties: [[key, typed]], readOnly}` (`readOnly`: why the graph cannot be written now, e.g. a read-only view or a store in maintenance mode, else `null`) |
 | `POST /api/ui/element/update` `{kind, id, set: [[key, typed]], remove: [key], validateOnly?}` | `updateElement(request)`: writes the changed and removed top-level properties as ONE commit, validated by the engine (schema, required properties); any failing key refuses the whole update: `{ok: true, changed, element}` or `{ok: false, errors: [{field, message, help?}]}` (`field` the key, or `general`; always 200). `validateOnly` runs it as a dry run (no commit) |
 | `POST /api/ui/element/labels` `{kind: "vertex"}` or `{kind: "edge", from, to}` | `labelChoices(request)`: the labels the Graph panel's edit mode offers for a new element: `{kind, mode, free, labels: [{label, declared, count, connects}], readOnly}`. Vertices: the schema's declared labels, then the graph's other labels by count. An edge between the vertices `from` and `to`: the declared edge labels whose `connections` allow the pair (any label of an endpoint matches, `*` matches all, no connections allow every pair), then the graph's other edge labels, then (outside mode `closed`, where topology is not enforced) the declared labels that connect other labels (`connects: false`). In mode `closed` only declared, connecting labels and `free: false` (no label typed by hand). A missing endpoint is a 422 |
@@ -1319,7 +1310,7 @@ workspace (which reads the whole graph) is shown as an error.
 | `GET /openapi.json`, `GET /openapi-admin.json`, `GET /openapi-ui.json` (also `GET /api/v1/openapi.json`, `GET /api/v1/openapi-admin.json`, `GET /api/ui/openapi.json`; the deprecated `GET /api/openapi.json`) | the three OpenAPI descriptions of this API (data access, database management, UI-internal), with this server's version |
 
 A `target` is `{"commit": N}`, `{"mark": "name"}` or `{"time": T}` with `T` an RFC 3339 date-time
-(as the CLI's `--at-time`) or microseconds. `GET /api/store` lists every attic entry with
+(as the CLI's `--at-time`) or microseconds. `GET /api/v1/store` lists every attic entry with
 `bytes`, `restorable` and `restoreBlocked` (the reason a restore is refused now). A change of the
 catalog (a saved query or a compression rule defined, replaced or dropped, a property index
 created or dropped) is a commit like any other: the change feed records it, and on a Store it is journaled. A `recompress` changes no data
@@ -1356,7 +1347,7 @@ curl -s -X POST localhost:8080/api/v1/gremlin -H 'Content-Type: application/json
   traversal is the faster form (its rows go to the answer without a script list in between) and the
   one `options.profile` profiles. A text of several statements answers its last value.
 - **Writes** commit when the run succeeds and are rolled back completely when it fails, as for
-  `POST /api/v1/execute`; `changes` says what was written.
+  `POST /api/ui/execute`; `changes` says what was written.
 - **Access** as for `POST /api/v1/gql`: the playground's authorizer, the reading one on a request
   the host marked read-only, not offered in allow-list mode; `POST /api/v1/cancel` with the
   request's `runId` stops it.

@@ -348,7 +348,7 @@ impl Session {
         Ok(self.load_shared(graph, &label, "store")?)
     }
 
-    /// `GET /api/store`: identity, position, snapshots, marks, attic (with whether each entry
+    /// `GET /api/v1/store`: identity, position, snapshots, marks, attic (with whether each entry
     /// can be restored now), the maintenance report, the open view, the sizes, and the
     /// databases of the session: [`Self::store_summary`] with the figures of
     /// [`Self::store_details`] filled in (without `detailsPending`).
@@ -361,7 +361,7 @@ impl Session {
         Ok(answer)
     }
 
-    /// `GET /api/store/summary`, the Store menu's first call: [`Self::store_info`] without the
+    /// `GET /api/v1/store/summary`, the Store menu's first call: [`Self::store_info`] without the
     /// figures that weigh the store or walk the graph ([`STORE_DETAIL_KEYS`] are `null`,
     /// `detailsPending: true`). It reads only names, lengths and the store's small metadata
     /// files ([`graphersal::persist::Store::quick_info`], the attic entries' restorability),
@@ -376,7 +376,7 @@ impl Session {
         Ok(answer)
     }
 
-    /// `GET /api/store/details`, the Store menu's second call: `{commitSeq, compaction,
+    /// `GET /api/v1/store/details`, the Store menu's second call: `{commitSeq, compaction,
     /// compactionError, storeBytes, storeBytesText, graphBytes, graphBytesText}` (the keys of
     /// [`STORE_DETAIL_KEYS`] as [`Self::store_info`] answers them, and the commit they belong
     /// to). The compaction advice sizes the store's files by their lengths (a prune's estimate
@@ -831,7 +831,7 @@ impl Session {
     /// A mark is never lost without a question: when the prune would make marks unreachable
     /// (the advice's `pruneMarksUnreachable`) and `drop_marks` is false, nothing is changed and
     /// the answer is a 409 whose `data` is `{"marksUnreachable": [...]}` (the dev server's
-    /// `POST /api/store/compact` answers with that list; the playground asks the user and then
+    /// `POST /api/v1/store/compact` answers with that list; the playground asks the user and then
     /// sends `{"dropMarks": true}`). The library's `Store::compact` itself never asks.
     ///
     /// `{compact: {snapshotsRemoved, segmentsRemoved, marksUnreachable, bytesBefore, bytesAfter, bytesFreed},

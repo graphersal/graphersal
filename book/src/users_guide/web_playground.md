@@ -277,7 +277,7 @@ parameters from the address (`#/play?tab=<id>&key=value`), and `api`, the **prof
 
 | Member | What it does |
 |---|---|
-| `query(name, params)` | calls the saved query `name` with named arguments through the page's engine (the dev server's `POST /api/query`, the browser engine's worker), under the engine's rules (read-only mode, access policy); the caller passes every parameter; resolves to its results, rejects with `{message, help}` |
+| `query(name, params)` | calls the saved query `name` with named arguments through the page's engine (the dev server's `POST /api/v1/query`, the browser engine's worker), under the engine's rules (read-only mode, access policy); the caller passes every parameter; resolves to its results, rejects with `{message, help}` |
 | `markdown(text)` | the text through the playground's safe Markdown renderer (never HTML) |
 | `card(label, row, options)` | a card of `row` by the profile's card template for `label` (see [Cards](#cards)) |
 | `graph(data, options)` | a graph view of `{nodes, edges}`, styled by the profile's `graph` key (see [Graph views](#graph-views)) |
@@ -828,7 +828,7 @@ dialog shares these reads.
 
 In the WebAssembly playground the journal is the one of the graph's [store in
 memory](#the-store-in-memory), gone with a page reload like the store. On the dev server it is
-the served graph's (`GET /api/journal`): the store's journal on disk for a `--graph <store>`,
+the served graph's (`GET /api/v1/journal`): the store's journal on disk for a `--graph <store>`,
 else the graph's journal in memory.
 
 ## The store in memory

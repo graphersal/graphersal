@@ -13,7 +13,7 @@
 //! The API key stays in this process: it is never logged, never part of an error text and never
 //! sent anywhere but to the configured provider.
 
-//! The agent loop and the `/api/ai/*` endpoints that use the client are in `server/ai.rs`.
+//! The agent loop and the `/api/ui/ai/*` endpoints that use the client are in `server/ai.rs`.
 
 mod anthropic;
 pub mod client;

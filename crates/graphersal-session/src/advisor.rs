@@ -1,5 +1,5 @@
 //! The storage advisor in the session (book page "Optimize", [`graphersal::advisor`]): the
-//! operations behind the playground's Optimize panel, the dev server's `/api/advise*` endpoints
+//! operations behind the playground's Optimize panel, the dev server's `/api/v1/advise*` endpoints
 //! and the MCP tool `advise`.
 //!
 //! JSON forms:

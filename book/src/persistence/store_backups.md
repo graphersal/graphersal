@@ -133,7 +133,7 @@ the streaming encoder (under the graph's read lock; commits wait meanwhile) and 
 It is refused while no damage was found (a normal backup is the right tool and checks every
 checksum), for a store opened in maintenance mode (its graph was salvaged from donors: use
 `repair_to`) and for a backup opened read-only. Where: Rust `Store::backup_from_memory`; the dev
-server's Store menu (Back up from memory) and `POST /api/store/backup {"from_memory": true}`;
+server's Store menu (Back up from memory) and `POST /api/v1/store/backup {"from_memory": true}`;
 Python `store.backup(path, from_memory=True)`. The `graphersal store backup` command runs in a
 new process, so `--from-memory` there explains where to do it.
 

@@ -1,4 +1,4 @@
-//! Tests of `POST /api/gql` at the boundary, without an HTTP library: a [`Context`] on a real
+//! Tests of `POST /api/v1/gql` at the boundary, without an HTTP library: a [`Context`] on a real
 //! session thread (the `modern` sample), requests built as [`Request`] values and answered by
 //! [`handle`]. Reads with parameters, writes that commit, failures that roll back, the `400`s of
 //! a malformed body, the reading authorizer of a request the host marked read-only, the runtime
@@ -63,20 +63,20 @@ fn body_json(response: &Response) -> Value {
     serde_json::from_slice(response.body()).expect("a JSON answer")
 }
 
-/// `POST /api/gql` with `body`, answered.
+/// `POST /api/v1/gql` with `body`, answered.
 fn gql_request(context: &Arc<Context>, body: &Value) -> Response {
     let body = body.to_string();
-    handle(context, post("/api/gql", body.as_bytes()))
+    handle(context, post("/api/v1/gql", body.as_bytes()))
 }
 
-/// `POST /api/gql` with `body`: the answer of status 200.
+/// `POST /api/v1/gql` with `body`: the answer of status 200.
 fn gql(context: &Arc<Context>, body: Value) -> Value {
     let answer = gql_request(context, &body);
     assert_eq!(answer.status(), 200, "{}", text(&answer));
     body_json(&answer)
 }
 
-/// The number of `city` vertices, read over `POST /api/gql`.
+/// The number of `city` vertices, read over `POST /api/v1/gql`.
 fn cities(context: &Arc<Context>) -> i64 {
     let answer = gql(
         context,
@@ -168,7 +168,8 @@ fn a_write_commits_and_says_what_it_changed() {
     // The change feed names the commit.
     let changes = handle(
         &context,
-        Request::new(Method::Get, "/api/changes", Cursor::new(&b""[..])).with_header("Host", HOST),
+        Request::new(Method::Get, "/api/v1/changes", Cursor::new(&b""[..]))
+            .with_header("Host", HOST),
     );
     assert!(
         body_json(&changes)["version"].as_u64().unwrap_or(0) > 0,
@@ -245,12 +246,12 @@ fn a_malformed_body_is_a_400() {
             .to_string();
         assert!(error.contains(expected), "{body}: {error}");
     }
-    let not_json = handle(&context, post("/api/gql", b"MATCH (n) RETURN n"));
+    let not_json = handle(&context, post("/api/v1/gql", b"MATCH (n) RETURN n"));
     assert_eq!(not_json.status(), 400, "{}", text(&not_json));
     // GET is no method of the endpoint.
     let get = handle(
         &context,
-        Request::new(Method::Get, "/api/gql", Cursor::new(&b""[..])).with_header("Host", HOST),
+        Request::new(Method::Get, "/api/v1/gql", Cursor::new(&b""[..])).with_header("Host", HOST),
     );
     assert_eq!(get.status(), 405, "{}", text(&get));
 }
@@ -259,7 +260,7 @@ fn a_malformed_body_is_a_400() {
 fn a_request_marked_read_only_reads_and_its_writes_are_denied() {
     let context = context();
     let body = json!({ "query": "INSERT (:city {name: 'Rome'})" }).to_string();
-    let mut marked = post("/api/gql", body.as_bytes());
+    let mut marked = post("/api/v1/gql", body.as_bytes());
     marked.mark_read_only();
     let answer = handle(&context, marked);
     assert_eq!(answer.status(), 200, "{}", text(&answer));
@@ -271,7 +272,7 @@ fn a_request_marked_read_only_reads_and_its_writes_are_denied() {
     assert_eq!(cities(&context), 0);
     // A read on a marked request is answered.
     let read = json!({ "query": "MATCH (p:person) RETURN count(p) AS n" }).to_string();
-    let mut marked = post("/api/gql", read.as_bytes());
+    let mut marked = post("/api/v1/gql", read.as_bytes());
     marked.mark_read_only();
     let answer = body_json(&handle(&context, marked));
     assert_eq!(answer["results"], json!([{"n": 4}]), "{answer}");
@@ -338,7 +339,7 @@ fn the_allow_list_mode_does_not_offer_it() {
         .as_str()
         .unwrap_or_default()
         .to_string();
-    assert!(error.contains("POST /api/gql is not offered"), "{error}");
+    assert!(error.contains("POST /api/v1/gql is not offered"), "{error}");
 }
 
 #[test]
@@ -369,7 +370,7 @@ fn the_profile_option_adds_the_metrics() {
         memory["profile"]["metrics"][0]["memory"].is_object(),
         "{memory}"
     );
-    // Without the option, no `profile` field (the answer of `POST /api/query`).
+    // Without the option, no `profile` field (the answer of `POST /api/v1/query`).
     let plain = gql(&context, json!({ "query": "MATCH (p:person) RETURN p" }));
     assert!(plain.get("profile").is_none(), "{plain}");
     // A failing query with the option: the field is there (null or the partial metrics).

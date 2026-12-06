@@ -106,7 +106,7 @@ fn the_api_routes_known_endpoints_and_refuses_the_rest() {
     let executed = handle(
         &context,
         json_request(
-            "/api/execute",
+            "/api/ui/execute",
             br#"{"script": "g.v().has_label(\"person\").count().next()"}"#,
         ),
     );
@@ -117,11 +117,11 @@ fn the_api_routes_known_endpoints_and_refuses_the_rest() {
         String::from_utf8_lossy(executed.body())
     );
 
-    let unknown = handle(&context, request(Method::Get, "/api/nowhere", b""));
+    let unknown = handle(&context, request(Method::Get, "/api/v1/nowhere", b""));
     assert_eq!(unknown.status(), 404);
     assert_eq!(
         body_json(&unknown)["detail"],
-        "unknown endpoint /api/nowhere"
+        "unknown endpoint /api/v1/nowhere"
     );
 
     let wrong_method = handle(&context, request(Method::Delete, "/api/info", b""));
@@ -197,13 +197,13 @@ fn bodies_are_json_and_limited() {
     // Not JSON: 415.
     let text = handle(
         &context,
-        request(Method::Post, "/api/execute", b"{}").with_header("Content-Type", "text/plain"),
+        request(Method::Post, "/api/ui/execute", b"{}").with_header("Content-Type", "text/plain"),
     );
     assert_eq!(text.status(), 415);
     // A declared body beyond the limit: 413 before anything is read.
     let declared = handle(
         &context,
-        request(Method::Post, "/api/execute", b"{}")
+        request(Method::Post, "/api/ui/execute", b"{}")
             .with_header("Content-Type", "application/json")
             .with_body_length(Some(MAX_BODY_BYTES + 1)),
     );
@@ -213,7 +213,8 @@ fn bodies_are_json_and_limited() {
     let big = vec![b' '; MAX_BODY_BYTES + 10];
     let undeclared = handle(
         &context,
-        request(Method::Post, "/api/execute", &big).with_header("Content-Type", "application/json"),
+        request(Method::Post, "/api/ui/execute", &big)
+            .with_header("Content-Type", "application/json"),
     );
     assert_eq!(undeclared.status(), 413);
     assert_eq!(
@@ -222,7 +223,7 @@ fn bodies_are_json_and_limited() {
     );
     // Malformed JSON, a body that is no object, a missing field: 400.
     for body in [&b"{"[..], b"[1]", b"{}"] {
-        let answer = handle(&context, json_request("/api/execute", body));
+        let answer = handle(&context, json_request("/api/ui/execute", body));
         assert_eq!(
             answer.status(),
             400,
@@ -322,11 +323,11 @@ fn the_mcp_host_knows_whether_it_serves_a_layer() {
     use graphersal_mcp::Host;
     let plain = context();
     assert!(!plain.serves_layer(), "unknown: a plain graph");
-    handle(&plain, request(Method::Get, "/api/graph", b""));
+    handle(&plain, request(Method::Get, "/api/v1/graph", b""));
     assert!(!plain.serves_layer());
     let layer = layer_context();
     assert!(!layer.serves_layer(), "unknown before the first job");
-    handle(&layer, request(Method::Get, "/api/graph", b""));
+    handle(&layer, request(Method::Get, "/api/v1/graph", b""));
     assert!(layer.serves_layer(), "seen by the first job");
     // A host that knows says so when it builds the context: no job needed.
     let (jobs, ()) = spawn_session(SessionPresets::new(), |_| Ok::<(), String>(()), None)
@@ -337,17 +338,17 @@ fn the_mcp_host_knows_whether_it_serves_a_layer() {
     assert!(told.serves_layer());
 }
 
-/// `POST /api/layer/diff`: the session's `layer_diff` (an empty diff on a plain graph, the
+/// `POST /api/v1/layer/diff`: the session's `layer_diff` (an empty diff on a plain graph, the
 /// layer's changes on a layer, `{ok: false, error}` for a bad spec), JSON bodies only, POST
 /// only, behind the Host/Origin checks like every API route.
 #[test]
 fn the_layer_diff_endpoint_answers_the_sessions_diff() {
     let empty = json!({"added": [], "removed": [], "modified": [], "truncated": false});
     let plain = context();
-    let answer = handle(&plain, json_request("/api/layer/diff", b"{}"));
+    let answer = handle(&plain, json_request("/api/v1/layer/diff", b"{}"));
     assert_eq!(answer.status(), 200);
     assert_eq!(body_json(&answer), json!({"ok": true, "diff": empty}));
-    let info = handle(&plain, request(Method::Get, "/api/graph", b""));
+    let info = handle(&plain, request(Method::Get, "/api/v1/graph", b""));
     assert!(
         body_json(&info).get("layer").is_none(),
         "{}",
@@ -355,12 +356,12 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
     );
 
     let layer = layer_context();
-    let info = body_json(&handle(&layer, request(Method::Get, "/api/graph", b"")));
+    let info = body_json(&handle(&layer, request(Method::Get, "/api/v1/graph", b"")));
     assert_eq!(info["layer"]["base"], "modern", "{info}");
     let written = handle(
         &layer,
         json_request(
-            "/api/execute",
+            "/api/ui/execute",
             br#"{"script": "g.v(1).property(\"age\", 30).iterate(); g.add_v(\"person\").iterate()"}"#,
         ),
     );
@@ -370,7 +371,7 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
         "{}",
         String::from_utf8_lossy(written.body())
     );
-    let answer = body_json(&handle(&layer, json_request("/api/layer/diff", b"{}")));
+    let answer = body_json(&handle(&layer, json_request("/api/v1/layer/diff", b"{}")));
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(
         answer["diff"]["added"].as_array().unwrap().len(),
@@ -384,16 +385,16 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
     );
     let vertices_only = body_json(&handle(
         &layer,
-        json_request("/api/layer/diff", br#"{"kinds": "edge"}"#),
+        json_request("/api/v1/layer/diff", br#"{"kinds": "edge"}"#),
     ));
     assert_eq!(vertices_only["diff"], empty, "{vertices_only}");
-    let info = body_json(&handle(&layer, request(Method::Get, "/api/graph", b"")));
+    let info = body_json(&handle(&layer, request(Method::Get, "/api/v1/graph", b"")));
     assert_eq!(info["layer"]["added"]["vertices"], 1, "{info}");
     assert_eq!(info["layer"]["modified"]["vertices"], 1, "{info}");
 
     let bad = body_json(&handle(
         &layer,
-        json_request("/api/layer/diff", br#"{"limit": 0}"#),
+        json_request("/api/v1/layer/diff", br#"{"limit": 0}"#),
     ));
     assert_eq!(bad["status"], 400, "{bad}");
     assert_eq!(bad["code"], 1000, "{bad}");
@@ -404,25 +405,25 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
             .contains("limit must be a positive integer"),
         "{bad}"
     );
-    let wrong_method = handle(&layer, request(Method::Get, "/api/layer/diff", b""));
+    let wrong_method = handle(&layer, request(Method::Get, "/api/v1/layer/diff", b""));
     assert_eq!(wrong_method.status(), 405);
     assert_eq!(
         body_json(&wrong_method)["detail"],
-        "method GET is not allowed on /api/layer/diff"
+        "method GET is not allowed on /api/v1/layer/diff"
     );
     let not_json = handle(
         &layer,
-        request(Method::Post, "/api/layer/diff", b"{}").with_body_length(Some(2)),
+        request(Method::Post, "/api/v1/layer/diff", b"{}").with_body_length(Some(2)),
     );
     assert_eq!(not_json.status(), 415);
     let cross_site = handle(
         &layer,
-        json_request("/api/layer/diff", b"{}").with_header("Origin", "http://evil.example"),
+        json_request("/api/v1/layer/diff", b"{}").with_header("Origin", "http://evil.example"),
     );
     assert_eq!(cross_site.status(), 403);
     let foreign_host = handle(
         &layer,
-        Request::new(Method::Post, "/api/layer/diff", Cursor::new(&b"{}"[..]))
+        Request::new(Method::Post, "/api/v1/layer/diff", Cursor::new(&b"{}"[..]))
             .with_header("Host", "evil.example:8080")
             .with_header("Content-Type", "application/json")
             .with_body_length(Some(2)),
@@ -430,13 +431,13 @@ fn the_layer_diff_endpoint_answers_the_sessions_diff() {
     assert_eq!(foreign_host.status(), 403);
 }
 
-/// `POST /api/layer/reset`: the session's `reset_layer` (one commit; the layer stays, now equal
+/// `POST /api/v1/layer/reset`: the session's `reset_layer` (one commit; the layer stays, now equal
 /// to its base), `{ok: false, error}` on a plain graph, POST only (its access class: the test
 /// `a_layer_reset_is_a_write` of `api/access.rs`).
 #[test]
 fn the_layer_reset_endpoint_discards_the_layers_changes() {
     let plain = context();
-    let refused = handle(&plain, json_request("/api/layer/reset", b"{}"));
+    let refused = handle(&plain, json_request("/api/v1/layer/reset", b"{}"));
     assert_eq!(refused.status(), 400);
     let refused = body_json(&refused);
     assert_eq!(refused["code"], 1000, "{refused}");
@@ -445,23 +446,23 @@ fn the_layer_reset_endpoint_discards_the_layers_changes() {
     let written = handle(
         &layer,
         json_request(
-            "/api/execute",
+            "/api/ui/execute",
             br#"{"script": "g.v(1).property(\"age\", 30).iterate(); g.add_v(\"person\").iterate()"}"#,
         ),
     );
     assert_eq!(written.status(), 200);
-    let answer = body_json(&handle(&layer, json_request("/api/layer/reset", b"{}")));
+    let answer = body_json(&handle(&layer, json_request("/api/v1/layer/reset", b"{}")));
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(answer["reset"]["added"]["vertices"], 1, "{answer}");
     assert_eq!(answer["reset"]["modified"]["vertices"], 1, "{answer}");
     assert_eq!(answer["info"]["layer"]["added"]["vertices"], 0, "{answer}");
-    let diff = body_json(&handle(&layer, json_request("/api/layer/diff", b"{}")));
+    let diff = body_json(&handle(&layer, json_request("/api/v1/layer/diff", b"{}")));
     assert_eq!(
         diff["diff"],
         json!({"added": [], "removed": [], "modified": [], "truncated": false}),
         "{diff}"
     );
-    let wrong_method = handle(&layer, request(Method::Get, "/api/layer/reset", b""));
+    let wrong_method = handle(&layer, request(Method::Get, "/api/v1/layer/reset", b""));
     assert_eq!(wrong_method.status(), 405);
 }
 
@@ -485,7 +486,7 @@ fn a_cancel_reaches_only_the_clients_own_run() {
         std::thread::spawn(move || {
             handle(
                 &context,
-                json_request("/api/execute", body.as_bytes())
+                json_request("/api/ui/execute", body.as_bytes())
                     .with_header("X-Graphersal-Client", "tab-a"),
             )
         })
@@ -494,19 +495,19 @@ fn a_cancel_reaches_only_the_clients_own_run() {
     // Another client's Stop and another run id of the same client reach nothing.
     let other = handle(
         &context,
-        json_request("/api/cancel", br#"{"runId": "r1"}"#)
+        json_request("/api/v1/cancel", br#"{"runId": "r1"}"#)
             .with_header("X-Graphersal-Client", "tab-b"),
     );
     assert_eq!(body_json(&other)["cancelled"], false);
     let wrong_id = handle(
         &context,
-        json_request("/api/cancel", br#"{"runId": "r2"}"#)
+        json_request("/api/v1/cancel", br#"{"runId": "r2"}"#)
             .with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(body_json(&wrong_id)["cancelled"], false);
     let own = handle(
         &context,
-        json_request("/api/cancel", br#"{"runId": "r1"}"#)
+        json_request("/api/v1/cancel", br#"{"runId": "r1"}"#)
             .with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(body_json(&own)["cancelled"], true);
@@ -518,11 +519,11 @@ fn a_cancel_reaches_only_the_clients_own_run() {
     wait_for_runs(&runs, 0);
     let stop = handle(
         &context,
-        request(Method::Post, "/api/cancel", b"").with_header("X-Graphersal-Client", "tab-a"),
+        request(Method::Post, "/api/v1/cancel", b"").with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(body_json(&stop)["cancelled"], false);
     // A runId that is not a short string is refused.
-    let bad = handle(&context, json_request("/api/cancel", br#"{"runId": 7}"#));
+    let bad = handle(&context, json_request("/api/v1/cancel", br#"{"runId": 7}"#));
     assert_eq!(bad.status(), 400);
 }
 
@@ -568,17 +569,17 @@ fn start_endless(
         let body = json!({ "script": ENDLESS, "runId": "r1" }).to_string();
         handle(
             &context,
-            as_user(json_request("/api/execute", body.as_bytes()), user, tab),
+            as_user(json_request("/api/ui/execute", body.as_bytes()), user, tab),
         )
     })
 }
 
-/// `POST /api/cancel` of `user` from the page `tab`: the run `r1`, or every run of the page.
+/// `POST /api/v1/cancel` of `user` from the page `tab`: the run `r1`, or every run of the page.
 fn cancel_as(context: &Arc<Context>, user: Option<&str>, tab: &str, run_id: bool) -> Value {
     let request = if run_id {
-        json_request("/api/cancel", br#"{"runId": "r1"}"#)
+        json_request("/api/v1/cancel", br#"{"runId": "r1"}"#)
     } else {
-        request(Method::Post, "/api/cancel", b"")
+        request(Method::Post, "/api/v1/cancel", b"")
     };
     body_json(&handle(context, as_user(request, user, tab)))["cancelled"].clone()
 }
@@ -645,7 +646,7 @@ fn the_run_key_starts_with_the_identity_and_its_length() {
     assert_ne!(one.pool_key(), two.pool_key());
 }
 
-/// `GET /api/changes` names the page of a change only to a request of the same identity:
+/// `GET /api/v1/changes` names the page of a change only to a request of the same identity:
 /// another identity (anonymous included) sees [`FEED_OTHER_IDENTITY`], never the page id.
 #[test]
 fn the_change_feed_hides_the_page_ids_of_other_identities() {
@@ -654,7 +655,7 @@ fn the_change_feed_hides_the_page_ids_of_other_identities() {
     let written = handle(
         &context,
         as_user(
-            json_request("/api/execute", write.as_bytes()),
+            json_request("/api/ui/execute", write.as_bytes()),
             Some("alice"),
             "alice-tab",
         ),
@@ -663,7 +664,7 @@ fn the_change_feed_hides_the_page_ids_of_other_identities() {
     let written = handle(
         &context,
         as_user(
-            json_request("/api/execute", write.as_bytes()),
+            json_request("/api/ui/execute", write.as_bytes()),
             None,
             "anon-tab",
         ),
@@ -672,7 +673,7 @@ fn the_change_feed_hides_the_page_ids_of_other_identities() {
     let feed_of = |user: Option<&str>| {
         let feed = body_json(&handle(
             &context,
-            as_user(request(Method::Get, "/api/changes", b""), user, "reader"),
+            as_user(request(Method::Get, "/api/v1/changes", b""), user, "reader"),
         ));
         feed["recent"]
             .as_array()
@@ -721,20 +722,20 @@ fn the_hosts_hooks_add_fields_and_endpoints() {
     let context = context_with(Arc::new(Runs::default()), Some(Arc::new(TestHooks)));
     let info = handle(&context, request(Method::Get, "/api/info", b""));
     assert_eq!(body_json(&info)["host"], "test");
-    let statistics = handle(&context, request(Method::Get, "/api/statistics", b""));
+    let statistics = handle(&context, request(Method::Get, "/api/v1/statistics", b""));
     assert_eq!(statistics.status(), 200);
     assert_eq!(body_json(&statistics)["process"]["test"], true);
     let extra = handle(
         &context,
-        request(Method::Get, "/api/extra", b"").with_header("X-Graphersal-Client", "tab-x"),
+        request(Method::Get, "/api/v1/extra", b"").with_header("X-Graphersal-Client", "tab-x"),
     );
     assert_eq!(extra.status(), 200);
     assert_eq!(body_json(&extra)["client"], "tab-x");
-    let refused = handle(&context, request(Method::Post, "/api/extra", b""));
+    let refused = handle(&context, request(Method::Post, "/api/v1/extra", b""));
     assert_eq!(refused.status(), 405);
     assert_eq!(body_json(&refused)["detail"], "GET only");
     // An endpoint neither knows: 404.
-    let unknown = handle(&context, request(Method::Get, "/api/other", b""));
+    let unknown = handle(&context, request(Method::Get, "/api/v1/other", b""));
     assert_eq!(unknown.status(), 404);
 }
 
@@ -801,7 +802,7 @@ impl JobQueue for FullQueue {
 #[test]
 fn a_refusing_job_queue_answers_503_with_retry_after() {
     let context = Context::builder(Runner::Queue(Arc::new(FullQueue)), check()).build();
-    let busy = handle(&context, request(Method::Get, "/api/graph", b""));
+    let busy = handle(&context, request(Method::Get, "/api/v1/graph", b""));
     assert_eq!(busy.status(), 503);
     assert_eq!(header(&busy, "Retry-After"), Some("1"));
     assert_eq!(body_json(&busy)["detail"], "the queue is full");
@@ -812,7 +813,7 @@ fn a_refusing_job_queue_answers_503_with_retry_after() {
     assert_eq!(body_json(&info)["serving"]["workers"], 0);
     let jobs = handle(
         &context,
-        json_request("/api/jobs/run", br#"{"name": "checkpoint"}"#),
+        json_request("/api/v1/jobs/run", br#"{"name": "checkpoint"}"#),
     );
     assert_eq!(jobs.status(), 409);
 }
@@ -919,7 +920,7 @@ fn every_error_answer_is_a_problem_document() {
         ),
         (
             &plain,
-            request(Method::Get, "/api/v1/element?kind=vertex", b""),
+            request(Method::Get, "/api/ui/element?kind=vertex", b""),
             codes::INVALID_QUERY_PARAMETER,
         ),
         (
