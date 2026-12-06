@@ -551,7 +551,7 @@ fn a_cancel_reaches_a_reading_call_waiting_for_a_reader() {
         })
     };
     busy.recv_timeout(WAIT).expect("the reader is busy");
-    let queued = |run_id: &'static str| {
+    let queued = |run_id: u64| {
         let context = context.clone();
         std::thread::spawn(move || {
             gql(
@@ -560,20 +560,20 @@ fn a_cancel_reaches_a_reading_call_waiting_for_a_reader() {
             )
         })
     };
-    let by_id = queued("q1");
-    let by_all = queued("q2");
+    let by_id = queued(1);
+    let by_all = queued(2);
     // Both are registered (and so queued or about to be) before they are cancelled.
     let deadline = Instant::now() + WAIT;
     loop {
         let runs = context.runs().list().expect("the runs");
         let aliases: Vec<_> = runs.iter().filter_map(|run| run.info().alias()).collect();
-        if aliases.contains(&"q1") && aliases.contains(&"q2") {
+        if aliases.contains(&"1") && aliases.contains(&"2") {
             break;
         }
         assert!(Instant::now() < deadline, "the calls were not registered");
         std::thread::sleep(Duration::from_millis(5));
     }
-    let cancel = handle(&context, post("/api/cancel", br#"{"runId": "q1"}"#));
+    let cancel = handle(&context, post("/api/cancel", br#"{"runId": 1}"#));
     assert_eq!(body_json(&cancel)["cancelled"], true, "{}", text(&cancel));
     assert!(context.runs().cancel_all().expect("cancelled") >= 1);
     release.send(()).expect("released");

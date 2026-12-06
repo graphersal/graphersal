@@ -333,7 +333,7 @@ fn a_malformed_body_is_a_400() {
             json!({ "query": "1", "options": { "nope": true } }),
             "invalid options",
         ),
-        (json!({ "query": "1", "runId": "" }), "runId"),
+        (json!({ "query": "1", "runId": "" }), "run_id"),
     ] {
         let answer = gremlin_request(&context, &body);
         assert_eq!(answer.status(), 400, "{body}: {}", text(&answer));
@@ -591,13 +591,13 @@ fn a_run_is_registered_as_a_query_run_named_by_its_text() {
     let query = "g.v().has(\"age\", P.gt(min)).values(\"name\")";
     let answer = gremlin(
         &context,
-        json!({ "query": query, "params": { "min": 30 }, "runId": "r1" }),
+        json!({ "query": query, "params": { "min": 30 }, "runId": 1 }),
     );
     assert_eq!(answer["ok"], true, "{answer}");
     let runs = recorder.0.lock().expect("the recorder").clone();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].kind(), RunKind::Query);
-    assert_eq!(runs[0].alias(), Some("r1"));
+    assert_eq!(runs[0].alias(), Some("1"));
     assert_eq!(runs[0].text(), Some(query));
 }
 
@@ -619,7 +619,7 @@ fn a_running_text_is_stopped_by_its_run_id() {
     let body = json!({
         "query": "g.inject(1).repeat(__.identity()).times(n).count()",
         "params": {"n": 100_000_000_i64},
-        "runId": "r1",
+        "runId": 1,
     })
     .to_string();
     let running = {
@@ -627,7 +627,7 @@ fn a_running_text_is_stopped_by_its_run_id() {
         std::thread::spawn(move || handle(&context, post("/api/v1/gremlin", body.as_bytes())))
     };
     wait_for_runs(&runs, 1);
-    let cancel = handle(&context, post("/api/v1/cancel", br#"{"runId": "r1"}"#));
+    let cancel = handle(&context, post("/api/v1/cancel", br#"{"runId": 1}"#));
     assert_eq!(body_json(&cancel)["cancelled"], true, "{}", text(&cancel));
     let answer = running.join().expect("the request thread");
     assert_eq!(answer.status(), 200);

@@ -84,6 +84,7 @@ pub struct Request<'a> {
     body: Box<dyn Read + 'a>,
     identity: Option<String>,
     read_only: bool,
+    disconnect: Option<crate::Disconnect>,
 }
 
 impl<'a> Request<'a> {
@@ -98,7 +99,20 @@ impl<'a> Request<'a> {
             body: Box::new(body),
             identity: None,
             read_only: false,
+            disconnect: None,
         }
+    }
+
+    /// The request with the host's disconnect signal ([`crate::Disconnect`]): the host fires it
+    /// when the client of this request is gone, and every run the request started is cancelled.
+    pub fn with_disconnect(mut self, disconnect: crate::Disconnect) -> Self {
+        self.disconnect = Some(disconnect);
+        self
+    }
+
+    /// The disconnect signal the host set ([`Self::with_disconnect`]), if any.
+    pub fn disconnect(&self) -> Option<&crate::Disconnect> {
+        self.disconnect.as_ref()
     }
 
     /// The request with one more header.

@@ -37,7 +37,7 @@ use crate::context::{CLIENT, Client, Context, position, request_read_only};
 use crate::http::{HttpError, Method, Request, Response};
 use crate::runs::RunKind;
 use crate::ui::Ui;
-use crate::{job_workers, mcp, runs};
+use crate::{job_workers, mcp};
 use graphersal_session::problem::codes;
 use version::{ApiClass, ApiPath, PathForm};
 
@@ -63,6 +63,8 @@ mod gql_tests;
 #[cfg(test)]
 mod gremlin_tests;
 #[cfg(test)]
+mod run_identity_tests;
+#[cfg(test)]
 mod saved_rhai_path_tests;
 #[cfg(test)]
 mod version_tests;
@@ -82,18 +84,30 @@ pub const PROTOCOL: &str = "graphersal/1";
 /// nothing recognizes a server by it.
 pub const DEFAULT_SERVER_NAME: &str = "graphersal-dev";
 
-/// The `X-Graphersal-Client` id of a request: up to 64 letters, digits, `-` and `_`.
-fn client_id(request: &Request) -> String {
-    request
-        .header("X-Graphersal-Client")
-        .map(|id| {
-            id.chars()
-                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-                .take(64)
-                .collect()
-        })
-        .unwrap_or_default()
+/// The `X-Graphersal-Client` id of a request: 1 to 64 letters, digits, `-` and `_`. `None`
+/// without the header (the request is anonymous); a header of any other shape is a `400`
+/// (`0005`).
+fn client_id(request: &Request) -> Result<Option<String>, HttpError> {
+    let Some(id) = request.header("X-Graphersal-Client") else {
+        return Ok(None);
+    };
+    let valid = (1..=64).contains(&id.len())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    if valid {
+        Ok(Some(id.to_string()))
+    } else {
+        Err(HttpError::coded(
+            codes::INVALID_REQUEST_BODY,
+            "X-Graphersal-Client must be 1 to 64 characters of letters, digits, '-' and '_'",
+        ))
+    }
 }
+
+/// The numbers of the anonymous requests (without `X-Graphersal-Client`): each run of one is
+/// registered under its own key.
+static ANONYMOUS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Answers one request of the API with the context that serves it: the `Host`/`Origin` checks
 /// (always), the host's request filter ([`crate::RequestFilter`], if any), then the endpoint (`/mcp`,
@@ -108,15 +122,24 @@ fn client_id(request: &Request) -> String {
 /// The client of the request (`X-Graphersal-Client`, `mcp` for `/mcp`) is this thread's client
 /// from here on: the change feed and the run registry name it.
 pub fn handle(context: &Arc<Context>, mut request: Request) -> Response {
-    let client = if request.url().split('?').next() == Some("/mcp") {
-        "mcp".to_string()
+    let (client, client_error) = if request.url().split('?').next() == Some("/mcp") {
+        (Some("mcp".to_string()), None)
     } else {
-        client_id(&request)
+        match client_id(&request) {
+            Ok(id) => (id, None),
+            Err(err) => (None, Some(err)),
+        }
     };
-    CLIENT.with(|c| *c.borrow_mut() = Client::with_detail(&client, None));
+    let mut me = Client::with_detail(client.as_deref().unwrap_or_default(), None);
+    if client.is_none() {
+        me.anonymous = Some(ANONYMOUS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    }
+    me.disconnect = request.disconnect().cloned();
+    CLIENT.with(|c| *c.borrow_mut() = me);
     let answer = context
         .check
         .check(&request)
+        .and_then(|()| client_error.map_or(Ok(()), Err))
         .and_then(|()| match &context.filter {
             Some(filter) => filter.filter(&mut request),
             None => Ok(()),
@@ -204,9 +227,18 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         // identity's with the same page id (the key includes the identity: Client::pool_key).
         (Method::Post, "cancel") => {
             let run_id = cancel_run_id(request)?;
-            let key = CLIENT.with(|c| c.borrow().pool_key());
+            let (key, anonymous) = CLIENT.with(|c| {
+                let client = c.borrow();
+                (client.pool_key(), client.anonymous.is_some())
+            });
+            if anonymous {
+                return Err(HttpError::coded(
+                    codes::INVALID_RUN_ID,
+                    "a cancel names its runs by the X-Graphersal-Client header (and optionally a run id)",
+                ));
+            }
             let cancelled = match run_id {
-                Some(id) => context.runs.cancel_alias(&key, &id),
+                Some(id) => context.runs.cancel_alias(&key, &id.to_string()),
                 None => context.runs.cancel_client(&key),
             }
             .map_err(|err| HttpError::coded(codes::INTERNAL_ERROR, err.to_string()))?;
@@ -266,7 +298,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             let run_id = run_id_of(&body)?;
             let cancel = CancelToken::new();
             let _run = context.register_run(
-                run_id.as_deref(),
+                run_id.map(|id| id.to_string()).as_deref(),
                 cancel.clone(),
                 RunKind::Query,
                 Some(&script),
@@ -275,7 +307,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             let authorizer = authorizer_for(request.is_read_only(), None);
             let answer = context
                 .call(move |s| s.execute_with_cancel(&script, &options, authorizer, &cancel));
-            Ok(Response::text(200, answer?))
+            Ok(Response::text(200, with_run_id(answer?, run_id)))
         }
         (Method::Get, "schema") => value(context.call_fallible(|s| s.graph().schema_view())?),
         (Method::Post, "schema/view") => {
@@ -884,7 +916,7 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
     };
     let cancel = CancelToken::new();
     let _run = context.register_run(
-        run_id.as_deref(),
+        run_id.map(|id| id.to_string()).as_deref(),
         cancel.clone(),
         RunKind::Query,
         Some(&script),
@@ -941,7 +973,7 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
         })??
     };
     // The session wrote the answer's JSON text once (rows included): sent as it is.
-    Ok(Response::text(200, answer))
+    Ok(Response::text(200, with_run_id(answer, run_id)))
 }
 
 /// `POST /api/gql` `{query, params?, options?, runId?}`: one run of the GQL query `query` with
@@ -989,7 +1021,7 @@ fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, Ht
         .map_err(|err| HttpError::bad_request(err.to_string()))?;
     let cancel = CancelToken::new();
     let _run = context.register_run(
-        run_id.as_deref(),
+        run_id.map(|id| id.to_string()).as_deref(),
         cancel.clone(),
         RunKind::Gql,
         Some(&script),
@@ -1017,7 +1049,7 @@ fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, Ht
         context.call(move |s| s.run_gql_text(&query, &params, &options, authorizer, &cancel))?
     };
     // The session wrote the answer's JSON text once (rows included): sent as it is.
-    Ok(Response::text(200, answer))
+    Ok(Response::text(200, with_run_id(answer, run_id)))
 }
 
 /// `POST /api/gremlin` `{query, params?, options?, runId?}`: one run of the Gremlin text
@@ -1060,7 +1092,7 @@ fn run_gremlin(context: &Arc<Context>, request: &mut Request) -> Result<Response
     let run_id = run_id_of(&body)?;
     let cancel = CancelToken::new();
     let _run = context.register_run(
-        run_id.as_deref(),
+        run_id.map(|id| id.to_string()).as_deref(),
         cancel.clone(),
         RunKind::Query,
         Some(&query),
@@ -1070,7 +1102,7 @@ fn run_gremlin(context: &Arc<Context>, request: &mut Request) -> Result<Response
     let answer = context
         .call(move |s| s.run_gremlin_text(&query, &params, &options, authorizer, &cancel))?;
     // The session wrote the answer's JSON text once (rows included): sent as it is.
-    Ok(Response::text(200, answer))
+    Ok(Response::text(200, with_run_id(answer, run_id)))
 }
 
 /// One of the three OpenAPI descriptions of this HTTP API (beside the crate's manifest):
@@ -1367,29 +1399,44 @@ fn text_save(mut saved: Value) -> (Vec<u8>, Value) {
     (text, saved)
 }
 
-/// The client's own id of a run (`runId` of `POST /api/execute` and `/api/cancel`): a string
-/// of 1 to [`runs::MAX_ALIAS_CHARS`] characters, or absent.
-fn run_id_of(body: &Value) -> Result<Option<String>, HttpError> {
-    match body.get("runId") {
+/// The largest run id: 2^53 - 1, the largest integer every JSON reader keeps exactly.
+const MAX_RUN_ID: u64 = (1 << 53) - 1;
+
+/// The client's own id of a run (`runId` or `run_id` of `POST /api/execute`, the query
+/// endpoints and `/api/cancel`): an integer from 0 to 2^53 - 1 (a client's increasing
+/// sequence), or absent. A string or any other number is `1041`.
+fn run_id_of(body: &Value) -> Result<Option<u64>, HttpError> {
+    let found = body.get("runId").or_else(|| body.get("run_id"));
+    match found {
         None | Some(Value::Null) => Ok(None),
-        Some(Value::String(id))
-            if !id.is_empty() && id.chars().count() <= runs::MAX_ALIAS_CHARS =>
-        {
-            Ok(Some(id.clone()))
-        }
+        Some(Value::Number(n)) if n.as_u64().is_some_and(|id| id <= MAX_RUN_ID) => Ok(n.as_u64()),
         Some(_) => Err(HttpError::coded(
             codes::INVALID_RUN_ID,
-            format!(
-                "runId must be a string of 1 to {} characters",
-                runs::MAX_ALIAS_CHARS
-            ),
+            format!("run_id must be an integer from 0 to {MAX_RUN_ID}"),
         )),
     }
 }
 
+/// `answer` (a JSON object as text) with the client's `run_id` echoed as its first member; an
+/// answer without a run id, or one that is not an object, is returned as it is.
+fn with_run_id(answer: String, run_id: Option<u64>) -> String {
+    let Some(id) = run_id else {
+        return answer;
+    };
+    let Some(start) = answer.find('{') else {
+        return answer;
+    };
+    if !answer[..start].trim().is_empty() {
+        return answer;
+    }
+    let rest = answer[start + 1..].trim_start();
+    let sep = if rest.starts_with('}') { "" } else { "," };
+    format!("{{\"run_id\":{id}{sep}{}", &answer[start + 1..])
+}
+
 /// The `runId` of a `POST /api/cancel`: its body is optional (a Stop without one cancels all
 /// the client's runs), and read only when sent as JSON.
-fn cancel_run_id(request: &mut Request) -> Result<Option<String>, HttpError> {
+fn cancel_run_id(request: &mut Request) -> Result<Option<u64>, HttpError> {
     let json_type = request.header("Content-Type").is_some_and(|t| {
         t.trim_start()
             .to_ascii_lowercase()

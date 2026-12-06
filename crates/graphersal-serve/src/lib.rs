@@ -114,6 +114,7 @@
 
 mod api;
 mod context;
+mod disconnect;
 mod file_root;
 mod host_check;
 mod http;
@@ -155,6 +156,7 @@ pub use context::{
     Runner, SCHEDULED_JOBS_REFUSAL, SESSION_STACK_BYTES, ServeError, spawn_session,
     start_job_ticker,
 };
+pub use disconnect::Disconnect;
 pub use file_root::{JobOutsideFileRoot, jobs_outside_file_root};
 pub use graphersal_session::problem;
 pub use graphersal_session::problem::{Problem, ProblemCode, codes};
