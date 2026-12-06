@@ -108,7 +108,7 @@ graphersal store create data2/ --from data.gsnap      # a new Store from a .gsna
 - Python: `graph.save(path)` and `graphersal.Graph.load(path)` ([Python](python.md)).
 - Playground: **Save as snapshot** on the start page, and a `.gsnap` file loads like any graph
   file; the Store menu downloads any stored snapshot as `.gsnap`.
-- Dev server: `GET /api/export?format=gsnap` downloads the current state, with the store's
+- Dev server: `GET /api/v1/export?format=gsnap` downloads the current state, with the store's
   embedding models unless `&models=without`.
 - Embedding models: a shared graph's writers (`g.export_snapshot`, `AnyGraph::write_snapshot`,
   `persist::write_graph_snapshot`, Python `graph.save`, the dev server's Save to file) carry the

@@ -213,7 +213,7 @@ from scratch without building a new layer or a new layer store.
 |---|---|
 | Rust | `LayeredGraph::reset_layer()`, or `Graph<LayeredGraph>::reset_layer()` (also on a layer store's live graph, `store.graph().reset_layer()`) |
 | Playground | the Layer changes dialog, **Discard all changes…** |
-| Dev server | `POST /api/layer/reset` (no body) |
+| Dev server | `POST /api/v1/layer/reset` (no body) |
 | Session (embedding hosts) | `Session::reset_layer()` |
 
 What it discards:

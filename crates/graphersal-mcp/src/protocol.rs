@@ -160,7 +160,7 @@ impl Mcp {
     }
 
     /// The usage statistics of the endpoint since it was built: in process memory only, never
-    /// written anywhere, lost on a restart ([`McpStats::to_json`] for `GET /api/mcp/stats`; the
+    /// written anywhere, lost on a restart ([`McpStats::to_json`] for `GET /api/v1/mcp/stats`; the
     /// host adds its own refusals with [`McpStats::record_refusal`]).
     pub fn stats(&self) -> &McpStats {
         &self.stats

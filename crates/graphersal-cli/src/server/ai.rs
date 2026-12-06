@@ -1,5 +1,5 @@
 //! `graphersal --server --ai FILE`: the AI Chat's agent loop and its endpoints
-//! `/api/ai/conversations*`. **EXPERIMENTAL**, like the dev server.
+//! `/api/ui/ai/conversations*`. **EXPERIMENTAL**, like the dev server.
 //!
 //! The loop runs in this process (the API key never reaches the page): a turn sends the
 //! conversation to the configured provider ([`crate::ai::client::Client`]), runs the tool calls
@@ -35,17 +35,17 @@
 //! cancels the turn's query like every other run (issue #31).
 //!
 //! Endpoints (the `Host`/`Origin` checks of every endpoint apply; without `--ai` they are `404`):
-//! - `POST /api/ai/conversations` -> `{id}` (needs `X-Graphersal-Client`);
-//! - `POST /api/ai/conversations/<id>/messages` `{text}` -> `{turn}` (`409` while a turn runs);
-//! - `GET /api/ai/conversations/<id>/events?after=N` -> `{events, running, last}`: the events
+//! - `POST /api/ui/ai/conversations` -> `{id}` (needs `X-Graphersal-Client`);
+//! - `POST /api/ui/ai/conversations/<id>/messages` `{text}` -> `{turn}` (`409` while a turn runs);
+//! - `GET /api/ui/ai/conversations/<id>/events?after=N` -> `{events, running, last}`: the events
 //!   after sequence number `N` (`user`, `assistant`, `tool_call {name, args}`, `tool_result
 //!   {name, ok, summary, text}`, `error {message, help}`, `done {stopped, toolCalls, elapsedMs,
 //!   toolMs, llmCalls, inputTokens, outputTokens, cachedTokens, limitReached}`: the turn's wall
 //!   time and the part of it spent in tool calls, its provider calls and their tokens summed
 //!   (input = every request token, the cached ones included), and whether it reached the
 //!   tool-call limit);
-//! - `POST /api/ai/conversations/<id>/stop` -> `{stopped}`;
-//! - `DELETE /api/ai/conversations/<id>`: drops the conversation (its pending call abandoned,
+//! - `POST /api/ui/ai/conversations/<id>/stop` -> `{stopped}`;
+//! - `DELETE /api/ui/ai/conversations/<id>`: drops the conversation (its pending call abandoned,
 //!   its query cancelled); later requests for it are `404`.
 
 use std::sync::{Arc, Mutex, OnceLock};
@@ -441,7 +441,7 @@ pub(super) fn process_memory(ai: &Ai) -> Option<Value> {
     }))
 }
 
-/// Routes `/api/ai/conversations*` (`endpoint` without the `/api/` prefix).
+/// Routes `/api/ui/ai/conversations*` (`endpoint` without the `/api/` prefix).
 pub(super) fn route(
     context: &Arc<Context>,
     ai: Option<&Arc<Ai>>,
@@ -537,7 +537,7 @@ fn close(conversation: &Conversation) {
     }
 }
 
-/// `POST /api/ai/conversations`: a new conversation owned by `client`.
+/// `POST /api/ui/ai/conversations`: a new conversation owned by `client`.
 fn create(ai: &Ai, client: &str) -> Result<Answer, HttpError> {
     if client.is_empty() {
         return Err(HttpError::bad_request(

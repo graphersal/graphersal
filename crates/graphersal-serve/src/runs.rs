@@ -1,4 +1,4 @@
-//! The runs of the server that a client may cancel: every query (`POST /api/execute`, an MCP
+//! The runs of the server that a client may cancel: every query (`POST /api/ui/execute`, an MCP
 //! `query`/`gql`/saved query, an AI Chat tool call) and every force-layout slice.
 //!
 //! Each run gets a [`CancelToken`] of its own, registered here BEFORE its job is queued for a
@@ -11,7 +11,7 @@
 //! A run is cancelled by:
 //! - its client and the client's own id of the run ([`Runs::cancel_alias`]): a page's `runId`
 //!   (a query tab's Stop), an MCP request id (`notifications/cancelled`);
-//! - its client ([`Runs::cancel_client`]): `POST /api/cancel` without a `runId`;
+//! - its client ([`Runs::cancel_client`]): `POST /api/v1/cancel` without a `runId`;
 //!
 //! The client key includes the request's identity when the host's request filter attached one
 //! ([`RunInfo::client`]): the page id is chosen by the client, so with identities a run belongs
@@ -29,8 +29,8 @@
 //! **Run administration** (issue #32, off by default): [`Runs::list`] answers every registered
 //! run, queued or running ([`RunEntry`], [`RunState`]), whatever its client, and
 //! [`Runs::cancel_run`] cancels one by the registry's id. A context serves both over HTTP only
-//! when its host turns it on (`ContextBuilder::admin_runs`: `GET /api/admin/runs`, `POST
-//! /api/admin/runs/cancel`), since the query texts are other clients' data.
+//! when its host turns it on (`ContextBuilder::admin_runs`: `GET /api/v1/admin/runs`, `POST
+//! /api/v1/admin/runs/cancel`), since the query texts are other clients' data.
 //!
 //! A run counts as running once the first session job queued by the thread that registered it
 //! has started (`Context::call` marks the runs of its thread; [`pending_runs`]); before, it is
@@ -57,11 +57,11 @@ pub const RUN_TEXT_HEAD_CHARS: usize = 200;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RunKind {
-    /// A query of the HTTP API (`POST /api/execute`, `POST /api/query`, `POST /api/gremlin`).
+    /// A query of the HTTP API (`POST /api/ui/execute`, `POST /api/v1/query`, `POST /api/v1/gremlin`).
     Query,
-    /// A GQL query of the HTTP API (`POST /api/gql`).
+    /// A GQL query of the HTTP API (`POST /api/v1/gql`).
     Gql,
-    /// A slice of a force layout (`POST /api/layout`, `/api/layout/step`).
+    /// A slice of a force layout (`POST /api/ui/layout`, `/api/ui/layout/step`).
     Layout,
     /// A query of a tool call of the MCP endpoint or of a host's agent (the AI Chat): the
     /// client name tells which.

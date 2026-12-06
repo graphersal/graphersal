@@ -70,7 +70,7 @@ A Store brings its system jobs (`Store::system_jobs()`):
 | `compact` | 03:00 daily | off | releases spare capacity of the in-memory structure |
 
 System jobs cannot be removed; their schedule and switch can be changed (the playground's and
-the dev server's job list, `POST /api/jobs/schedule` and `/api/jobs/enable`, or
+the dev server's job list, `POST /api/v1/jobs/schedule` and `/api/v1/jobs/enable`, or
 `WorkloadStats::set_job_override` in your own program). The change is a setting of the
 instance, not of the graph: it is kept in the store's workload sidecar (at the level
 `persisted`, the default), so it survives a restart but is not carried by a backup or a fork.
@@ -146,19 +146,19 @@ engine's message next to the field.
 **History.** Every run (start, duration, error) is counted in the
 [workload statistics](workload_statistics.md) as series `job` per minute, hour and day: the job
 list shows the runs of the last two days, **Optimize ▸ Workload ▸ Jobs** draws them over time,
-`GET /api/jobs/history?name=..&tier=..` answers the buckets.
+`GET /api/v1/jobs/history?name=..&tier=..` answers the buckets.
 
 **Front ends.** The dev server and the playground share one job API (`graphersal-session`):
 
 | Dev server | What it does |
 |---|---|
-| `GET /api/jobs` | every job: the system jobs, then the jobs of users: schedule, on or off, next time, whether a run is under way, last run, the run counts of the last hour, two days and 90 days, whether it runs (and why not), a user job's action, arguments and effects |
-| `POST /api/jobs/define` | defines or replaces a job from the keys of `g.define_job`; a refused job answers the wrong fields |
-| `POST /api/jobs/drop` | `{name}`: removes a job of a user |
-| `POST /api/jobs/enable` | `{name, enabled}`: switches a job on or off (a user job's definition keeps its effects) |
-| `POST /api/jobs/schedule` | `{name, schedule}`: a system job's schedule (`null`: the built-in one); a user job is defined again instead |
-| `POST /api/jobs/run` | `{name}`: runs a job now, whatever its schedule, and answers when it has finished (other requests go on meanwhile); refused while it or a job of its type runs |
-| `GET /api/jobs/history?name=..&tier=minutes\|hours\|days` | the job's runs per minute, hour or day: count, failures, total and longest time |
+| `GET /api/v1/jobs` | every job: the system jobs, then the jobs of users: schedule, on or off, next time, whether a run is under way, last run, the run counts of the last hour, two days and 90 days, whether it runs (and why not), a user job's action, arguments and effects |
+| `POST /api/v1/jobs/define` | defines or replaces a job from the keys of `g.define_job`; a refused job answers the wrong fields |
+| `POST /api/v1/jobs/drop` | `{name}`: removes a job of a user |
+| `POST /api/v1/jobs/enable` | `{name, enabled}`: switches a job on or off (a user job's definition keeps its effects) |
+| `POST /api/v1/jobs/schedule` | `{name, schedule}`: a system job's schedule (`null`: the built-in one); a user job is defined again instead |
+| `POST /api/v1/jobs/run` | `{name}`: runs a job now, whatever its schedule, and answers when it has finished (other requests go on meanwhile); refused while it or a job of its type runs |
+| `GET /api/v1/jobs/history?name=..&tier=minutes\|hours\|days` | the job's runs per minute, hour or day: count, failures, total and longest time |
 
 The dev server's user owns the machine's files, so a backup job defined there may name any
 directory; the browser playground has no files and refuses backup jobs.

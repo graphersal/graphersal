@@ -56,7 +56,7 @@ and puts a field of several lines below it, indented:
     graphersal embed-model import acme/tiny --into <store> --replace
 ```
 
-The JSON forms (`--json`, `GET /api/journal`, MCP, Python) keep the field as one string with its
+The JSON forms (`--json`, `GET /api/v1/journal`, MCP, Python) keep the field as one string with its
 line breaks.
 
 ## Repeats and states
@@ -102,7 +102,7 @@ while it holds, a `journal.state_reminder` repeats its current values once per h
 ## When records appear
 
 - **In the process that holds the graph or the store** a record is visible at once: every read
-  (`Graph::system_journal()`, `Store::journal()`, the session, `GET /api/journal`, the MCP
+  (`Graph::system_journal()`, `Store::journal()`, the session, `GET /api/v1/journal`, the MCP
   tool `journal`, the playground, Python's `graph.journal`/`store.journal`, the REPL) answers
   from the records in memory, written or not, and reads only older records from the segments,
   so a page never has a gap or a duplicate, before or after the batch is written.
@@ -153,7 +153,7 @@ while it holds, a `journal.state_reminder` repeats its current values once per h
 - **CLI**: `graphersal store journal <DIR> [--level L] [--since TIME] [--source P] [--kind K]
   [--after SEQ | --last N] [--limit N] [--follow] [--json]`; `--last N` prints only the newest
   N records ([The graphersal store Command](store_cli.md)).
-- **Dev server**: `GET /api/journal?after=N&level=..&source=..&kind=..&limit=..`
+- **Dev server**: `GET /api/v1/journal?after=N&level=..&source=..&kind=..&limit=..`
   (`newest_first=true&before=N`: newest first, paging backwards), and the read-only MCP tool
   `journal` (the same keys) ([Dev Server and MCP](dev_server.md)).
 - **Python**: `graph.journal(...)` (every graph; without a store its in-memory journal),
@@ -178,7 +178,7 @@ The journal has no DSL access yet.
 A host built on the engine (a server, a daemon embedding a Store) records its own operational
 events in the same journal, beside the engine's: a panic it caught, an item it failed to process,
 its own start and stop, an install change. They then show wherever the journal shows
-(`graphersal store journal`, the MCP `journal` tool, `/api/journal`, the playground), with the
+(`graphersal store journal`, the MCP `journal` tool, `/api/v1/journal`, the playground), with the
 same filters, collapsing, sinks and `tracing` mirror.
 
 A host kind is declared once per process with `graphersal::system_journal::declare`, like a kind

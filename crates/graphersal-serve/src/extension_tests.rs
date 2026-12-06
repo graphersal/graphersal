@@ -114,7 +114,7 @@ fn a_graph_resolver_serves_two_graphs() {
     let count = |graph: &str| -> Value {
         let answer = execute(
             &server,
-            post("/api/execute", br#"{"script": "g.v().count().next()"}"#)
+            post("/api/ui/execute", br#"{"script": "g.v().count().next()"}"#)
                 .with_header("X-Graph", graph),
         );
         serde_json::from_str::<Value>(&answer).expect("JSON")["execution"]["results"][0].clone()
@@ -124,8 +124,11 @@ fn a_graph_resolver_serves_two_graphs() {
     // A change on one graph is not seen on the other.
     execute(
         &server,
-        post("/api/execute", br#"{"script": "g.add_v(\"x\").iterate()"}"#)
-            .with_header("X-Graph", "b"),
+        post(
+            "/api/ui/execute",
+            br#"{"script": "g.add_v(\"x\").iterate()"}"#,
+        )
+        .with_header("X-Graph", "b"),
     );
     assert_eq!(count("a"), 6);
     assert_eq!(count("b"), 1);
@@ -177,7 +180,8 @@ fn a_run_observer_sees_every_run_and_cancels_one() {
         let server = server.clone();
         std::thread::spawn(move || {
             server.handle(
-                post("/api/execute", body.as_bytes()).with_header("X-Graphersal-Client", "tab-a"),
+                post("/api/ui/execute", body.as_bytes())
+                    .with_header("X-Graphersal-Client", "tab-a"),
             )
         })
     };
@@ -207,7 +211,7 @@ fn a_run_observer_sees_every_run_and_cancels_one() {
 
     // A layout slice is a run of its own kind, without a text.
     let layout = server.handle(post(
-        "/api/layout",
+        "/api/ui/layout",
         br#"{"vertexCount": 2, "edgeSource": [0], "edgeTarget": [1], "iterations": 5}"#,
     ));
     assert_eq!(
@@ -237,7 +241,7 @@ impl RequestFilter for TokenFilter {
     }
 }
 
-/// An extra route: `GET /api/whoami` answers the request's identity and client.
+/// An extra route: `GET /api/v1/whoami` answers the request's identity and client.
 struct WhoAmI;
 
 impl Hooks for WhoAmI {
@@ -280,7 +284,7 @@ fn a_request_filter_refuses_requests_and_attaches_an_identity() {
     assert_eq!(foreign.status(), 403);
     // Accepted: the extra route reads the identity the filter attached.
     let whoami = server.handle(
-        get("/api/whoami")
+        get("/api/v1/whoami")
             .with_header("X-Token", "secret")
             .with_header("X-Graphersal-Client", "tab-w"),
     );
@@ -292,7 +296,7 @@ fn a_request_filter_refuses_requests_and_attaches_an_identity() {
     // A run of the request carries the identity to the observer.
     execute(
         &server,
-        post("/api/execute", br#"{"script": "g.v().count().next()"}"#)
+        post("/api/ui/execute", br#"{"script": "g.v().count().next()"}"#)
             .with_header("X-Token", "secret"),
     );
     let started = recorder.started();
@@ -344,7 +348,7 @@ fn the_host_checks_run_even_with_a_filter_that_accepts_everything() {
     assert_eq!(server.handle(get("/api/info")).status(), 200);
 }
 
-/// Answers `GET /api/hello`; every other unknown endpoint stays the core's 404.
+/// Answers `GET /api/v1/hello`; every other unknown endpoint stays the core's 404.
 struct Hello;
 
 impl Hooks for Hello {
@@ -370,7 +374,7 @@ fn extra_routes_answer_the_endpoints_the_core_does_not_know() {
                 .build(),
         )
         .expect("ready once");
-    let hello = server.handle(get("/api/hello"));
+    let hello = server.handle(get("/api/v1/hello"));
     assert_eq!(hello.status(), 200);
     assert_eq!(body_json(&hello)["hello"], "host");
     // The core's endpoints stay the core's; the rest is the core's 404.
@@ -378,11 +382,11 @@ fn extra_routes_answer_the_endpoints_the_core_does_not_know() {
         body_json(&server.handle(get("/api/info")))["server"],
         crate::DEFAULT_SERVER_NAME
     );
-    let unknown = server.handle(get("/api/goodbye"));
+    let unknown = server.handle(get("/api/v1/goodbye"));
     assert_eq!(unknown.status(), 404);
     assert_eq!(
         body_json(&unknown)["detail"],
-        "unknown endpoint /api/goodbye"
+        "unknown endpoint /api/v1/goodbye"
     );
 }
 
@@ -590,7 +594,7 @@ fn a_host_queue_is_the_executor_policy() {
         .expect("ready once");
     let count = execute(
         &server,
-        post("/api/execute", br#"{"script": "g.v().count().next()"}"#),
+        post("/api/ui/execute", br#"{"script": "g.v().count().next()"}"#),
     );
     let count: Value = serde_json::from_str(&count).expect("JSON");
     assert_eq!(count["execution"]["results"][0], 6);
@@ -598,7 +602,7 @@ fn a_host_queue_is_the_executor_policy() {
     let info = body_json(&server.handle(get("/api/info")));
     assert_eq!(info["serving"]["submitted"], 1);
     assert_eq!(info["memoryTracked"], true);
-    let jobs = server.handle(post("/api/jobs/run", br#"{"name": "checkpoint"}"#));
+    let jobs = server.handle(post("/api/v1/jobs/run", br#"{"name": "checkpoint"}"#));
     assert_eq!(jobs.status(), 409);
     assert_eq!(body_json(&jobs)["detail"], "no scheduled jobs on this host");
 
@@ -609,7 +613,7 @@ fn a_host_queue_is_the_executor_policy() {
     assert_eq!(info.get("serving"), None);
     assert_eq!(info["memoryTracked"], false);
     let quiet = Context::builder(Runner::Queue(Arc::new(Quiet)), check()).build();
-    let refused = crate::handle(&quiet, post("/api/jobs/drop", br#"{"name": "x"}"#));
+    let refused = crate::handle(&quiet, post("/api/v1/jobs/drop", br#"{"name": "x"}"#));
     assert_eq!(refused.status(), 409);
     assert_eq!(body_json(&refused)["detail"], SCHEDULED_JOBS_REFUSAL);
 }

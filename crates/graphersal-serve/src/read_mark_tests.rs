@@ -3,7 +3,7 @@
 //! one marked read-only (by the test, or by a request filter) and one not. The marked request
 //! reads, runs its scripts and saved queries under the reading authorizer, and gets `409` from
 //! every route that writes; the unmarked one writes as before. `GET /api/info` and
-//! `GET /api/changes` answer `readOnly` per request; `/mcp` serves a marked request under the
+//! `GET /api/v1/changes` answer `readOnly` per request; `/mcp` serves a marked request under the
 //! context's profile made read-only. Real session threads, Stores in memory or in the temp
 //! directory, no HTTP library.
 
@@ -81,7 +81,7 @@ fn execute_body(script: &str) -> Vec<u8> {
 /// The number of vertices, read over the HTTP API on a marked request.
 fn vertices(context: &Arc<Context>) -> i64 {
     let body = execute_body("g.v().count().next()");
-    let answer = handle(context, marked(post("/api/execute", &body)));
+    let answer = handle(context, marked(post("/api/ui/execute", &body)));
     assert_answered(&answer, "count");
     body_json(&answer)["execution"]["results"][0]
         .as_i64()
@@ -132,7 +132,7 @@ fn temp_dir(name: &str) -> PathBuf {
 fn a_marked_execute_reads_and_cannot_write_the_other_request_writes() {
     let context = mem_context("read-mark-execute").build();
     let write = execute_body("g.add_v(\"thing\").iterate()");
-    let refused = handle(&context, marked(post("/api/execute", &write)));
+    let refused = handle(&context, marked(post("/api/ui/execute", &write)));
     assert_answered(&refused, "marked execute");
     assert!(
         text(&refused).contains("Permission denied"),
@@ -140,7 +140,7 @@ fn a_marked_execute_reads_and_cannot_write_the_other_request_writes() {
         text(&refused)
     );
     assert_eq!(vertices(&context), 6);
-    let written = handle(&context, post("/api/execute", &write));
+    let written = handle(&context, post("/api/ui/execute", &write));
     assert_answered(&written, "execute");
     assert!(body_json(&written)["error"].is_null(), "{}", text(&written));
     assert_eq!(vertices(&context), 7);
@@ -152,19 +152,19 @@ fn a_marked_saved_query_runs_under_the_reading_authorizer() {
     let defined = handle(
         &context,
         post(
-            "/api/queries/define",
+            "/api/v1/queries/define",
             br#"{"name": "add_one", "body": "fn add_one() { g.add_v(\"thing\").iterate() }"}"#,
         ),
     );
     assert_answered(&defined, "define");
     let call = br#"{"name": "add_one"}"#;
-    let refused = handle(&context, marked(post("/api/query", call)));
+    let refused = handle(&context, marked(post("/api/v1/query", call)));
     assert_answered(&refused, "marked query");
     let answer = body_json(&refused);
     assert_eq!(answer["ok"], false, "{answer}");
     assert!(answer.to_string().contains("Permission denied"), "{answer}");
     assert_eq!(vertices(&context), 6);
-    let ran = handle(&context, post("/api/query", call));
+    let ran = handle(&context, post("/api/v1/query", call));
     assert_answered(&ran, "query");
     assert_eq!(body_json(&ran)["ok"], true, "{}", text(&ran));
     assert_eq!(vertices(&context), 7);
@@ -179,17 +179,17 @@ fn commit_writes_are_refused_on_a_marked_request_only() {
     let schema = br#"{"mode": "open", "vertices": {"person": {"schema": {"type": "object"}}}}"#;
     let index = br#"{"name": "by_name", "label": "person", "key": "name"}"#;
     let routes: [(&str, &[u8]); 3] = [
-        ("/api/element/create", element.as_bytes()),
-        ("/api/schema/set", schema),
+        ("/api/ui/element/create", element.as_bytes()),
+        ("/api/v1/schema/set", schema),
         (
-            "/api/queries/define",
+            "/api/v1/queries/define",
             br#"{"name": "q", "body": "fn q() { 1 }"}"#,
         ),
     ];
     for (url, body) in routes {
         assert_refused(&handle(&context, marked(post(url, body))), url);
     }
-    let refused = handle(&context, marked(post("/api/indexes/create", index)));
+    let refused = handle(&context, marked(post("/api/v1/indexes/create", index)));
     assert_refused(&refused, "indexes/create");
     assert_eq!(vertices(&context), 6);
     for (url, body) in routes {
@@ -203,40 +203,40 @@ fn store_and_job_writes_are_refused_on_a_marked_request_only() {
     let context = mem_context("read-mark-store").build();
     let job = br#"{"name": "cp", "schedule": "0 3 1 1 *", "action": "checkpoint"}"#;
     let routes: [(&str, &[u8]); 5] = [
-        ("/api/jobs/define", job),
-        ("/api/jobs/run", br#"{"name": "cp"}"#),
-        ("/api/store/checkpoint", br#"{}"#),
-        ("/api/store/mark", br#"{"name": "m"}"#),
-        ("/api/store/compact", br#"{}"#),
+        ("/api/v1/jobs/define", job),
+        ("/api/v1/jobs/run", br#"{"name": "cp"}"#),
+        ("/api/v1/store/checkpoint", br#"{}"#),
+        ("/api/v1/store/mark", br#"{"name": "m"}"#),
+        ("/api/v1/store/compact", br#"{}"#),
     ];
     for (url, body) in routes {
         assert_refused(&handle(&context, marked(post(url, body))), url);
     }
     for url in [
-        "/api/store/rollback",
-        "/api/store/attic/restore",
-        "/api/store/attic/remove",
-        "/api/save",
-        "/api/jobs/drop",
+        "/api/v1/store/rollback",
+        "/api/v1/store/attic/restore",
+        "/api/v1/store/attic/remove",
+        "/api/v1/save",
+        "/api/v1/jobs/drop",
     ] {
         assert_refused(&handle(&context, marked(post(url, b"{}"))), url);
     }
     // Nothing was defined by the marked requests.
-    let jobs = body_json(&handle(&context, marked(get("/api/jobs"))));
+    let jobs = body_json(&handle(&context, marked(get("/api/v1/jobs"))));
     assert!(!jobs.to_string().contains("\"cp\""), "{jobs}");
     for (url, body) in routes {
         assert_answered(&handle(&context, post(url, body)), url);
     }
     // Reads of the store stay open on a marked request.
     for url in [
-        "/api/store",
-        "/api/store/summary",
-        "/api/jobs",
-        "/api/graph",
+        "/api/v1/store",
+        "/api/v1/store/summary",
+        "/api/v1/jobs",
+        "/api/v1/graph",
     ] {
         assert_answered(&handle(&context, marked(get(url))), url);
     }
-    let verify = handle(&context, marked(post("/api/store/verify", b"{}")));
+    let verify = handle(&context, marked(post("/api/v1/store/verify", b"{}")));
     assert_answered(&verify, "store/verify");
 }
 
@@ -245,17 +245,20 @@ fn fork_backup_and_view_are_refused_on_a_marked_request_only() {
     let root = temp_dir("fork");
     let store_dir = root.join("data");
     let context = context_of(open_modern(&store_dir)).build();
-    let mark = handle(&context, post("/api/store/mark", br#"{"name": "start"}"#));
+    let mark = handle(
+        &context,
+        post("/api/v1/store/mark", br#"{"name": "start"}"#),
+    );
     assert_answered(&mark, "mark");
     let fork = br#"{"target": {"mark": "start"}}"#;
     let attic_fork = br#"{"id": "a"}"#;
     let view = br#"{"target": {"mark": "start"}}"#;
     for (url, body) in [
-        ("/api/store/fork", &fork[..]),
-        ("/api/store/attic/fork", attic_fork),
-        ("/api/store/backup", b"{}"),
-        ("/api/store/view", view),
-        ("/api/store/live", b"{}"),
+        ("/api/v1/store/fork", &fork[..]),
+        ("/api/v1/store/attic/fork", attic_fork),
+        ("/api/v1/store/backup", b"{}"),
+        ("/api/v1/store/view", view),
+        ("/api/v1/store/live", b"{}"),
     ] {
         assert_refused(&handle(&context, marked(post(url, body))), url);
     }
@@ -263,21 +266,21 @@ fn fork_backup_and_view_are_refused_on_a_marked_request_only() {
     assert!(!root.join("data-backup").exists());
     assert!(body_json(&handle(&context, get("/api/info")))["view"].is_null());
 
-    let forked = handle(&context, post("/api/store/fork", fork));
+    let forked = handle(&context, post("/api/v1/store/fork", fork));
     assert_answered(&forked, "fork");
     assert!(root.join("data-fork-mark-start").is_dir());
-    let backup = handle(&context, post("/api/store/backup", b"{}"));
+    let backup = handle(&context, post("/api/v1/store/backup", b"{}"));
     assert_answered(&backup, "backup");
     assert!(root.join("data-backup").is_dir());
-    assert_answered(&handle(&context, post("/api/store/view", view)), "view");
-    assert_answered(&handle(&context, post("/api/store/live", b"{}")), "live");
+    assert_answered(&handle(&context, post("/api/v1/store/view", view)), "view");
+    assert_answered(&handle(&context, post("/api/v1/store/live", b"{}")), "live");
 
     // Downloads are reads: open on a marked request.
-    let gsnap = handle(&context, marked(get("/api/export?format=gsnap")));
+    let gsnap = handle(&context, marked(get("/api/v1/export?format=gsnap")));
     assert_answered(&gsnap, "export gsnap");
-    let snapshot = handle(&context, marked(get("/api/store/snapshot")));
+    let snapshot = handle(&context, marked(get("/api/v1/store/snapshot")));
     assert_answered(&snapshot, "store/snapshot");
-    let graphson = handle(&context, marked(get("/api/export")));
+    let graphson = handle(&context, marked(get("/api/v1/export")));
     assert_answered(&graphson, "export");
     drop(context);
     let _ = std::fs::remove_dir_all(&root);
@@ -286,16 +289,16 @@ fn fork_backup_and_view_are_refused_on_a_marked_request_only() {
 #[test]
 fn advisor_marks_are_refused_on_a_marked_request_only() {
     let context = mem_context("read-mark-advise").build();
-    let advise = handle(&context, marked(post("/api/advise", b"{}")));
+    let advise = handle(&context, marked(post("/api/v1/advise", b"{}")));
     assert_answered(&advise, "advise");
     for url in [
-        "/api/advise/dismiss",
-        "/api/advise/restore",
-        "/api/advise/apply",
+        "/api/v1/advise/dismiss",
+        "/api/v1/advise/restore",
+        "/api/v1/advise/apply",
     ] {
         assert_refused(&handle(&context, marked(post(url, br#"{"id": "x"}"#))), url);
     }
-    for url in ["/api/advise/dismiss", "/api/advise/restore"] {
+    for url in ["/api/v1/advise/dismiss", "/api/v1/advise/restore"] {
         assert_answered(&handle(&context, post(url, br#"{"id": "x"}"#)), url);
     }
 }
@@ -303,7 +306,7 @@ fn advisor_marks_are_refused_on_a_marked_request_only() {
 #[test]
 fn info_and_changes_answer_read_only_per_request() {
     let context = mem_context("read-mark-info").build();
-    for url in ["/api/info", "/api/changes"] {
+    for url in ["/api/info", "/api/v1/changes"] {
         assert_eq!(
             body_json(&handle(&context, marked(get(url))))["readOnly"],
             true
@@ -344,14 +347,20 @@ fn a_request_filter_marks_requests_read_only() {
     let info = handle(&context, as_user(get("/api/info"), "writer"));
     assert_eq!(body_json(&info)["readOnly"], false);
     let body: &'static [u8] = br#"{"name": "x"}"#;
-    let refused = handle(&context, as_user(post("/api/store/mark", body), "reader"));
+    let refused = handle(
+        &context,
+        as_user(post("/api/v1/store/mark", body), "reader"),
+    );
     assert_refused(&refused, "reader mark");
-    let answered = handle(&context, as_user(post("/api/store/mark", body), "writer"));
+    let answered = handle(
+        &context,
+        as_user(post("/api/v1/store/mark", body), "writer"),
+    );
     assert_answered(&answered, "writer mark");
     // A wrong method stays a 405, an unknown endpoint a 404, on a marked request too.
-    let wrong = handle(&context, as_user(get("/api/store/checkpoint"), "reader"));
+    let wrong = handle(&context, as_user(get("/api/v1/store/checkpoint"), "reader"));
     assert_eq!(wrong.status(), 405, "{}", text(&wrong));
-    let unknown = handle(&context, as_user(post("/api/nothing", b"{}"), "reader"));
+    let unknown = handle(&context, as_user(post("/api/v1/nothing", b"{}"), "reader"));
     assert_eq!(unknown.status(), 404, "{}", text(&unknown));
 }
 
@@ -455,7 +464,7 @@ mod mcp {
         assert_eq!(marked_status["mcp"]["readOnly"], true, "{marked_status}");
         let status = body_json(&handle(&context, get("/api/info")));
         assert_eq!(status["mcp"]["readOnly"], false, "{status}");
-        let stats = body_json(&handle(&context, marked(get("/api/mcp/stats"))));
+        let stats = body_json(&handle(&context, marked(get("/api/v1/mcp/stats"))));
         assert_eq!(stats["readOnly"], true, "{stats}");
 
         // The unmarked request on the same session writes.

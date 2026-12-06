@@ -481,10 +481,10 @@ OPTIONS:
                            compatible servers: Azure, OpenRouter, Groq, Ollama, LM Studio,
                            vLLM through base_url). The key is read from the environment
                            variable api_key_env names and stays in this process.
-        --admin-runs       With --server: EXPERIMENTAL run administration. GET /api/admin/runs
+        --admin-runs       With --server: EXPERIMENTAL run administration. GET /api/v1/admin/runs
                            lists every queued or running query of every client (pages, MCP
                            agents, the AI Chat) with the beginning of its text, and POST
-                           /api/admin/runs/cancel {"id": N} kills one; the playground shows a
+                           /api/v1/admin/runs/cancel {"id": N} kills one; the playground shows a
                            "Runs" button. Off by default: query texts are other users' data.
         --admin-runs-token <SECRET>
                            With --admin-runs: every admin request must send the header
@@ -1461,7 +1461,7 @@ pub struct Cli {
     pub mcp_token: Option<String>,
     /// `--mcp-query-tools`: the MCP endpoint also lists every saved query as a tool.
     pub mcp_query_tools: bool,
-    /// `--admin-runs`: the dev server answers the run administration (`/api/admin/runs`).
+    /// `--admin-runs`: the dev server answers the run administration (`/api/v1/admin/runs`).
     pub admin_runs: bool,
     /// `--admin-runs-token`: the token every run administration request must carry.
     pub admin_runs_token: Option<String>,

@@ -94,11 +94,11 @@ only are reported by `verify` but do not freeze the store (they are history move
 store's own).
 
 ```text
-$ curl -s -X POST localhost:8080/api/store/backup -d '{}'
+$ curl -s -X POST localhost:8080/api/v1/store/backup -d '{}'
 {"error": "Error: The backup stopped: the store data is damaged: wal/...: record of commit 7: checksum mismatch; ..."}
 $ curl -s localhost:8080/api/info | jq .damageFound
 {"text": "DAMAGE found on disk by backup at 2026-10-09T08:12:03Z (1 problem(s); ...): the store is READ-ONLY now (damage policy maintenance). ...", "frozen": true, "foundBy": "backup", "policy": "maintenance", "problems": 1}
-$ curl -s -X POST localhost:8080/api/store/backup -d '{"dir": "saved", "from_memory": true}' | jq .backup.fromMemory
+$ curl -s -X POST localhost:8080/api/v1/store/backup -d '{"dir": "saved", "from_memory": true}' | jq .backup.fromMemory
 true
 ```
 

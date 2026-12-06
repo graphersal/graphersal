@@ -1,8 +1,8 @@
 //! Compression rules in the session (`book/src/users_guide/compressed_properties.md`; book page "Compressed
 //! Properties"): the operations behind the playground's Catalog ▸ Compression manager, the dev
-//! server's `/api/compression*` endpoints and its MCP tools `list_compressions`,
+//! server's `/api/v1/compression*` endpoints and its MCP tools `list_compressions`,
 //! `define_compression`, `drop_compression`, `recompress`; `drop_compressions` (several rules in
-//! one commit) serves the manager and `POST /api/compression/drop-many`.
+//! one commit) serves the manager and `POST /api/v1/compression/drop-many`.
 //!
 //! Every operation works on the catalog of the graph the session serves (a Store's graph too:
 //! a change is a commit like any other, journaled and recorded in the dev server's change

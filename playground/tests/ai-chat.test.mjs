@@ -592,11 +592,11 @@ test('the HTTP engine: ai info, the conversation endpoints and the status of a r
   await engine.aiStop('abc');
   await engine.aiDelete('abc');
   assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), [
-    'POST /api/ai/conversations',
-    'POST /api/ai/conversations/abc/messages',
-    'GET /api/ai/conversations/abc/events?after=7',
-    'POST /api/ai/conversations/abc/stop',
-    'DELETE /api/ai/conversations/abc',
+    'POST /api/ui/ai/conversations',
+    'POST /api/ui/ai/conversations/abc/messages',
+    'GET /api/ui/ai/conversations/abc/events?after=7',
+    'POST /api/ui/ai/conversations/abc/stop',
+    'DELETE /api/ui/ai/conversations/abc',
   ]);
   assert.deepEqual(JSON.parse(calls[1].body), { text: 'hello "x"' });
   assert.ok(calls.every((c) => c.client === 'tab-1'), 'every request names this page');

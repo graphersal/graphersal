@@ -173,12 +173,12 @@ impl<'a> Request<'a> {
     /// router or [`crate::RequestFilter`] sets it, e.g. for a user with read access only; the
     /// core never authenticates anyone. The mark is one-way: nothing clears it.
     ///
-    /// On a marked request the core runs `POST /api/execute` and `POST /api/query` under the
+    /// On a marked request the core runs `POST /api/ui/execute` and `POST /api/v1/query` under the
     /// reading authorizer (a write fails with `PermissionDenied` and changes nothing), refuses
     /// every other route that writes with `409` [`crate::READ_ONLY_HEADLINE`] and
     /// [`crate::READ_ONLY_REQUEST_HELP`] (the store's fork, backup and view included; exports
     /// and downloads stay open), serves `/mcp` under the context's MCP profile made read-only,
-    /// and answers `readOnly: true` in `GET /api/info` and `GET /api/changes` (and in their
+    /// and answers `readOnly: true` in `GET /api/info` and `GET /api/v1/changes` (and in their
     /// `mcp` status). The host's extra routes ([`crate::Hooks::route`]) read the mark here and
     /// decide themselves.
     pub fn mark_read_only(&mut self) {

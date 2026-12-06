@@ -208,7 +208,7 @@ test('source suggestions are the sources and their dotted prefixes', () => {
   assert.deepEqual(sourceChoices(view), ['auth', 'store', 'store.backup']);
 });
 
-test('the dev server engine asks GET /api/journal with the request keys as parameters', async () => {
+test('the dev server engine asks GET /api/v1/journal with the request keys as parameters', async () => {
   const calls = [];
   const page = { records: [record(1)], next_after: 1, next_before: 1, truncated: false, more: false, notes: [] };
   const fetch = async (url, init = {}) => {
@@ -222,7 +222,7 @@ test('the dev server engine asks GET /api/journal with the request keys as param
   const engine = await HttpEngine.detect({ base: 'http://127.0.0.1:8080/', fetch });
   const answer = await engine.journal({ newest_first: true, before: 40, level: 'warn', source: '', limit: 300 });
   assert.deepEqual(answer, page);
-  const call = calls.find((c) => c.path === '/api/journal');
+  const call = calls.find((c) => c.path === '/api/v1/journal');
   assert.equal(call.method, 'GET');
   assert.equal(call.search.get('newest_first'), 'true');
   assert.equal(call.search.get('before'), '40');

@@ -1,10 +1,10 @@
-//! `/api/layout*`: the engine's force layout of a drawing (`graphersal_session::layout`) over
-//! HTTP, in slices like the WebAssembly worker runs it: `POST /api/layout` starts a job and runs
-//! its first slice, `POST /api/layout/step` runs the next, `POST /api/layout/cancel` ends it
+//! `/api/ui/layout*`: the engine's force layout of a drawing (`graphersal_session::layout`) over
+//! HTTP, in slices like the WebAssembly worker runs it: `POST /api/ui/layout` starts a job and runs
+//! its first slice, `POST /api/ui/layout/step` runs the next, `POST /api/ui/layout/cancel` ends it
 //! keeping the positions reached so far. Every answer is the job's status; one that is no longer
 //! running carries `positions` (`x, y` per vertex, rounded to 0.01). Each slice is one session
 //! job of at most `budgetMs` (default [`DEFAULT_BUDGET_MS`]), so other requests (an inspector
-//! click) wait at most that long, and `POST /api/cancel` (Stop) ends a running slice as
+//! click) wait at most that long, and `POST /api/v1/cancel` (Stop) ends a running slice as
 //! `cancelled`.
 
 use graphersal::exec::CancelToken;
@@ -66,7 +66,7 @@ pub(super) fn route(
     let body = request.json_body()?;
     let budget_ms = budget(&body);
     // A slice is a run of the page with a token of its own: the page's Stop (`POST
-    // /api/cancel` without a `runId`) ends it, also while it waits for the session.
+    // /api/v1/cancel` without a `runId`) ends it, also while it waits for the session.
     let slice = |job: SliceJob| {
         let cancel = CancelToken::new();
         let _run = context.register_run(None, cancel.clone(), RunKind::Layout, None)?;

@@ -62,7 +62,7 @@ test('info().dev follows the host\'s dev field; an info without protocol is no e
 
 test('execute posts the script and options as JSON and returns the server response', async () => {
   const response = { ok: true, terminal: 'execute', execution: { results: [1], error: null, profile: null }, graph: { vertexCount: 6 } };
-  const { fetch, calls } = fakeFetch({ 'POST /api/execute': [200, response] });
+  const { fetch, calls } = fakeFetch({ 'POST /api/ui/execute': [200, response] });
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   const res = await engine.execute('g.v().count()', { profile: true });
   assert.deepEqual(res, response);
@@ -74,26 +74,26 @@ test('execute posts the script and options as JSON and returns the server respon
 test('statistics is one GET; setSchema passes the mode as a query parameter', async () => {
   const stats = { statistics: { vertex_count: 6 }, memory: null, limits: { presets: { options: {} }, defaults: {} } };
   const info = { name: 'g', schemaMode: 'closed' };
-  const { fetch, calls } = fakeFetch({ 'GET /api/statistics': [200, stats], 'POST /api/schema/set': [200, info] });
+  const { fetch, calls } = fakeFetch({ 'GET /api/v1/statistics': [200, stats], 'POST /api/v1/schema/set': [200, info] });
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   assert.deepEqual(await engine.statistics(), stats);
   assert.deepEqual(await engine.setSchema({ mode: 'none' }, 'closed'), info);
-  assert.equal(calls[1].path, '/api/schema/set?mode=closed');
+  assert.equal(calls[1].path, '/api/v1/schema/set?mode=closed');
   assert.equal(calls[1].init.body, '{"mode":"none"}');
   await engine.setSchema('{}');
-  assert.equal(calls[2].path, '/api/schema/set');
+  assert.equal(calls[2].path, '/api/v1/schema/set');
 });
 
 test('stop cancels on the server and flags the cancelled run as stopped', async () => {
   let release;
   const pending = new Promise((r) => { release = r; });
   const { fetch, calls } = fakeFetch({
-    'POST /api/execute': [200, { ok: false, terminal: 'execute', execution: { results: [], error: { message: 'cancelled' }, profile: null } }],
-    'POST /api/cancel': [200, { cancelled: true }],
+    'POST /api/ui/execute': [200, { ok: false, terminal: 'execute', execution: { results: [], error: { message: 'cancelled' }, profile: null } }],
+    'POST /api/v1/cancel': [200, { cancelled: true }],
   });
   // The execute answer arrives only after the cancel.
   const slowFetch = async (url, init) => {
-    if (String(url).endsWith('/api/execute')) await pending;
+    if (String(url).endsWith('/api/ui/execute')) await pending;
     return fetch(url, init);
   };
   const engine = new HttpEngine(INFO, { base: BASE, fetch: slowFetch });
@@ -103,14 +103,14 @@ test('stop cancels on the server and flags the cancelled run as stopped', async 
   release();
   const res = await running;
   assert.equal(res.stopped, true);
-  assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ['POST /api/cancel', 'POST /api/execute']);
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ['POST /api/v1/cancel', 'POST /api/ui/execute']);
   // Both name the run: the server cancels exactly it.
   assert.deepEqual(JSON.parse(calls[0].init.body), { runId: 7 });
   assert.deepEqual(JSON.parse(calls[1].init.body), { script: 'loop {}', options: {}, runId: 7 });
 });
 
 test('stop without a run id cancels every run of the page (no body)', async () => {
-  const { fetch, calls } = fakeFetch({ 'POST /api/cancel': [200, { cancelled: false }] });
+  const { fetch, calls } = fakeFetch({ 'POST /api/v1/cancel': [200, { cancelled: false }] });
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   assert.deepEqual(await engine.stop(), { restored: null, cancelled: false });
   assert.equal(calls[0].init.body, '');
@@ -119,22 +119,22 @@ test('stop without a run id cancels every run of the page (no body)', async () =
 test('the schema methods, views and saving map to their endpoints', async () => {
   const schema = { mode: 'open', vertices: {} };
   const { fetch, calls } = fakeFetch({
-    'GET /api/schema/stored': [200, 'null'],
-    'GET /api/schema/infer': [200, schema],
-    'POST /api/schema/set': [200, { vertexCount: 6, schemaMode: 'open' }],
-    'POST /api/schema/patch': [200, schema],
-    'POST /api/schema/validate': [200, { violations: {}, diff: [], compatible: true }],
-    'POST /api/schema/validate-patch': [200, { violations: {}, diff: [], compatible: true }],
-    'POST /api/schema/diff': [200, { changes: [], compatible: true }],
-    'GET /api/schema': [200, { mode: 'open', source: 'stored' }],
-    'GET /api/graph': [200, { vertexCount: 6, schemaMode: 'open' }],
-    'GET /api/graph-view': [200, { vertexIds: ['1'], vertexLabel: [0], vertexName: [null], edgeIds: ['0'], edgeSource: [0], edgeTarget: [0], edgeLabel: [1], labels: ['a', 'b'] }],
-    'GET /api/element': (init, u) => [200, { kind: u.searchParams.get('kind'), id: u.searchParams.get('id'), properties: { name: 'marko' } }],
-    'GET /api/completions': [200, []],
-    'GET /api/token-values': [200, { Order: ['asc', 'desc', 'shuffle'] }],
-    'GET /api/memory': [200, { total_bytes: 1 }],
-    'GET /api/export': (init, u) => [200, { text: u.searchParams.get('format'), schema: null, warnings: [] }],
-    'POST /api/save': [200, { path: '/tmp/g.json', format: 'graphson', bytes: 10, warnings: [] }],
+    'GET /api/v1/schema/stored': [200, 'null'],
+    'GET /api/v1/schema/infer': [200, schema],
+    'POST /api/v1/schema/set': [200, { vertexCount: 6, schemaMode: 'open' }],
+    'POST /api/v1/schema/patch': [200, schema],
+    'POST /api/v1/schema/validate': [200, { violations: {}, diff: [], compatible: true }],
+    'POST /api/v1/schema/validate-patch': [200, { violations: {}, diff: [], compatible: true }],
+    'POST /api/v1/schema/diff': [200, { changes: [], compatible: true }],
+    'GET /api/ui/schema': [200, { mode: 'open', source: 'stored' }],
+    'GET /api/v1/graph': [200, { vertexCount: 6, schemaMode: 'open' }],
+    'GET /api/ui/graph-view': [200, { vertexIds: ['1'], vertexLabel: [0], vertexName: [null], edgeIds: ['0'], edgeSource: [0], edgeTarget: [0], edgeLabel: [1], labels: ['a', 'b'] }],
+    'GET /api/ui/element': (init, u) => [200, { kind: u.searchParams.get('kind'), id: u.searchParams.get('id'), properties: { name: 'marko' } }],
+    'GET /api/ui/completions': [200, []],
+    'GET /api/ui/token-values': [200, { Order: ['asc', 'desc', 'shuffle'] }],
+    'GET /api/v1/memory': [200, { total_bytes: 1 }],
+    'GET /api/v1/export': (init, u) => [200, { text: u.searchParams.get('format'), schema: null, warnings: [] }],
+    'POST /api/v1/save': [200, { path: '/tmp/g.json', format: 'graphson', bytes: 10, warnings: [] }],
   });
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   assert.equal(await engine.getSchema(), null);
@@ -155,16 +155,16 @@ test('the schema methods, views and saving map to their endpoints', async () => 
   assert.deepEqual(await engine.saveGraph('graphml'), { text: 'graphml', schema: null, warnings: [], format: 'graphml' });
   assert.equal((await engine.saveGraph()).format, 'graphson');
   assert.equal((await engine.saveToSource()).path, '/tmp/g.json');
-  const sent = calls.find((c) => c.path === '/api/schema/set');
+  const sent = calls.find((c) => c.path === '/api/v1/schema/set');
   assert.deepEqual(JSON.parse(sent.init.body), schema);
-  assert.ok(calls.some((c) => c.path === '/api/graph-view?maxNodes=3&maxEdges=4'));
-  assert.ok(calls.some((c) => c.path === '/api/element?kind=vertex&id=1'));
+  assert.ok(calls.some((c) => c.path === '/api/ui/graph-view?maxNodes=3&maxEdges=4'));
+  assert.ok(calls.some((c) => c.path === '/api/ui/element?kind=vertex&id=1'));
   // patchSchema refreshes the graph info (schema mode).
-  assert.ok(calls.some((c) => c.path === '/api/graph'));
+  assert.ok(calls.some((c) => c.path === '/api/v1/graph'));
 });
 
 test('server errors reject with the server message; the graph cannot be replaced', async () => {
-  const { fetch } = fakeFetch({ 'POST /api/schema/set': [422, { error: 'Error: Invalid schema at /mode' }] });
+  const { fetch } = fakeFetch({ 'POST /api/v1/schema/set': [422, { error: 'Error: Invalid schema at /mode' }] });
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   await assert.rejects(engine.setSchema({ mode: 'bogus' }), /Invalid schema at \/mode/);
   await assert.rejects(engine.loadGraph({ kind: 'modern' }), /--graph/);
@@ -196,14 +196,14 @@ test('a Store directory: store info, checkpoint, mark, snapshot downloads', asyn
   const store = { dir: '/tmp/data', commitSeq: 4, snapshots: [{ commitSeq: 2, name: 'm' }], marks: [] };
   const gsnap = new Uint8Array([71, 82, 83, 76]);
   const routes = {
-    'GET /api/store': [200, { store }],
-    'POST /api/store/checkpoint': (init) => [200, { snapshot: { commitSeq: 4, name: JSON.parse(init.body).name } }],
-    'POST /api/store/mark': (init) => [200, { mark: { name: JSON.parse(init.body).name, commitSeq: 4 } }],
+    'GET /api/v1/store': [200, { store }],
+    'POST /api/v1/store/checkpoint': (init) => [200, { snapshot: { commitSeq: 4, name: JSON.parse(init.body).name } }],
+    'POST /api/v1/store/mark': (init) => [200, { mark: { name: JSON.parse(init.body).name, commitSeq: 4 } }],
   };
   const { fetch: jsonFetch, calls } = fakeFetch(routes);
   const fetch = async (url, init = {}) => {
     const u = new URL(url);
-    if (u.pathname === '/api/export' && u.searchParams.get('format') === 'gsnap') {
+    if (u.pathname === '/api/v1/export' && u.searchParams.get('format') === 'gsnap') {
       return { ok: true, status: 200, arrayBuffer: async () => gsnap.buffer };
     }
     return jsonFetch(url, init);
@@ -214,12 +214,12 @@ test('a Store directory: store info, checkpoint, mark, snapshot downloads', asyn
   assert.deepEqual(await engine.checkpoint('nightly'), { commitSeq: 4, name: 'nightly' });
   assert.deepEqual(await engine.mark('m2'), { name: 'm2', commitSeq: 4 });
   assert.equal(calls[1].init.headers['Content-Type'], 'application/json');
-  assert.equal(engine.snapshotUrl(2), `${BASE}api/store/snapshot?commit=2`);
+  assert.equal(engine.snapshotUrl(2), `${BASE}api/v1/store/snapshot?commit=2`);
   const saved = await engine.saveGraph('snapshot');
   assert.equal(saved.format, 'snapshot');
   assert.deepEqual([...saved.bytes], [...gsnap]);
   // Without a store the server answers null.
-  const plain = new HttpEngine(INFO, { base: BASE, fetch: fakeFetch({ 'GET /api/store': [200, { store: null }] }).fetch });
+  const plain = new HttpEngine(INFO, { base: BASE, fetch: fakeFetch({ 'GET /api/v1/store': [200, { store: null }] }).fetch });
   assert.equal(await plain.storeInfo(), null);
   assert.equal((await plain.info()).maintenance, null);
 });
@@ -245,17 +245,17 @@ test('time travel on a Store: view, back to live, fork, rollback and the attic',
   const view = { commitSeq: 2, label: 'Read-only view of commit 2', timeText: '2026-10-08T02:43:00Z' };
   const body = (init) => JSON.parse(init.body);
   const { fetch, calls } = fakeFetch({
-    'POST /api/store/view': (init) => [200, { view: { ...view, target: body(init).target }, graph: { name: view.label, vertexCount: 2 } }],
-    'POST /api/store/live': [200, { view: null, graph: { name: '/tmp/data', vertexCount: 5 } }],
-    'POST /api/store/fork': (init) => [200, { fork: { dir: body(init).dir || '/tmp/data-fork-commit-2', commitSeq: 2, open: 'graphersal --graph /tmp/data-fork-commit-2 --server --port 0' } }],
-    'POST /api/store/rollback': (init) => [200, { rollback: { target: 2, previousCommitSeq: 5, attic: body(init).delete ? null : 'a1' }, graph: { vertexCount: 2 }, store: { commitSeq: 2 } }],
-    'GET /api/store/attic/changes': (init, u) => [200, { id: u.searchParams.get('id'), commitCount: 3, commits: [] }],
-    'POST /api/store/verify': [200, { verify: { ok: true, problems: [], notes: [] } }],
-    'GET /api/store/compaction': [200, { compaction: { recommended: false, reason: 'small' } }],
-    'POST /api/store/compact': [200, { compact: { bytesFreed: 10 }, compaction: { recommended: false } }],
-    'POST /api/store/attic/restore': [200, { restored: { commitSeq: 5 }, graph: { vertexCount: 5 }, store: { commitSeq: 5 } }],
-    'POST /api/store/attic/fork': (init) => [200, { fork: { dir: '/tmp/x', commitSeq: 5, id: body(init).id } }],
-    'POST /api/store/attic/remove': (init) => [200, { removed: body(init).id }],
+    'POST /api/v1/store/view': (init) => [200, { view: { ...view, target: body(init).target }, graph: { name: view.label, vertexCount: 2 } }],
+    'POST /api/v1/store/live': [200, { view: null, graph: { name: '/tmp/data', vertexCount: 5 } }],
+    'POST /api/v1/store/fork': (init) => [200, { fork: { dir: body(init).dir || '/tmp/data-fork-commit-2', commitSeq: 2, open: 'graphersal --graph /tmp/data-fork-commit-2 --server --port 0' } }],
+    'POST /api/v1/store/rollback': (init) => [200, { rollback: { target: 2, previousCommitSeq: 5, attic: body(init).delete ? null : 'a1' }, graph: { vertexCount: 2 }, store: { commitSeq: 2 } }],
+    'GET /api/v1/store/attic/changes': (init, u) => [200, { id: u.searchParams.get('id'), commitCount: 3, commits: [] }],
+    'POST /api/v1/store/verify': [200, { verify: { ok: true, problems: [], notes: [] } }],
+    'GET /api/v1/store/compaction': [200, { compaction: { recommended: false, reason: 'small' } }],
+    'POST /api/v1/store/compact': [200, { compact: { bytesFreed: 10 }, compaction: { recommended: false } }],
+    'POST /api/v1/store/attic/restore': [200, { restored: { commitSeq: 5 }, graph: { vertexCount: 5 }, store: { commitSeq: 5 } }],
+    'POST /api/v1/store/attic/fork': (init) => [200, { fork: { dir: '/tmp/x', commitSeq: 5, id: body(init).id } }],
+    'POST /api/v1/store/attic/remove': (init) => [200, { removed: body(init).id }],
   });
   const engine = new HttpEngine({ ...INFO, store: '/tmp/data', view: null }, { base: BASE, fetch });
   assert.equal((await engine.info()).view, null);
@@ -285,16 +285,16 @@ test('time travel on a Store: view, back to live, fork, rollback and the attic',
 
   const changes = await engine.atticChanges('2026 a/b');
   assert.equal(changes.id, '2026 a/b');
-  assert.equal(calls.at(-1).path, '/api/store/attic/changes?id=2026%20a%2Fb&offset=0&limit=100');
+  assert.equal(calls.at(-1).path, '/api/v1/store/attic/changes?id=2026%20a%2Fb&offset=0&limit=100');
   await engine.atticChanges('a1', 100, 50);
-  assert.equal(calls.at(-1).path, '/api/store/attic/changes?id=a1&offset=100&limit=50');
+  assert.equal(calls.at(-1).path, '/api/v1/store/attic/changes?id=a1&offset=100&limit=50');
   assert.equal((await engine.verifyStore()).verify.ok, true);
-  assert.equal(calls.at(-1).path, '/api/store/verify');
+  assert.equal(calls.at(-1).path, '/api/v1/store/verify');
   assert.equal((await engine.compactionAdvice()).compaction.recommended, false);
-  assert.equal(calls.at(-1).path, '/api/store/compaction');
+  assert.equal(calls.at(-1).path, '/api/v1/store/compaction');
   assert.equal(calls.at(-1).method, 'GET');
   assert.equal((await engine.compactStore()).compact.bytesFreed, 10);
-  assert.equal(calls.at(-1).path, '/api/store/compact');
+  assert.equal(calls.at(-1).path, '/api/v1/store/compact');
   assert.equal(body(calls.at(-1).init).dropMarks, false);
   await engine.compactStore({ dropMarks: true });
   assert.equal(body(calls.at(-1).init).dropMarks, true);
@@ -309,86 +309,86 @@ test('time travel on a Store: view, back to live, fork, rollback and the attic',
 
 test('time-travel errors reject with the server message', async () => {
   const { fetch } = fakeFetch({
-    'POST /api/store/fork': [409, { error: "'/tmp/b' exists already: a fork needs a new directory" }],
-    'POST /api/store/attic/restore': [422, { error: 'Error: cannot restore the attic entry: the store has new commits since the rollback' }],
+    'POST /api/v1/store/fork': [409, { error: "'/tmp/b' exists already: a fork needs a new directory" }],
+    'POST /api/v1/store/attic/restore': [422, { error: 'Error: cannot restore the attic entry: the store has new commits since the rollback' }],
   });
   const engine = new HttpEngine({ ...INFO, store: '/tmp/data' }, { base: BASE, fetch });
   await assert.rejects(engine.fork({ commit: 1 }, '/tmp/b'), /exists already/);
   await assert.rejects(engine.atticRestore('a1'), /new commits/);
 });
 
-test('saved queries map to /api/queries*', async () => {
+test('saved queries map to /api/v1/queries*', async () => {
   const entry = { name: 'q', folder: 'a/b', params: [], status: 'ok' };
   const { fetch, calls } = fakeFetch({
-    'GET /api/queries': [200, [entry]],
-    'GET /api/queries/get': [200, entry],
-    'POST /api/queries/define': [200, { ok: false, errors: [{ field: 'name', message: 'bad' }] }],
-    'POST /api/queries/drop': [200, { dropped: true }],
-    'POST /api/queries/move': [200, entry],
-    'POST /api/queries/call-text': [200, { text: 'g.query("q", #{n: 1})' }],
-    'GET /api/catalog/export': [200, '{"definitions":[]}\n'],
-    'POST /api/catalog/load': [200, { loaded: 1, graph: { savedQueries: 1 } }],
+    'GET /api/v1/queries': [200, [entry]],
+    'GET /api/v1/queries/get': [200, entry],
+    'POST /api/v1/queries/define': [200, { ok: false, errors: [{ field: 'name', message: 'bad' }] }],
+    'POST /api/v1/queries/drop': [200, { dropped: true }],
+    'POST /api/v1/queries/move': [200, entry],
+    'POST /api/ui/queries/call-text': [200, { text: 'g.query("q", #{n: 1})' }],
+    'GET /api/v1/catalog/export': [200, '{"definitions":[]}\n'],
+    'POST /api/v1/catalog/load': [200, { loaded: 1, graph: { savedQueries: 1 } }],
   });
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   assert.deepEqual(await engine.listQueries('a/b'), [entry]);
-  assert.ok(calls.some((c) => c.path === '/api/queries?folder=a%2Fb'));
+  assert.ok(calls.some((c) => c.path === '/api/v1/queries?folder=a%2Fb'));
   assert.equal((await engine.getQuery('q')).name, 'q');
   assert.equal((await engine.defineQuery({ name: '1' })).errors[0].field, 'name');
   assert.equal((await engine.dropQuery('q')).dropped, true);
   assert.equal((await engine.moveQuery('q', 'a/b')).folder, 'a/b');
   assert.equal(await engine.queryCallText('q', { n: 1 }), 'g.query("q", #{n: 1})');
-  assert.deepEqual(JSON.parse(calls.find((c) => c.path === '/api/queries/call-text').init.body), { name: 'q', args: { n: 1 } });
+  assert.deepEqual(JSON.parse(calls.find((c) => c.path === '/api/ui/queries/call-text').init.body), { name: 'q', args: { n: 1 } });
   assert.equal(await engine.saveCatalog(), '{"definitions":[]}\n');
   const file = { name: 'q.json', text: async () => '{"definitions":[]}' };
   assert.equal((await engine.loadCatalog(file)).loaded, 1);
   await assert.rejects(engine.loadCatalog({ name: 'q.txt', text: async () => '' }), /JSON/);
 });
 
-test('compression rules map to /api/compression*', async () => {
+test('compression rules map to /api/v1/compression*', async () => {
   const rule = { name: 'cv', element: 'vertex', label: 'customer', path: '$.cv', minBytes: 256, dictionary: true, stats: {} };
   const { fetch, calls } = fakeFetch({
-    'GET /api/compression': [200, [rule]],
-    'POST /api/compression/define': [200, { ok: true, rule }],
-    'POST /api/compression/drop': [200, { dropped: true }],
-    'POST /api/compression/recompress': [200, rule],
+    'GET /api/v1/compression': [200, [rule]],
+    'POST /api/v1/compression/define': [200, { ok: true, rule }],
+    'POST /api/v1/compression/drop': [200, { dropped: true }],
+    'POST /api/v1/compression/recompress': [200, rule],
   });
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   assert.deepEqual(await engine.listCompressions(), [rule]);
   assert.equal((await engine.defineCompression({ name: 'cv', label: 'customer', path: 'cv' })).ok, true);
-  assert.deepEqual(JSON.parse(calls.find((c) => c.path === '/api/compression/define').init.body).path, 'cv');
+  assert.deepEqual(JSON.parse(calls.find((c) => c.path === '/api/v1/compression/define').init.body).path, 'cv');
   assert.equal((await engine.dropCompression('cv')).dropped, true);
-  assert.deepEqual(JSON.parse(calls.find((c) => c.path === '/api/compression/drop').init.body), { name: 'cv' });
+  assert.deepEqual(JSON.parse(calls.find((c) => c.path === '/api/v1/compression/drop').init.body), { name: 'cv' });
   assert.equal((await engine.recompress('cv')).name, 'cv');
 });
 
-test('a compression estimate maps to POST /api/compression/estimate', async () => {
+test('a compression estimate maps to POST /api/v1/compression/estimate', async () => {
   const answer = { ok: true, estimate: { valuesFound: 4, candidates: [], best: null, graphChanged: false } };
-  const { fetch, calls } = fakeFetch({ 'POST /api/compression/estimate': [200, answer] });
+  const { fetch, calls } = fakeFetch({ 'POST /api/v1/compression/estimate': [200, answer] });
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   const spec = { element: 'vertex', label: 'person', path: 'name' };
   assert.deepEqual(await engine.estimateCompression(spec), answer);
-  assert.deepEqual(JSON.parse(calls.find((c) => c.path === '/api/compression/estimate').init.body), spec);
+  assert.deepEqual(JSON.parse(calls.find((c) => c.path === '/api/v1/compression/estimate').init.body), spec);
 });
 
 test('the snapshot download URL leaves the models out on request', async () => {
   const { HttpEngine } = await import('../js/engine/http-engine.js');
   const engine = new HttpEngine({ store: '/tmp/data' }, { base: 'http://127.0.0.1:1/', fetch: async () => { throw new Error('no fetch'); } });
-  assert.equal(engine.snapshotUrl(2), 'http://127.0.0.1:1/api/store/snapshot?commit=2');
-  assert.equal(engine.snapshotUrl(2, false), 'http://127.0.0.1:1/api/store/snapshot?commit=2&models=without');
+  assert.equal(engine.snapshotUrl(2), 'http://127.0.0.1:1/api/v1/store/snapshot?commit=2');
+  assert.equal(engine.snapshotUrl(2, false), 'http://127.0.0.1:1/api/v1/store/snapshot?commit=2&models=without');
 });
 
 test('the Store menu loads in two calls: the summary at once, the sizes and the advice after', async () => {
   const store = { dir: '/tmp/data', commitSeq: 4, compaction: null, storeBytes: null, detailsPending: true };
   const details = { commitSeq: 4, compaction: { recommended: false }, storeBytes: 10, storeBytesText: '10 B' };
   const { fetch, calls } = fakeFetch({
-    'GET /api/store/summary': [200, { store }],
-    'GET /api/store/details': [200, { details }],
+    'GET /api/v1/store/summary': [200, { store }],
+    'GET /api/v1/store/details': [200, { details }],
   });
   const engine = new HttpEngine({ ...INFO, store: '/tmp/data' }, { base: BASE, fetch });
   assert.deepEqual(await engine.storeSummary(), store);
   assert.deepEqual(await engine.storeDetails(), details);
-  assert.deepEqual(calls.map((c) => c.path), ['/api/store/summary', '/api/store/details']);
-  const plain = new HttpEngine(INFO, { base: BASE, fetch: fakeFetch({ 'GET /api/store/summary': [200, { store: null }] }).fetch });
+  assert.deepEqual(calls.map((c) => c.path), ['/api/v1/store/summary', '/api/v1/store/details']);
+  const plain = new HttpEngine(INFO, { base: BASE, fetch: fakeFetch({ 'GET /api/v1/store/summary': [200, { store: null }] }).fetch });
   assert.equal(await plain.storeSummary(), null);
 });
 
@@ -399,7 +399,7 @@ test('the current state downloads with the models unless they are left out', asy
   const engine = new HttpEngine(INFO, { base: BASE, fetch });
   assert.equal((await engine.saveGraph('snapshot')).withoutModels, false);
   assert.equal((await engine.saveGraph('snapshot', { withModels: false })).withoutModels, true);
-  assert.deepEqual(urls, [`${BASE}api/export?format=gsnap`, `${BASE}api/export?format=gsnap&models=without`]);
+  assert.deepEqual(urls, [`${BASE}api/v1/export?format=gsnap`, `${BASE}api/v1/export?format=gsnap&models=without`]);
 });
 
 test('info() passes the UI profile and the read-only flag on', async () => {
@@ -414,10 +414,10 @@ test('info() passes the UI profile and the read-only flag on', async () => {
   }
 });
 
-test('runSavedQuery posts {name, params} to /api/query; a refusal rejects with the server text', async () => {
+test('runSavedQuery posts {name, params} to /api/v1/query; a refusal rejects with the server text', async () => {
   const answer = { ok: true, results: [{ name: 'marko' }], mutated: false, changes: { data: false, schema: false, definitions: false } };
   const { fetch, calls } = fakeFetch({
-    'POST /api/query': (init) => {
+    'POST /api/v1/query': (init) => {
       const body = JSON.parse(init.body);
       if (body.name === 'hidden') return [403, { error: 'the saved query "hidden" is not offered by this server' }];
       return [200, answer];
@@ -425,7 +425,7 @@ test('runSavedQuery posts {name, params} to /api/query; a refusal rejects with t
   });
   const engine = new HttpEngine({ ...INFO, apiMode: 'allow-list' }, { base: BASE, fetch });
   assert.deepEqual(await engine.runSavedQuery('people', { min_age: 30, project: 'p' }), answer);
-  const call = calls.find((c) => c.path === '/api/query');
+  const call = calls.find((c) => c.path === '/api/v1/query');
   assert.equal(call.method, 'POST');
   assert.equal(call.init.headers['Content-Type'], 'application/json');
   assert.deepEqual(JSON.parse(call.init.body), { name: 'people', params: { min_age: 30, project: 'p' } });
@@ -472,14 +472,14 @@ test('host headers: read once from window.GRAPHERSAL_ENGINE and sent with every 
   const gsnap = new Uint8Array([1, 2, 3]);
   const { fetch, calls } = fakeFetch({
     'GET /api/info': [200, INFO],
-    'POST /api/execute': [200, response],
-    'POST /api/query': [200, { ok: true, results: [] }],
-    'GET /api/changes': [200, { seq: 1, changes: [] }],
-    'GET /api/catalog/export': [200, '{"definitions":[]}\n'],
+    'POST /api/ui/execute': [200, response],
+    'POST /api/v1/query': [200, { ok: true, results: [] }],
+    'GET /api/v1/changes': [200, { seq: 1, changes: [] }],
+    'GET /api/v1/catalog/export': [200, '{"definitions":[]}\n'],
   });
   const withBytes = async (url, init = {}) => {
-    if (new URL(url).pathname === '/api/export') {
-      calls.push({ method: 'GET', path: '/api/export', init });
+    if (new URL(url).pathname === '/api/v1/export') {
+      calls.push({ method: 'GET', path: '/api/v1/export', init });
       return { ok: true, status: 200, arrayBuffer: async () => gsnap.buffer };
     }
     return fetch(url, init);
@@ -503,7 +503,7 @@ test('host headers: read once from window.GRAPHERSAL_ENGINE and sent with every 
     delete globalThis.GRAPHERSAL_ENGINE;
   }
   assert.deepEqual(calls.map((c) => c.path.split('?')[0]),
-    ['/api/info', '/api/execute', '/api/query', '/api/changes', '/api/catalog/export', '/api/export']);
+    ['/api/info', '/api/ui/execute', '/api/v1/query', '/api/v1/changes', '/api/v1/catalog/export', '/api/v1/export']);
   for (const call of calls) {
     assert.equal(call.init.headers.Authorization, 'Bearer abc', call.path);
     assert.ok(!call.path.includes('abc'), `the token is never in a URL: ${call.path}`);
@@ -516,12 +516,12 @@ test('host headers: read once from window.GRAPHERSAL_ENGINE and sent with every 
 });
 
 test('host headers: unused, requests and snapshot links are exactly as before', async () => {
-  const { fetch, calls } = fakeFetch({ 'GET /api/info': [200, INFO], 'GET /api/changes': [200, { seq: 1, changes: [] }] });
+  const { fetch, calls } = fakeFetch({ 'GET /api/info': [200, INFO], 'GET /api/v1/changes': [200, { seq: 1, changes: [] }] });
   const engine = await HttpEngine.detect({ base: BASE, fetch });
   await engine.changes();
   assert.deepEqual(calls[0].init.headers, { Accept: 'application/json' });
   assert.deepEqual(calls[1].init.headers, { Accept: 'application/json', 'X-Graphersal-Client': engine.clientId });
-  assert.equal(engine.snapshotUrl(3), `${BASE}api/store/snapshot?commit=3`);
+  assert.equal(engine.snapshotUrl(3), `${BASE}api/v1/store/snapshot?commit=3`);
   // Invalid host headers are ignored with a warning that names no value.
   const warnings = [];
   const warn = console.warn;
@@ -542,34 +542,34 @@ test('a host naming apiPaths is spoken to on api/v1/ (public) and api/ui/ (UI-in
   const versioned = { ...INFO, apiPaths: { v1: '/api/v1', ui: '/api/ui' } };
   const { fetch, calls } = fakeFetch({
     'GET /api/info': [200, versioned],
-    'POST /api/v1/execute': [200, { ok: true, terminal: 'execute', execution: { results: [1], error: null, profile: null } }],
+    'POST /api/ui/execute': [200, { ok: true, terminal: 'execute', execution: { results: [1], error: null, profile: null } }],
     'GET /api/ui/graph-view': [200, { vertexIds: [], vertexLabel: [], vertexName: [], edgeIds: [], edgeSource: [], edgeTarget: [], edgeLabel: [], labels: [], truncated: false }],
     'GET /api/v1/store/summary': [200, { store: null }],
     'POST /api/ui/ai/conversations': [200, { id: 'c1' }],
   });
   const engine = await HttpEngine.detect({ base: BASE, fetch });
-  assert.equal(engine.versioned, true);
   await engine.execute('g.v().count()', {});
   await engine.graphView({ maxNodes: 3, maxEdges: 4 }).catch(() => {});
   await engine.aiCreateConversation();
   assert.equal(calls[0].path, '/api/info', 'the probe stays on the discovery endpoint');
-  assert.ok(calls.some((c) => c.path === '/api/v1/execute'));
+  assert.ok(calls.some((c) => c.path === '/api/ui/execute'));
   assert.ok(calls.some((c) => c.path === '/api/ui/graph-view?maxNodes=3&maxEdges=4'));
   assert.ok(calls.some((c) => c.path === '/api/ui/ai/conversations'));
   assert.equal(new URL(engine.snapshotUrl(5, false)).pathname, '/api/v1/store/snapshot');
 });
 
-test('apiPath maps an endpoint to its prefix; without versioned paths it stays unversioned', async () => {
-  const { apiPath, servesVersionedPaths } = await import('../js/engine/http-engine.js');
-  assert.equal(apiPath('gql', true), 'v1/gql');
-  assert.equal(apiPath('store/attic/changes?id=1', true), 'v1/store/attic/changes?id=1');
-  assert.equal(apiPath('element?kind=vertex&id=1', true), 'v1/element?kind=vertex&id=1');
-  assert.equal(apiPath('element/edit?kind=vertex&id=1', true), 'ui/element/edit?kind=vertex&id=1');
-  assert.equal(apiPath('ai/conversations/7/events?after=0', true), 'ui/ai/conversations/7/events?after=0');
-  assert.equal(apiPath('gql', false), 'gql');
-  assert.equal(servesVersionedPaths({ apiPaths: { v1: '/api/v1' } }), true);
-  assert.equal(servesVersionedPaths({ protocol: 'graphersal/1' }), false);
-  assert.equal(servesVersionedPaths(null), false);
+test('apiPath maps an endpoint to its prefix: api/v1/ public, api/ui/ UI-internal', async () => {
+  const { apiPath } = await import('../js/engine/http-engine.js');
+  assert.equal(apiPath('gql'), 'v1/gql');
+  assert.equal(apiPath('store/attic/changes?id=1'), 'v1/store/attic/changes?id=1');
+  assert.equal(apiPath('schema/infer'), 'v1/schema/infer');
+  assert.equal(apiPath('indexes'), 'v1/indexes');
+  assert.equal(apiPath('execute'), 'ui/execute');
+  assert.equal(apiPath('element?kind=vertex&id=1'), 'ui/element?kind=vertex&id=1');
+  assert.equal(apiPath('schema'), 'ui/schema');
+  assert.equal(apiPath('schema/view'), 'ui/schema/view');
+  assert.equal(apiPath('element/edit?kind=vertex&id=1'), 'ui/element/edit?kind=vertex&id=1');
+  assert.equal(apiPath('ai/conversations/7/events?after=0'), 'ui/ai/conversations/7/events?after=0');
 });
 
 test('a problem document rejects with its detail and help; in-band calls resolve to {ok: false}', async () => {

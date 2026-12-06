@@ -153,7 +153,7 @@ fn define_queries(context: &Arc<Context>) {
                "body": "fn rhai_names() { g.v().has_label(\"person\").values(\"name\") }"}),
     ] {
         let body = spec.to_string();
-        let answer = handle(context, post("/api/queries/define", body.as_bytes()));
+        let answer = handle(context, post("/api/v1/queries/define", body.as_bytes()));
         assert_eq!(answer.status(), 200, "{}", text(&answer));
         assert_eq!(body_json(&answer)["ok"], true, "{}", text(&answer));
     }
@@ -207,10 +207,10 @@ fn readers_are_off_by_default_and_start_lazily() {
     // The playground's jobs, the execute path and a write stay on the session thread.
     let body = json!({ "script": "g.v().count()" }).to_string();
     assert_eq!(
-        handle(&on, post("/api/execute", body.as_bytes())).status(),
+        handle(&on, post("/api/ui/execute", body.as_bytes())).status(),
         200
     );
-    assert_eq!(handle(&on, get("/api/graph")).status(), 200);
+    assert_eq!(handle(&on, get("/api/v1/graph")).status(), 200);
     assert_eq!(handle(&on, get("/api/info")).status(), 200);
     let gremlin = json!({ "query": "g.V().count()" }).to_string();
     assert_eq!(
@@ -261,10 +261,10 @@ fn writes_run_on_the_session_thread_by_hint_or_handed_back_by_a_reader() {
     let context = modern().readers(2).build();
     define_queries(&context);
     // A writing GQL text goes to the session thread at once (the hint): no reader.
-    let before = body_json(&handle(&context, get("/api/changes")))["version"].clone();
+    let before = body_json(&handle(&context, get("/api/v1/changes")))["version"].clone();
     add_city(&context, "Rome");
     assert_eq!(started(&context), 0);
-    let after = body_json(&handle(&context, get("/api/changes")));
+    let after = body_json(&handle(&context, get("/api/v1/changes")));
     assert_ne!(after["version"], before, "{after}");
     // A writing saved query goes to a reader first, which hands it back unrun.
     let answer = query(
@@ -410,21 +410,24 @@ fn a_reader_never_sees_a_store_commit_before_its_hooks_and_journal_are_done() {
 #[test]
 fn readers_follow_the_session_to_another_graph() {
     let context = on_store(modern_store("readers-swap")).readers(2).build();
-    let mark = handle(&context, post("/api/store/mark", br#"{"name": "start"}"#));
+    let mark = handle(
+        &context,
+        post("/api/v1/store/mark", br#"{"name": "start"}"#),
+    );
     assert_eq!(mark.status(), 200, "{}", text(&mark));
     assert_eq!(cities(&context), 0);
     add_city(&context, "Rome");
     assert_eq!(cities(&context), 1);
     let view = handle(
         &context,
-        post("/api/store/view", br#"{"target": {"mark": "start"}}"#),
+        post("/api/v1/store/view", br#"{"target": {"mark": "start"}}"#),
     );
     assert_eq!(view.status(), 200, "{}", text(&view));
     // Answered after the swap: the readers serve the view.
     for _ in 0..4 {
         assert_eq!(cities(&context), 0);
     }
-    let live = handle(&context, post("/api/store/live", b"{}"));
+    let live = handle(&context, post("/api/v1/store/live", b"{}"));
     assert_eq!(live.status(), 200, "{}", text(&live));
     for _ in 0..4 {
         assert_eq!(cities(&context), 1);
@@ -573,7 +576,7 @@ fn a_cancel_reaches_a_reading_call_waiting_for_a_reader() {
         assert!(Instant::now() < deadline, "the calls were not registered");
         std::thread::sleep(Duration::from_millis(5));
     }
-    let cancel = handle(&context, post("/api/cancel", br#"{"runId": 1}"#));
+    let cancel = handle(&context, post("/api/v1/cancel", br#"{"runId": 1}"#));
     assert_eq!(body_json(&cancel)["cancelled"], true, "{}", text(&cancel));
     assert!(context.runs().cancel_all().expect("cancelled") >= 1);
     release.send(()).expect("released");
@@ -634,7 +637,7 @@ fn reading_answers_are_the_same_with_and_without_readers() {
 #[test]
 fn reader_calls_count_in_the_workload_statistics_like_the_sessions() {
     let series = |context: &Arc<Context>| -> Vec<Value> {
-        let report = body_json(&handle(context, get("/api/workload")));
+        let report = body_json(&handle(context, get("/api/v1/workload")));
         let mut rows: Vec<Value> = report["queries"]
             .as_array()
             .unwrap_or_else(|| panic!("query rows: {report}"))

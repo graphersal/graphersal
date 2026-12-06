@@ -156,6 +156,6 @@ server started with `--mcp-read-only` still offers it but refuses its writes. Pr
 interpolation to get wrong. To continue a GQL result with Gremlin steps, use the `query` tool
 with `g.gql(..)` in the script.
 
-A program that talks to the dev server over HTTP has the same way out: `POST /api/gql` takes
+A program that talks to the dev server over HTTP has the same way out: `POST /api/v1/gql` takes
 `{"query": "...", "params": {...}}` with the query as plain text and answers every row as JSON
 ([HTTP API](../persistence/dev_server.md#the-http-api)).

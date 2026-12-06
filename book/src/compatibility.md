@@ -103,7 +103,9 @@ in its path (from 0.11.0 on):
   `Deprecation` (RFC 9745; its date is the release date of the version in
   `x-deprecated-since`) and `Link` with the successor (`rel="successor-version"`) and the
   server's OpenAPI file that documents the deprecation (`rel="deprecation"`). The former
-  unversioned paths `/api/...` are deprecated since 0.11.0 and still answered.
+  unversioned paths `/api/...` (deprecated in 0.11.0) were REMOVED in 0.12.0, earlier than the
+  window above, as part of the one-time in-place fix of `/api/v1`; an old path answers `404`
+  `endpoint_moved` with the versioned path. Only `GET /api/info` stays unversioned.
 - Clients must ignore unknown fields of an answer.
 
 A compatibility check compares the two public files with the snapshot of the last release on

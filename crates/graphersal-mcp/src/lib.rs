@@ -189,7 +189,7 @@
 //! histogram, answer characters), requests per client name (at most [`MAX_CLIENT_NAMES`]),
 //! sessions initialized and active in about the last five minutes (an estimate), refusals by
 //! kind ([`Refusal`]; the host reports its own). The host serves [`McpStats::to_json`] (the dev
-//! server: `GET /api/mcp/stats`); the tool `usage_statistics` (reading) answers the same, but
+//! server: `GET /api/v1/mcp/stats`); the tool `usage_statistics` (reading) answers the same, but
 //! only when the configuration's `tools.include` names it (never in the default listing).
 //!
 //! Compression rules (`book/src/users_guide/compressed_properties.md`): `list_compressions` and

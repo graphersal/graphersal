@@ -2,7 +2,7 @@
 //! with its JSON parameters bound as script variables (and as the map `params`), run on the
 //! client path. Each answer is compared, value for value, with the oracle: the same text after
 //! one `let` statement per parameter (the value written as a Rhai literal) run through the
-//! engine as `POST /api/execute` runs a script (`run_for_api`), on a fresh session each, and the
+//! engine as `POST /api/ui/execute` runs a script (`run_for_api`), on a fresh session each, and the
 //! graphs after both are compared too. JSON values are compared, not bytes; an error's
 //! `position` (the oracle's text is longer) and a profile's timings are normalized away.
 //! Beside the oracle: values injected as code stay data, names a parameter may not take, limits,
@@ -51,7 +51,7 @@ fn gremlin(
 }
 
 /// The oracle: `let name = <literal>;` per parameter and `let params = #{..};` before the text,
-/// run as `POST /api/execute` runs a script.
+/// run as `POST /api/ui/execute` runs a script.
 fn via_let_statements(
     s: &mut Session,
     query: &str,
@@ -986,7 +986,7 @@ fn a_text_sent_again_with_other_values_is_not_parsed_again() {
 /// `run_gremlin_text` against the GQL texts of the same rows through `run_gql_text`, on one
 /// synthetic graph (10 000 `Person` vertices with an indexed `id`, 10 `KNOWS` edges each), as
 /// medians; also the Gremlin texts without `.to_list()` (the traversal returned, its rows written
-/// by the client path) and, as the former way, `execute_with_cancel` (`POST /api/v1/execute`)
+/// by the client path) and, as the former way, `execute_with_cancel` (`POST /api/ui/execute`)
 /// with the value spliced into the text. Run it in release, by hand:
 /// `cargo test --release -p graphersal-session --lib client_gremlin_tests::timing -- --ignored --nocapture`.
 #[test]
@@ -1068,7 +1068,7 @@ fn timing_of_the_gremlin_texts_against_gql() {
             let text = s.run_gql_text(gql, &params, &options, playground(), &cancel);
             std::hint::black_box(text.into_bytes());
         });
-        // What a Gremlin client had before: `POST /api/v1/execute` with the value spliced into
+        // What a Gremlin client had before: `POST /api/ui/execute` with the value spliced into
         // the text (the playground's answer, parsed on every call).
         let spliced = format!("let id = 4242; {}", gremlin_texts[0]);
         let execute_us = time(&mut || {
@@ -1076,7 +1076,7 @@ fn timing_of_the_gremlin_texts_against_gql() {
             std::hint::black_box(text.into_bytes());
         });
         let mut line = format!(
-            "{what}: /api/v1/gql {gql_us:.1} µs, /api/v1/execute (value spliced) {execute_us:.1} µs"
+            "{what}: /api/v1/gql {gql_us:.1} µs, /api/ui/execute (value spliced) {execute_us:.1} µs"
         );
         for text in gremlin_texts {
             let answer = gremlin(&mut s, text, &params, &options, playground(), &cancel);
