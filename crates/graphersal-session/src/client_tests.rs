@@ -825,3 +825,37 @@ fn timing_of_the_client_path_against_the_call_text() {
         );
     }
 }
+
+/// Every in-band error of an API run carries the error's code (stage A of the API fix): the
+/// class a host answers it with, never re-parsed from the text.
+#[test]
+fn in_band_errors_carry_their_code() {
+    let mut s = modern();
+    let cancel = CancelToken::new();
+    let mut code_of = |query: &str, params: Value| {
+        let text = s.run_gql_text(
+            query,
+            &params,
+            &RunOptions::default(),
+            crate::playground_authorizer(),
+            &cancel,
+        );
+        let answer: Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(answer["ok"], false, "{answer}");
+        answer["error"]["code"].as_u64().unwrap_or(0)
+    };
+    assert_eq!(code_of("MATCH (n RETRUN n", Value::Null), 1001);
+    assert_eq!(code_of("MATCH (n) RETURN m", Value::Null), 1003);
+    assert_eq!(code_of("RETURN $x", serde_json::json!([1])), 1004);
+    let cancelled = CancelToken::new();
+    cancelled.cancel();
+    let text = s.run_gql_text(
+        "MATCH (n) RETURN n",
+        &Value::Null,
+        &RunOptions::default(),
+        crate::playground_authorizer(),
+        &cancelled,
+    );
+    let answer: Value = serde_json::from_str(&text).expect("JSON");
+    assert_eq!(answer["error"]["code"], 6001, "{answer}");
+}

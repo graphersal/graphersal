@@ -35,10 +35,10 @@ use serde_json::{Value, json};
 
 use crate::context::{CLIENT, Client, Context, position, request_read_only};
 use crate::http::{HttpError, Method, Request, Response};
-use graphersal_session::problem::codes;
 use crate::runs::RunKind;
 use crate::ui::Ui;
 use crate::{job_workers, mcp, runs};
+use graphersal_session::problem::codes;
 use version::{ApiClass, ApiPath, PathForm};
 
 mod access;
@@ -167,7 +167,8 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
     if let Some(file) = version::openapi_file_of(path) {
         return match method {
             Method::Get | Method::Head => Ok(Response::json(200, &openapi(file))),
-            _ => Err(HttpError::coded(codes::METHOD_NOT_ALLOWED,
+            _ => Err(HttpError::coded(
+                codes::METHOD_NOT_ALLOWED,
                 format!("method {method} is not allowed on {path}"),
             )),
         };
@@ -175,12 +176,16 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
     let Some(api_path) = ApiPath::parse(path) else {
         return match method {
             Method::Get | Method::Head => serve_static(&context.ui, path),
-            _ => Err(HttpError::coded(codes::METHOD_NOT_ALLOWED, "static files are read with GET")),
+            _ => Err(HttpError::coded(
+                codes::METHOD_NOT_ALLOWED,
+                "static files are read with GET",
+            )),
         };
     };
     // A public endpoint under `/api/ui/` or a UI endpoint under `/api/v1/`: not served there.
     if let Some(home) = api_path.misplaced() {
-        return Err(HttpError::coded(codes::ENDPOINT_MOVED,
+        return Err(HttpError::coded(
+            codes::ENDPOINT_MOVED,
             format!("unknown endpoint {path}: it is served at {home}"),
         ));
     }
@@ -218,7 +223,8 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         }
         (_, "admin/runs" | "admin/runs/cancel") => {
             admin::check(context, request)?;
-            Err(HttpError::coded(codes::METHOD_NOT_ALLOWED,
+            Err(HttpError::coded(
+                codes::METHOD_NOT_ALLOWED,
                 format!("method {method} is not allowed on {path}"),
             ))
         }
@@ -226,7 +232,8 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         (
             Method::Post,
             "jobs/define" | "jobs/drop" | "jobs/enable" | "jobs/schedule" | "jobs/run",
-        ) if context.queue().is_some() => Err(HttpError::coded(codes::STATE_CONFLICT,
+        ) if context.queue().is_some() => Err(HttpError::coded(
+            codes::STATE_CONFLICT,
             context
                 .queue()
                 .map(|queue| queue.scheduled_jobs_refusal())
@@ -252,10 +259,9 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
                 .to_string();
             let options: RunOptions = match body.get("options") {
                 None | Some(Value::Null) => RunOptions::default(),
-                Some(options) => serde_json::from_value(options.clone())
-                    .map_err(|err| {
-                        HttpError::coded(codes::INVALID_OPTION, format!("invalid options: {err}"))
-                    })?,
+                Some(options) => serde_json::from_value(options.clone()).map_err(|err| {
+                    HttpError::coded(codes::INVALID_OPTION, format!("invalid options: {err}"))
+                })?,
             };
             let run_id = run_id_of(&body)?;
             let cancel = CancelToken::new();
@@ -316,7 +322,10 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
                     .graph_view(max_nodes, max_edges)
                     .map_err(|err| err.to_string())
             })?;
-            value(serde_json::to_value(view).map_err(|err| HttpError::coded(codes::INTERNAL_ERROR, err.to_string()))?)
+            value(
+                serde_json::to_value(view)
+                    .map_err(|err| HttpError::coded(codes::INTERNAL_ERROR, err.to_string()))?,
+            )
         }
         // The Graph panel with a filter and/or degree columns
         // (`graphersal_session::views::GraphViewRequest`); an invalid filter is a 400 naming
@@ -342,13 +351,12 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         (Method::Get, "meta-graph") => value(context.call_fallible(|s| s.meta_graph())?),
         (Method::Get, "element") => {
             let kind = query_text(query, "kind").unwrap_or_default();
-            let id = query_text(query, "id")
-                .ok_or_else(|| {
-                    HttpError::coded(
-                        codes::INVALID_QUERY_PARAMETER,
-                        "expected ?kind=vertex|edge&id=<id>",
-                    )
-                })?;
+            let id = query_text(query, "id").ok_or_else(|| {
+                HttpError::coded(
+                    codes::INVALID_QUERY_PARAMETER,
+                    "expected ?kind=vertex|edge&id=<id>",
+                )
+            })?;
             Ok(Response::text(
                 200,
                 context.call_fallible(move |s| s.element(&kind, &id))?,
@@ -359,13 +367,12 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         // any other, recorded in the change feed).
         (Method::Get, "element/edit") => {
             let kind = query_text(query, "kind").unwrap_or_default();
-            let id = query_text(query, "id")
-                .ok_or_else(|| {
-                    HttpError::coded(
-                        codes::INVALID_QUERY_PARAMETER,
-                        "expected ?kind=vertex|edge&id=<id>",
-                    )
-                })?;
+            let id = query_text(query, "id").ok_or_else(|| {
+                HttpError::coded(
+                    codes::INVALID_QUERY_PARAMETER,
+                    "expected ?kind=vertex|edge&id=<id>",
+                )
+            })?;
             value(context.call_fallible(move |s| s.element_for_edit(&kind, &id))?)
         }
         (Method::Post, "element/update") => {
@@ -412,7 +419,10 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             let body = request.json_body()?;
             let name = body_name(&body)?;
             let enabled = body["enabled"].as_bool().ok_or_else(|| {
-                HttpError::coded(codes::INVALID_REQUEST_BODY, "the body needs \"enabled\": true or false".to_string())
+                HttpError::coded(
+                    codes::INVALID_REQUEST_BODY,
+                    "the body needs \"enabled\": true or false".to_string(),
+                )
             })?;
             value(context.call_fallible(move |s| s.set_job_enabled(&name, enabled))?)
         }
@@ -432,9 +442,12 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             })?;
             let (done, finished) = channel();
             job_workers::start(context, before, run, Some(done));
-            finished
-                .recv()
-                .map_err(|_| HttpError::coded(codes::INTERNAL_ERROR, "the session is not running".to_string()))?;
+            finished.recv().map_err(|_| {
+                HttpError::coded(
+                    codes::INTERNAL_ERROR,
+                    "the session is not running".to_string(),
+                )
+            })?;
             value(context.call_fallible(move |s| s.job_entry(&name))?)
         }
         // `?name=<job>&tier=minutes|hours|days` (default minutes): the job's run buckets.
@@ -495,32 +508,41 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
                             .collect::<Option<Vec<_>>>()
                     })
                     .ok_or_else(|| {
-                        HttpError::coded(codes::INVALID_REQUEST_BODY, "\"ids\" is a list of recommendation ids".to_string())
+                        HttpError::coded(
+                            codes::INVALID_REQUEST_BODY,
+                            "\"ids\" is a list of recommendation ids".to_string(),
+                        )
                     })?;
                 return answer(context.call(move |s| s.apply_recommendations(&ids, &spec))?);
             }
-            let id = body["id"]
-                .as_str()
-                .map(str::to_string)
-                .ok_or_else(|| HttpError::coded(codes::INVALID_REQUEST_BODY, "the body needs \"id\" or \"ids\"".to_string()))?;
+            let id = body["id"].as_str().map(str::to_string).ok_or_else(|| {
+                HttpError::coded(
+                    codes::INVALID_REQUEST_BODY,
+                    "the body needs \"id\" or \"ids\"".to_string(),
+                )
+            })?;
             answer(context.call(move |s| s.apply_recommendation(&id, &spec))?)
         }
         // `{id, days?}`: not recommended for `days` (without: for good); `{id}`: listed again.
         (Method::Post, "advise/dismiss") => {
             let body = request.json_body()?;
-            let id = body["id"]
-                .as_str()
-                .map(str::to_string)
-                .ok_or_else(|| HttpError::coded(codes::INVALID_REQUEST_BODY, "the body needs \"id\"".to_string()))?;
+            let id = body["id"].as_str().map(str::to_string).ok_or_else(|| {
+                HttpError::coded(
+                    codes::INVALID_REQUEST_BODY,
+                    "the body needs \"id\"".to_string(),
+                )
+            })?;
             let days = body["days"].as_u64();
             answer(context.call(move |s| s.dismiss_recommendation(&id, days))?)
         }
         (Method::Post, "advise/restore") => {
             let body = request.json_body()?;
-            let id = body["id"]
-                .as_str()
-                .map(str::to_string)
-                .ok_or_else(|| HttpError::coded(codes::INVALID_REQUEST_BODY, "the body needs \"id\"".to_string()))?;
+            let id = body["id"].as_str().map(str::to_string).ok_or_else(|| {
+                HttpError::coded(
+                    codes::INVALID_REQUEST_BODY,
+                    "the body needs \"id\"".to_string(),
+                )
+            })?;
             answer(context.call(move |s| s.restore_recommendation(&id))?)
         }
         // The memory report (`Session::memory_report`): POST a spec, `{}` for a full report.
@@ -623,7 +645,12 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
                         .map(|name| name.as_str().map(str::to_string))
                         .collect::<Option<Vec<_>>>()
                 })
-                .ok_or_else(|| HttpError::coded(codes::INVALID_REQUEST_BODY, "\"names\" is a list of rule names".to_string()))?;
+                .ok_or_else(|| {
+                    HttpError::coded(
+                        codes::INVALID_REQUEST_BODY,
+                        "\"names\" is a list of rule names".to_string(),
+                    )
+                })?;
             let dropped = context.call_fallible(move |s| s.drop_compressions(&names))?;
             value(json!({ "dropped": dropped }))
         }
@@ -672,7 +699,8 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         }
         (Method::Post, "save") => {
             if context.is_read_only() {
-                return Err(HttpError::coded(codes::READ_ONLY,
+                return Err(HttpError::coded(
+                    codes::READ_ONLY,
                     "the graph is served read-only: nothing is saved",
                 ));
             }
@@ -748,7 +776,8 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
             | "indexes"
             | "indexes/create"
             | "indexes/drop",
-        ) => Err(HttpError::coded(codes::METHOD_NOT_ALLOWED,
+        ) => Err(HttpError::coded(
+            codes::METHOD_NOT_ALLOWED,
             format!("method {method} is not allowed on {path}"),
         )),
         // The host's own endpoints (the CLI's AI Chat `/api/ai/conversations*`), else 404.
@@ -855,7 +884,8 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
                 .offers_saved_query(name, &allow.selection)
                 .map_err(HttpError::from)?;
             if !offered {
-                return Err(HttpError::coded(codes::NOT_OFFERED,
+                return Err(HttpError::coded(
+                    codes::NOT_OFFERED,
                     format!("the saved query \"{name}\" is not offered by this server"),
                 ));
             }
@@ -931,10 +961,9 @@ fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, Ht
     };
     let options: RunOptions = match body.get("options") {
         None | Some(Value::Null) => RunOptions::default(),
-        Some(options) => serde_json::from_value(options.clone())
-            .map_err(|err| {
-                        HttpError::coded(codes::INVALID_OPTION, format!("invalid options: {err}"))
-                    })?,
+        Some(options) => serde_json::from_value(options.clone()).map_err(|err| {
+            HttpError::coded(codes::INVALID_OPTION, format!("invalid options: {err}"))
+        })?,
     };
     let run_id = run_id_of(&body)?;
     // The call text names the run for the run observer (and refuses a parameter no Rhai
@@ -1007,10 +1036,9 @@ fn run_gremlin(context: &Arc<Context>, request: &mut Request) -> Result<Response
     };
     let options: RunOptions = match body.get("options") {
         None | Some(Value::Null) => RunOptions::default(),
-        Some(options) => serde_json::from_value(options.clone())
-            .map_err(|err| {
-                        HttpError::coded(codes::INVALID_OPTION, format!("invalid options: {err}"))
-                    })?,
+        Some(options) => serde_json::from_value(options.clone()).map_err(|err| {
+            HttpError::coded(codes::INVALID_OPTION, format!("invalid options: {err}"))
+        })?,
     };
     let run_id = run_id_of(&body)?;
     let cancel = CancelToken::new();
@@ -1290,7 +1318,8 @@ fn write_files_atomically(files: &[(PathBuf, Vec<u8>)]) -> Result<(), HttpError>
         });
         if let Err(err) = written {
             cleanup(0);
-            return Err(HttpError::coded(codes::INTERNAL_ERROR,
+            return Err(HttpError::coded(
+                codes::INTERNAL_ERROR,
                 format!("cannot write '{}': {err}", path.display()),
             ));
         }
@@ -1298,7 +1327,8 @@ fn write_files_atomically(files: &[(PathBuf, Vec<u8>)]) -> Result<(), HttpError>
     for (index, ((path, _), temp)) in files.iter().zip(&temps).enumerate() {
         if let Err(err) = std::fs::rename(temp, path) {
             cleanup(index);
-            return Err(HttpError::coded(codes::INTERNAL_ERROR,
+            return Err(HttpError::coded(
+                codes::INTERNAL_ERROR,
                 format!("cannot write '{}': {err}", path.display()),
             ));
         }

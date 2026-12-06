@@ -75,6 +75,7 @@ mod element_value_tests;
 mod embed_tests;
 mod empty_side_effect_tests;
 mod engine_correctness_tests;
+mod error_code_tests;
 mod error_diagnostics_tests;
 mod error_handling_tests;
 mod execute_tests;

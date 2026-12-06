@@ -122,6 +122,39 @@ impl From<Box<graphersal::TraverserError>> for SessionError {
     }
 }
 
+/// An engine error type with its [`ErrorCode`] (`code()` of each).
+pub(crate) trait EngineError: graphersal::error::DiagnosticError {
+    /// The error's class.
+    fn error_code(&self) -> ErrorCode;
+}
+
+macro_rules! engine_errors {
+    ($($ty:ty),+) => {
+        $(impl EngineError for $ty {
+            fn error_code(&self) -> ErrorCode {
+                self.code()
+            }
+        })+
+    };
+}
+
+engine_errors!(
+    graphersal::TraverserError,
+    GraphError,
+    graphersal::error::SchemaError,
+    graphersal::error::DefinitionError,
+    graphersal::error::ScriptError,
+    graphersal::error::IOError,
+    graphersal::error::ValueError,
+    PersistError
+);
+
+/// The failure of an engine operation: its code and its rendered diagnostic
+/// ([`SessionError::Coded`]), for the operations that answer the diagnostic text.
+pub(crate) fn diagnostic<E: EngineError + ?Sized>(err: &E) -> SessionError {
+    SessionError::coded(err.error_code(), graphersal::error::format_diagnostic(err))
+}
+
 /// A diagnostic text of a failed operation ([`SessionError::Failed`]).
 impl From<String> for SessionError {
     fn from(text: String) -> Self {

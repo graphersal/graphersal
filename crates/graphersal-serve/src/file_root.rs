@@ -105,7 +105,8 @@ pub fn jobs_outside_file_root<'a>(
 /// when the root itself cannot be resolved (the host's configuration).
 pub(crate) fn resolve_in_root(root: &Path, requested: &str) -> Result<PathBuf, HttpError> {
     if std::fs::canonicalize(root).is_err() {
-        return Err(HttpError::coded(codes::INTERNAL_ERROR,
+        return Err(HttpError::coded(
+            codes::INTERNAL_ERROR,
             "the server's file root is not an existing directory: ask the host's operator"
                 .to_string(),
         ));
@@ -114,7 +115,8 @@ pub(crate) fn resolve_in_root(root: &Path, requested: &str) -> Result<PathBuf, H
         .with_file_root(root)
         .resolve_file(Path::new(requested))
         .map_err(|_| {
-            HttpError::coded(codes::OUTSIDE_FILE_ROOT,
+            HttpError::coded(
+                codes::OUTSIDE_FILE_ROOT,
                 format!("'{requested}' is outside the server's file root: {FILE_ROOT_HELP}"),
             )
         })
@@ -142,7 +144,8 @@ pub(crate) fn check_catalog(root: &Path, text: &str) -> Result<(), HttpError> {
         })
         .collect::<Vec<_>>()
         .join("; ");
-    Err(HttpError::coded(codes::OUTSIDE_FILE_ROOT,
+    Err(HttpError::coded(
+        codes::OUTSIDE_FILE_ROOT,
         format!(
             "nothing was loaded: {list}; stored job paths must be absolute, and paths must \
              lie inside the server's file root"

@@ -13,6 +13,11 @@
 //!   Graphersal's own UI uses under `/api/ui/` (`openapi-ui.json`, no compatibility promise), the
 //!   former `/api/...` paths as deprecated aliases (headers `Deprecation` and `Link`);
 //!   `GET /api/info` is the version-neutral discovery endpoint;
+//! - every error answer as an RFC 9457 problem document (`application/problem+json`, [`Problem`],
+//!   [`Response::problem`]) with a numeric code of ONE table ([`ProblemCode`], [`codes`]; the
+//!   module [`problem`], re-exported from `graphersal-session`) that fixes its HTTP status; a host
+//!   defines its own codes in the sub-ranges `x500`-`x999` and `9500`-`9999`
+//!   ([`ProblemCode::new`]) and answers them through [`HttpError`] (`From<Problem>`);
 //! - the lifecycle of the hosted graph: the health probes (`/healthz`, `/readyz`) and the `503`
 //!   answers while it loads or stops ([`Server`]);
 //! - the `Host`/`Origin` checks of a listening server ([`HostCheck`]; where it listens is the
@@ -151,9 +156,9 @@ pub use context::{
     start_job_ticker,
 };
 pub use file_root::{JobOutsideFileRoot, jobs_outside_file_root};
-pub use host_check::{Exposure, HostCheck, HostRules};
 pub use graphersal_session::problem;
 pub use graphersal_session::problem::{Problem, ProblemCode, codes};
+pub use host_check::{Exposure, HostCheck, HostRules};
 pub use http::{HttpError, MAX_BODY_BYTES, Method, Request, Response};
 pub use launch::{Launched, ServedSource, launch};
 #[cfg(feature = "mcp")]

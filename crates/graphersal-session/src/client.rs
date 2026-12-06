@@ -96,14 +96,14 @@ pub(crate) fn json_params(
         other => Err(SessionError::coded(
             ErrorCode::INVALID_PARAMETER,
             format!(
-            "{what} are a JSON object (parameter name -> value), not {}",
-            match other {
-                Value::Array(_) => "an array",
-                Value::String(_) => "a string",
-                Value::Number(_) => "a number",
-                _ => "a boolean",
-            }
-        ),
+                "{what} are a JSON object (parameter name -> value), not {}",
+                match other {
+                    Value::Array(_) => "an array",
+                    Value::String(_) => "a string",
+                    Value::Number(_) => "a number",
+                    _ => "a boolean",
+                }
+            ),
         )),
     }
 }
@@ -417,10 +417,8 @@ impl Session {
                     // A failed commit rolled the unit back itself.
                     changes = Changes::default();
                     let code = err.code();
-                    out = Outcome::failed_with(
-                        &format_diagnostic(&TraverserError::from(err)),
-                        code,
-                    );
+                    out =
+                        Outcome::failed_with(&format_diagnostic(&TraverserError::from(err)), code);
                 }
             }
             (false, Some(mark)) => {

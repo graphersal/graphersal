@@ -17,8 +17,8 @@ use std::sync::Arc;
 use super::{download, query_value, value};
 use crate::context::Context;
 use crate::http::{HttpError, Method, Request, Response};
-use graphersal_session::problem::codes;
 use graphersal::persist::{SINGLE_FILE_EXTENSION, Store, store_dir_at};
+use graphersal_session::problem::codes;
 use graphersal_session::store::{target_label, target_of};
 use graphersal_session::{ForkInto, Session, StoreError};
 use serde_json::{Value, json};
@@ -115,7 +115,10 @@ pub(crate) fn route(
             let id = query_value(query, "id")
                 .and_then(|id| percent_decode_component(&id))
                 .ok_or_else(|| {
-                    HttpError::coded(codes::INVALID_QUERY_PARAMETER, "expected ?id=<attic entry id>")
+                    HttpError::coded(
+                        codes::INVALID_QUERY_PARAMETER,
+                        "expected ?id=<attic entry id>",
+                    )
                 })?;
             let offset = query_number(query, "offset", "offset")?.unwrap_or(0);
             let limit = query_number(query, "limit", "limit")?;
@@ -222,10 +225,14 @@ pub(crate) fn route(
             | "store/backup"
             | "store/compaction"
             | "store/compact",
-        ) => Err(HttpError::coded(codes::METHOD_NOT_ALLOWED,
+        ) => Err(HttpError::coded(
+            codes::METHOD_NOT_ALLOWED,
             format!("method {method} is not allowed on /api/{endpoint}"),
         )),
-        _ => Err(HttpError::coded(codes::UNKNOWN_ENDPOINT, format!("unknown endpoint /api/{endpoint}"))),
+        _ => Err(HttpError::coded(
+            codes::UNKNOWN_ENDPOINT,
+            format!("unknown endpoint /api/{endpoint}"),
+        )),
     }
 }
 
@@ -296,15 +303,12 @@ fn body_id(request: &mut Request) -> Result<String, HttpError> {
 fn query_number(query: &str, key: &str, what: &str) -> Result<Option<usize>, HttpError> {
     match query_value(query, key) {
         None => Ok(None),
-        Some(raw) => raw
-            .parse()
-            .map(Some)
-            .map_err(|_| {
-                HttpError::coded(
-                    codes::INVALID_QUERY_PARAMETER,
-                    format!("{what} must be a number"),
-                )
-            }),
+        Some(raw) => raw.parse().map(Some).map_err(|_| {
+            HttpError::coded(
+                codes::INVALID_QUERY_PARAMETER,
+                format!("{what} must be a number"),
+            )
+        }),
     }
 }
 
@@ -333,7 +337,8 @@ fn is_single_file(store: &Store) -> Result<bool, HttpError> {
         .space_usage()
         .map(|usage| usage.is_some())
         .map_err(|err| {
-            HttpError::coded(codes::INTERNAL_ERROR,
+            HttpError::coded(
+                codes::INTERNAL_ERROR,
                 format!("could not read the store's space usage: {err}"),
             )
         })
@@ -380,7 +385,8 @@ fn fork_dir_in(
     if !requested.is_empty() {
         let path = requested_dir(root, &parent, &requested)?;
         if path.exists() {
-            return Err(HttpError::coded(codes::STATE_CONFLICT,
+            return Err(HttpError::coded(
+                codes::STATE_CONFLICT,
                 format!(
                     "'{}' exists already: a fork needs a new directory",
                     path.display()
@@ -390,7 +396,8 @@ fn fork_dir_in(
         match path.parent() {
             Some(up) if up.is_dir() => {}
             _ => {
-                return Err(HttpError::coded(codes::OPERATION_FAILED,
+                return Err(HttpError::coded(
+                    codes::OPERATION_FAILED,
                     format!(
                         "the parent directory of '{}' does not exist",
                         path.display()
@@ -423,7 +430,8 @@ fn fork_dir_in(
             return Ok(candidate);
         }
     }
-    Err(HttpError::coded(codes::STATE_CONFLICT,
+    Err(HttpError::coded(
+        codes::STATE_CONFLICT,
         format!("no free directory name like '{base}' next to the store: give one"),
     ))
 }
@@ -444,14 +452,16 @@ fn backup_dir_in(
     if !requested.is_empty() {
         let path = requested_dir(root, &parent, &requested)?;
         if path == store_dir {
-            return Err(HttpError::coded(codes::STATE_CONFLICT,
+            return Err(HttpError::coded(
+                codes::STATE_CONFLICT,
                 "a backup needs another directory than the store's",
             ));
         }
         match path.parent() {
             Some(up) if up.is_dir() => {}
             _ => {
-                return Err(HttpError::coded(codes::OPERATION_FAILED,
+                return Err(HttpError::coded(
+                    codes::OPERATION_FAILED,
                     format!(
                         "the parent directory of '{}' does not exist",
                         path.display()

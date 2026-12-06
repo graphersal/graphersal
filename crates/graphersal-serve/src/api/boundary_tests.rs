@@ -866,3 +866,185 @@ fn the_mcp_endpoint_answers_through_the_boundary() {
     let info = handle(&context, request(Method::Get, "/api/info", b""));
     assert_eq!(body_json(&info)["mcp"]["readOnly"], true);
 }
+
+/// Every error answer is an RFC 9457 problem document (stage A of the API fix): media type
+/// `application/problem+json`, the code of the table with its title, status and `type` URI, a
+/// `detail`; one request per kind of failure the boundary answers.
+#[test]
+fn every_error_answer_is_a_problem_document() {
+    use graphersal_session::problem::{ProblemCode, codes};
+    let plain = context();
+    let allow_list = Context::builder(session_runner(), check())
+        .api_allow_list(
+            graphersal_session::queries::SavedQuerySelection::all(),
+            graphersal::auth::AccessPolicy::read_only(),
+        )
+        .build();
+    let huge = vec![b' '; crate::MAX_BODY_BYTES + 1];
+    let cases: Vec<(&Arc<Context>, Request<'_>, ProblemCode)> = vec![
+        (
+            &plain,
+            request(Method::Get, "/api/v1/nowhere", b""),
+            codes::UNKNOWN_ENDPOINT,
+        ),
+        (
+            &plain,
+            request(Method::Delete, "/api/v1/info", b""),
+            codes::METHOD_NOT_ALLOWED,
+        ),
+        (
+            &plain,
+            request(Method::Get, "/api/v1/graph-view", b""),
+            codes::ENDPOINT_MOVED,
+        ),
+        (
+            &plain,
+            request(Method::Post, "/api/v1/schema/set", b"{}"),
+            codes::UNSUPPORTED_MEDIA_TYPE,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/advise", b"{nope"),
+            codes::MALFORMED_JSON,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/advise", &huge),
+            codes::BODY_TOO_LARGE,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/gql", b"{}"),
+            codes::INVALID_REQUEST_BODY,
+        ),
+        (
+            &plain,
+            request(Method::Get, "/api/v1/element?kind=vertex", b""),
+            codes::INVALID_QUERY_PARAMETER,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/queries/define", b"{}"),
+            codes::INVALID_SAVED_QUERY,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/indexes/create", b"{}"),
+            codes::INVALID_DEFINITION,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/layer/reset", b"{}"),
+            codes::INVALID_REQUEST,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/store/checkpoint", b"{}"),
+            codes::NO_STORE,
+        ),
+        (
+            &plain,
+            request(Method::Get, "/api/v1/admin/runs", b""),
+            codes::FEATURE_OFF,
+        ),
+        (
+            &plain,
+            request(Method::Post, "/mcp", b"{}"),
+            codes::FEATURE_OFF,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/save", b"{}"),
+            codes::NOT_SAVEABLE,
+        ),
+        (
+            &plain,
+            request(Method::Get, "/no-such-file.js", b""),
+            codes::NOT_FOUND,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/cancel", b"{\"runId\": 7}"),
+            codes::INVALID_RUN_ID,
+        ),
+        (
+            &plain,
+            Request::new(Method::Get, "/api/v1/info", Cursor::new(&b""[..]))
+                .with_header("Host", "evil.example:8080"),
+            codes::HOST_REJECTED,
+        ),
+        (
+            &plain,
+            request(Method::Get, "/api/v1/info", b"").with_header("Origin", "http://evil.example"),
+            codes::ORIGIN_REJECTED,
+        ),
+        (
+            &allow_list,
+            request(Method::Get, "/api/v1/graph", b""),
+            codes::NOT_OFFERED,
+        ),
+        (
+            &plain,
+            json_request("/api/v1/schema/set", b"{\"vertices\": 7}"),
+            codes::INVALID_SCHEMA_DOCUMENT,
+        ),
+        (
+            &plain,
+            {
+                let mut marked = json_request("/api/ui/element/create", b"{}");
+                marked.mark_read_only();
+                marked
+            },
+            codes::READ_ONLY_REQUEST,
+        ),
+    ];
+    for (context, request, code) in cases {
+        let what = format!("{} {}", request.method(), request.url());
+        let answer = handle(context, request);
+        let body = body_json(&answer);
+        assert_eq!(
+            header(&answer, "Content-Type"),
+            Some("application/problem+json"),
+            "{what}: {body}"
+        );
+        assert_eq!(body["code"], code.code(), "{what}: {body}");
+        assert_eq!(answer.status(), code.status(), "{what}: {body}");
+        assert_eq!(body["status"], code.status(), "{what}");
+        assert_eq!(body["title"], code.title(), "{what}");
+        assert_eq!(body["type"], code.type_uri(), "{what}");
+        assert_eq!(body["retryable"], code.retryable(), "{what}");
+        assert!(
+            body["detail"].as_str().is_some_and(|d| !d.is_empty()),
+            "{what}: {body}"
+        );
+        assert!(
+            ProblemCode::of(code.code()).is_some(),
+            "{what}: a code of the table"
+        );
+    }
+}
+
+/// Field errors of a refused definition are the problem's `details.errors` (the form a host
+/// imitates for its own forms, server hook H12).
+#[test]
+fn field_errors_are_details_errors() {
+    let answer = handle(
+        &context(),
+        json_request(
+            "/api/v1/queries/define",
+            br#"{"name": "", "body": "g.v()"}"#,
+        ),
+    );
+    assert_eq!(answer.status(), 400);
+    let body = body_json(&answer);
+    let errors = body["details"]["errors"]
+        .as_array()
+        .expect("details.errors");
+    assert!(!errors.is_empty(), "{body}");
+    assert!(
+        errors
+            .iter()
+            .all(|e| e["field"].is_string() && e["message"].is_string()),
+        "{body}"
+    );
+}

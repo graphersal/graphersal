@@ -28,7 +28,8 @@ pub(crate) use disabled::*;
 
 /// The answer of the endpoint on a server without it.
 fn off() -> HttpError {
-    HttpError::coded(codes::FEATURE_OFF,
+    HttpError::coded(
+        codes::FEATURE_OFF,
         "the MCP endpoint is off: start the server with --mcp",
     )
 }
@@ -61,8 +62,8 @@ mod enabled {
         BusyReason, CLIENT, Client, Context, ServeError, as_client, request_read_only,
     };
     use crate::http::{HttpError, Request, Response};
-    use graphersal_session::problem::codes;
     use crate::runs::{RunDetails, RunKind};
+    use graphersal_session::problem::codes;
 
     /// The endpoint's status with `readOnly` of the context's profile (or of the runtime
     /// read-only toggle, while it is on, or of a request the host marked read-only).

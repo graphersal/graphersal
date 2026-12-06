@@ -36,8 +36,8 @@
 //!   answer `{ok: true}` or `{ok: false, error}` (no store: no statistics to keep it in).
 
 use crate::error::SessionError;
-use graphersal::advisor::{AdviceRequest, RecommendedAction};
 use crate::problem::{codes, failure, failure_of};
+use graphersal::advisor::{AdviceRequest, RecommendedAction};
 use graphersal::error::{DefinitionError, ErrorCode, GraphError};
 use graphersal::storage::ElementKind;
 use serde_json::{Value, json};

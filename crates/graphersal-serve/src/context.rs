@@ -48,10 +48,10 @@ use serde_json::{Value, json};
 
 use crate::host_check::HostCheck;
 use crate::http::{HttpError, Request, Response};
-use graphersal_session::problem::{Problem, ProblemCode, codes};
 use crate::runs::{self, Runs};
 use crate::ui::Ui;
 use crate::{job_workers, mcp};
+use graphersal_session::problem::{Problem, ProblemCode, codes};
 
 /// A job for the session: runs on the session thread (or a worker of a [`JobQueue`]) with the
 /// session it owns.
@@ -1217,7 +1217,8 @@ impl Context {
     /// The `403` (code `2010` `read_only_request`) of a write on a request the host marked
     /// read-only ([`Request::mark_read_only`]): the request's access, not the database's mode.
     pub(crate) fn request_read_only_refusal() -> HttpError {
-        HttpError::coded(codes::READ_ONLY_REQUEST,
+        HttpError::coded(
+            codes::READ_ONLY_REQUEST,
             format!(
                 "{}. {}",
                 crate::read_only::READ_ONLY_HEADLINE,

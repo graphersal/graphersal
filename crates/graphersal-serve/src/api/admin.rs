@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 
 use crate::context::Context;
 use crate::http::{HttpError, Request};
-use graphersal_session::problem::codes;
 use crate::runs::RunEntry;
+use graphersal_session::problem::codes;
 
 /// The header that carries the run administration's token.
 pub(crate) const TOKEN_HEADER: &str = "X-Graphersal-Admin-Token";
@@ -32,10 +32,12 @@ pub(crate) fn check(context: &Context, request: &Request) -> Result<(), HttpErro
     };
     match request.header(TOKEN_HEADER) {
         Some(sent) if same_token(sent.trim().as_bytes(), token.as_bytes()) => Ok(()),
-        Some(_) => Err(HttpError::coded(codes::ADMIN_TOKEN_INVALID,
+        Some(_) => Err(HttpError::coded(
+            codes::ADMIN_TOKEN_INVALID,
             format!("the run administration refused the token in {TOKEN_HEADER}"),
         )),
-        None => Err(HttpError::coded(codes::ADMIN_TOKEN_INVALID,
+        None => Err(HttpError::coded(
+            codes::ADMIN_TOKEN_INVALID,
             format!("the run administration needs its token: send the header {TOKEN_HEADER}"),
         )),
     }

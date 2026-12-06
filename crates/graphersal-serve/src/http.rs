@@ -268,13 +268,12 @@ impl<'a> Request<'a> {
             if total > max {
                 return Err(too_large());
             }
-            out.write_all(&buffer[..read])
-                .map_err(|err| {
-                    HttpError::coded(
-                        codes::INTERNAL_ERROR,
-                        format!("cannot store the body: {err}"),
-                    )
-                })?;
+            out.write_all(&buffer[..read]).map_err(|err| {
+                HttpError::coded(
+                    codes::INTERNAL_ERROR,
+                    format!("cannot store the body: {err}"),
+                )
+            })?;
             copied = total;
         }
     }
@@ -282,10 +281,9 @@ impl<'a> Request<'a> {
     /// [`Self::text_body`] parsed as a JSON object.
     pub fn json_body(&mut self) -> Result<Value, HttpError> {
         let text = self.text_body()?;
-        let body: Value = serde_json::from_str(&text)
-            .map_err(|err| {
-                HttpError::coded(codes::MALFORMED_JSON, format!("malformed JSON body: {err}"))
-            })?;
+        let body: Value = serde_json::from_str(&text).map_err(|err| {
+            HttpError::coded(codes::MALFORMED_JSON, format!("malformed JSON body: {err}"))
+        })?;
         if !body.is_object() {
             return Err(HttpError::bad_request("the body must be a JSON object"));
         }

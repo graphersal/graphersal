@@ -132,7 +132,7 @@ error_codes! {
     STORE_LOCKED = 4006, "store_locked";
     /// `4007`: a format or version this release cannot read or write.
     UNSUPPORTED_FORMAT = 4007, "unsupported_format";
-    /// `4008`: a backup was refused or is damaged.
+    /// `4008`: a backup stopped on damage.
     BACKUP_FAILED = 4008, "backup_failed";
     /// `5000`: a data integrity conflict (the generic data code).
     DATA_CONFLICT = 5000, "data_conflict";
@@ -218,9 +218,8 @@ impl TraverserError {
                 source.code()
             }
             TraverserError::QueryExecution { .. } => ErrorCode::OPERATION_FAILED,
-            TraverserError::NotImplemented { .. } | TraverserError::UnsupportedCardinality { .. } => {
-                ErrorCode::UNSUPPORTED
-            }
+            TraverserError::NotImplemented { .. }
+            | TraverserError::UnsupportedCardinality { .. } => ErrorCode::UNSUPPORTED,
             TraverserError::PathArenaExhausted { .. }
             | TraverserError::SackArenaExhausted { .. }
             | TraverserError::RepeatLimitExceeded { .. }
@@ -327,8 +326,9 @@ impl GraphError {
             | GraphError::InvalidPropertyPath { .. } => ErrorCode::INVALID_PROPERTY_VALUE,
             GraphError::Schema(err) => err.code(),
             GraphError::Definition(err) => err.code(),
-            GraphError::CommitRejected { source, .. } => hook_error_code(source.as_ref())
-                .unwrap_or(ErrorCode::COMMIT_REJECTED),
+            GraphError::CommitRejected { source, .. } => {
+                hook_error_code(source.as_ref()).unwrap_or(ErrorCode::COMMIT_REJECTED)
+            }
             GraphError::MarkUnavailable { .. }
             | GraphError::MarkRejected { .. }
             | GraphError::GraphViewHeld { .. } => ErrorCode::STATE_CONFLICT,
@@ -533,11 +533,13 @@ impl PersistError {
             | PersistError::UnsupportedContent { .. }
             | PersistError::OlderFormat { .. } => ErrorCode::UNSUPPORTED_FORMAT,
             PersistError::MemoryBudget { .. } => ErrorCode::MEMORY_BUDGET,
-            PersistError::LineageMismatch { .. }
-            | PersistError::LayerBaseMismatch { .. }
+            // A target, base or snapshot kind that does not fit this store: the request
+            // asks for a state the store cannot give.
+            PersistError::LayerBaseMismatch { .. }
             | PersistError::SnapshotKindMismatch { .. }
+            | PersistError::TargetNotReached { .. } => ErrorCode::STATE_CONFLICT,
+            PersistError::LineageMismatch { .. }
             | PersistError::Gap { .. }
-            | PersistError::TargetNotReached { .. }
             | PersistError::Encode { .. }
             | PersistError::NotAStore { .. }
             | PersistError::Journal(_) => ErrorCode::PERSISTENCE_FAILED,
@@ -547,9 +549,10 @@ impl PersistError {
             PersistError::DirectoryNotEmpty { .. } => ErrorCode::STATE_CONFLICT,
             PersistError::Store { cause, .. } => store_failure_code(*cause),
             PersistError::ReadOnly { .. } | PersistError::IsBackup { .. } => ErrorCode::READ_ONLY,
-            PersistError::BackupRefused { .. } | PersistError::BackupDamaged(_) => {
-                ErrorCode::BACKUP_FAILED
-            }
+            // A refused backup (no damage known for a backup from memory, a target that is no
+            // backup of this store): nothing failed, the store's state does not allow it.
+            PersistError::BackupRefused { .. } => ErrorCode::STATE_CONFLICT,
+            PersistError::BackupDamaged(_) => ErrorCode::BACKUP_FAILED,
             PersistError::Graph(err) => err.code(),
         }
     }

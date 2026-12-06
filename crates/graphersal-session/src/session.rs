@@ -747,7 +747,7 @@ impl Session {
         let info = self
             .graph
             .write_snapshot_with(&mut bytes, models)
-            .map_err(|err| format_diagnostic(&err))?;
+            .map_err(|err| crate::error::diagnostic(&err))?;
         if !info.blobs_not_carried.is_empty() && self.active_store().is_some() {
             return Err(format!(
                 "Error: the store does not hold the embedding model blob(s) {}: download without \
@@ -757,7 +757,7 @@ impl Session {
             .into());
         }
         graphersal::persist::read_snapshot_info(bytes.as_slice())
-            .map_err(|err| format_diagnostic(&err))?;
+            .map_err(|err| crate::error::diagnostic(&err))?;
         Ok((bytes, info.blobs_not_carried))
     }
 
@@ -767,14 +767,15 @@ impl Session {
     /// `open`/`closed` the existing data is validated first; on violations nothing changes and
     /// the error carries the report. Returns the graph info.
     pub fn set_schema(&mut self, json: &str, mode: Option<&str>) -> Result<Value, SessionError> {
-        let mut schema = GraphSchema::from_json(json).map_err(|err| format_diagnostic(&err))?;
+        let mut schema =
+            GraphSchema::from_json(json).map_err(|err| crate::error::diagnostic(&err))?;
         if let Some(name) = mode {
-            schema =
-                schema.with_mode(SchemaMode::parse(name).map_err(|err| format_diagnostic(&err))?);
+            schema = schema
+                .with_mode(SchemaMode::parse(name).map_err(|err| crate::error::diagnostic(&err))?);
         }
         self.graph
             .set_schema(schema)
-            .map_err(|err| format_diagnostic(&*err))?;
+            .map_err(|err| crate::error::diagnostic(&*err))?;
         self.info()
     }
 
@@ -828,22 +829,22 @@ impl Session {
 
     /// [`Self::patch_schema`] returning the new schema as canonical JSON text.
     pub fn patch_schema_text(&mut self, patch: &str) -> Result<String, SessionError> {
-        let patch = SchemaPatch::from_json(patch).map_err(|err| format_diagnostic(&err))?;
+        let patch = SchemaPatch::from_json(patch).map_err(|err| crate::error::diagnostic(&err))?;
         let schema = self
             .graph
             .patch_schema(&patch)
-            .map_err(|err| format_diagnostic(&*err))?;
+            .map_err(|err| crate::error::diagnostic(&*err))?;
         Ok(schema.to_json())
     }
 
     /// `validate_schema`: `{violations, diff, compatible}` of a proposed schema against the
     /// data; nothing is applied.
     pub fn validate_schema(&self, json: &str) -> Result<Value, SessionError> {
-        let schema = GraphSchema::from_json(json).map_err(|err| format_diagnostic(&err))?;
+        let schema = GraphSchema::from_json(json).map_err(|err| crate::error::diagnostic(&err))?;
         let validation = self
             .graph
             .validate_schema(&schema)
-            .map_err(|err| format_diagnostic(&*err))?;
+            .map_err(|err| crate::error::diagnostic(&*err))?;
         value_json(&validation.to_value())
     }
 
@@ -851,17 +852,17 @@ impl Session {
     /// total_labels}`, [`crate::views::schema_view_of`]) of the schema `json`, e.g. the
     /// editor's draft, with the graph's label counts. Nothing is stored or checked against data.
     pub fn schema_view_of(&self, json: &str) -> Result<Value, SessionError> {
-        let schema = GraphSchema::from_json(json).map_err(|err| format_diagnostic(&err))?;
+        let schema = GraphSchema::from_json(json).map_err(|err| crate::error::diagnostic(&err))?;
         Ok(self.graph.schema_view_of(schema)?)
     }
 
     /// `validate_schema_patch`: [`Self::validate_schema`] of the stored schema patched.
     pub fn validate_schema_patch(&self, patch: &str) -> Result<Value, SessionError> {
-        let patch = SchemaPatch::from_json(patch).map_err(|err| format_diagnostic(&err))?;
+        let patch = SchemaPatch::from_json(patch).map_err(|err| crate::error::diagnostic(&err))?;
         let validation = self
             .graph
             .validate_schema_patch(&patch)
-            .map_err(|err| format_diagnostic(&*err))?;
+            .map_err(|err| crate::error::diagnostic(&*err))?;
         value_json(&validation.to_value())
     }
 
@@ -878,11 +879,11 @@ impl Session {
 
     /// `diff_schema`: `{changes, compatible}` from the stored schema to a proposed one.
     pub fn diff_schema(&self, json: &str) -> Result<Value, SessionError> {
-        let schema = GraphSchema::from_json(json).map_err(|err| format_diagnostic(&err))?;
+        let schema = GraphSchema::from_json(json).map_err(|err| crate::error::diagnostic(&err))?;
         let diff = self
             .graph
             .diff_schema(&schema)
-            .map_err(|err| format_diagnostic(&*err))?;
+            .map_err(|err| crate::error::diagnostic(&*err))?;
         value_json(&diff.to_value())
     }
 
@@ -1114,7 +1115,7 @@ impl Session {
         let summary = self
             .graph
             .schema_summary(&request.with_cancel(cancel))
-            .map_err(|err| format_diagnostic(&*err))?;
+            .map_err(|err| crate::error::diagnostic(&*err))?;
         Ok(summary.to_string())
     }
 
@@ -1850,7 +1851,7 @@ impl Session {
         let mut buf = Vec::new();
         self.graph
             .export_graphml(&mut buf, true)
-            .map_err(|err| format_diagnostic(&err))?;
+            .map_err(|err| crate::error::diagnostic(&err))?;
         let text = String::from_utf8(buf).map_err(|err| err.to_string())?;
         let stored = self.graph.get_schema()?;
         let schema_json = stored.as_ref().map(GraphSchema::to_json_pretty);
@@ -1869,7 +1870,7 @@ impl Session {
         let mut buf = Vec::new();
         self.graph
             .export_graphson(&mut buf)
-            .map_err(|err| format_diagnostic(&err))?;
+            .map_err(|err| crate::error::diagnostic(&err))?;
         let text = String::from_utf8(buf).map_err(|err| err.to_string())?;
         let stored = self.graph.get_schema()?;
         let schema_json = stored.as_ref().map(GraphSchema::to_json_pretty);
@@ -1883,7 +1884,7 @@ impl Session {
         let preview = self
             .graph
             .reload_preview(graphson)
-            .map_err(|err| format_diagnostic(&err))?;
+            .map_err(|err| crate::error::diagnostic(&err))?;
         Ok(match preview {
             graphersal::io::ReloadPreview::Loads(loaded) => {
                 type_drift(&self.graph.inferred_schema()?, &loaded)
@@ -1929,10 +1930,10 @@ fn import_graphson_with_schema(
     graph
         .write()
         .set_schema(schema)
-        .map_err(|err| format_diagnostic(&err))?;
+        .map_err(|err| crate::error::diagnostic(&err))?;
     let report = graph
         .import_graphson_reader(text)
-        .map_err(|err| format_diagnostic(&err))?;
+        .map_err(|err| crate::error::diagnostic(&err))?;
     Ok((graph, report))
 }
 
@@ -2049,10 +2050,8 @@ fn execution_outcome(mut exec: ScriptExecution, render: &RenderOptions, offset: 
     let execution = match exec.to_json() {
         Ok(text) => text,
         Err(err) => {
-            let error = error_of_diagnostic(
-                &err.to_string(),
-                graphersal::script::error_code_of(&err),
-            );
+            let error =
+                error_of_diagnostic(&err.to_string(), graphersal::script::error_code_of(&err));
             execution_json("[]", &error.to_string(), "null")
         }
     };
@@ -2140,10 +2139,10 @@ fn import_with_schema(
     graph
         .write()
         .set_schema(schema)
-        .map_err(|err| format_diagnostic(&err))?;
+        .map_err(|err| crate::error::diagnostic(&err))?;
     graph
         .import_graphml_reader(text)
-        .map_err(|err| format_diagnostic(&err))?;
+        .map_err(|err| crate::error::diagnostic(&err))?;
     Ok(graph)
 }
 

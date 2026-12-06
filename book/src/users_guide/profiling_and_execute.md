@@ -229,6 +229,7 @@ The error map:
 ```rhai
 #{
   message: "Step #1.1.1 'sum()' execution failed: Cast exception: ...",
+  code: 3001,                  // the error's class (book page "HTTP API Errors")
   help: "...",                 // how to fix the query, when there is advice
   step_id: "1.1.1",            // the failing step, numbered like Metrics.id
   step_path: [#{id: "1", name: "union(...)"}, #{id: "1.1.1", name: "sum()"}],
@@ -236,7 +237,11 @@ The error map:
 }
 ```
 
-`step_id`/`step_path` are absent for an error that has no step (an invalid option). An error
+`code` is the error's numeric class, the same number the HTTP API answers it with
+([HTTP API Errors](../http/errors.md); `TraverserError::code()` in Rust). An error caught
+with a Rhai `try`/`catch` is the same plain string as before; its code rides along as the
+string's tag (`tag(e)`), and `throw e` keeps it. `step_id`/`step_path` are absent for an error
+that has no step (an invalid option). An error
 found before the run (a rejected `by()`/`from()`/`to()`, an invalid constant argument such as
 `merge_v(1)` or `math("_ +")`, an undeclared step label, a denied step) carries the location of
 the step it is about, like a run-time failure. The names in `step_path` are the same plain step

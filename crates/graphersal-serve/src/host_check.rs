@@ -192,7 +192,12 @@ impl HostCheck {
     pub fn check(&self, request: &Request<'_>) -> Result<(), HttpError> {
         let host = match request.header("Host") {
             Some(host) if self.is_own_host(host) => host,
-            _ => return Err(HttpError::coded(codes::HOST_REJECTED, self.unknown_host_message())),
+            _ => {
+                return Err(HttpError::coded(
+                    codes::HOST_REJECTED,
+                    self.unknown_host_message(),
+                ));
+            }
         };
         if let Some(origin) = request.header("Origin")
             && !self.is_own_origin(origin, host)

@@ -571,3 +571,30 @@ test('apiPath maps an endpoint to its prefix; without versioned paths it stays u
   assert.equal(servesVersionedPaths({ protocol: 'graphersal/1' }), false);
   assert.equal(servesVersionedPaths(null), false);
 });
+
+test('a problem document rejects with its detail and help; in-band calls resolve to {ok: false}', async () => {
+  const problem = {
+    type: 'https://graphersal.dev/http/errors.html#1040', title: 'Invalid definition', status: 400,
+    detail: 'name: empty', code: 1040, retryable: false, help: 'give it a name',
+    details: { errors: [{ field: 'name', message: 'empty' }] },
+  };
+  const readOnly = { type: 'x', title: 'Database is read-only', status: 409, detail: 'the graph is read-only', code: 7003, retryable: false };
+  const routes = {};
+  for (const prefix of ['/api/', '/api/v1/']) {
+    routes[`POST ${prefix}queries/define`] = [400, problem];
+    routes[`POST ${prefix}schema/set`] = [409, readOnly];
+  }
+  const { fetch } = fakeFetch(routes);
+  const engine = new HttpEngine(INFO, { base: BASE, fetch });
+  const defined = await engine.defineQuery({ name: '' });
+  assert.equal(defined.ok, false);
+  assert.equal(defined.code, 1040);
+  assert.deepEqual(defined.errors, problem.details.errors);
+  assert.equal(defined.error, 'name: empty\ngive it a name');
+  await assert.rejects(engine.setSchema({ mode: 'none' }, 'closed'), (err) => {
+    assert.equal(err.message, 'the graph is read-only');
+    assert.equal(err.status, 409);
+    assert.equal(err.problem.code, 7003);
+    return true;
+  });
+});

@@ -802,11 +802,14 @@ impl graphersal::changes::CommitHook for ReadOnlyGraph {
         &mut self,
         _: &graphersal::changes::ChangeSet,
     ) -> Result<(), graphersal::changes::HookError> {
-        Err(Box::new(graphersal::changes::HookRefusal::new(
-            "the graph is served read-only: writes are refused",
-            "Run reading queries only; to change the data, start graphersal without \
-             --read-only on a copy the process may write.",
-        )))
+        Err(Box::new(
+            graphersal::changes::HookRefusal::new(
+                "the graph is served read-only: writes are refused",
+                "Run reading queries only; to change the data, start graphersal without \
+                 --read-only on a copy the process may write.",
+            )
+            .with_code(graphersal::error::ErrorCode::READ_ONLY),
+        ))
     }
 }
 

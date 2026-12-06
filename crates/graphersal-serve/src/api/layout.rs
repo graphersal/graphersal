@@ -12,10 +12,10 @@ use graphersal::exec::CancelToken;
 use super::value;
 use crate::context::Context;
 use crate::http::{HttpError, Method, Request, Response};
-use graphersal_session::problem::codes;
 use crate::runs::RunKind;
 use graphersal_session::Session;
 use graphersal_session::layout::LayoutRequest;
+use graphersal_session::problem::codes;
 use serde_json::{Value, json};
 
 /// The slice budget when a request names none, in milliseconds.
@@ -58,7 +58,8 @@ pub(super) fn route(
     endpoint: &str,
 ) -> Result<Response, HttpError> {
     if *method != Method::Post {
-        return Err(HttpError::coded(codes::METHOD_NOT_ALLOWED,
+        return Err(HttpError::coded(
+            codes::METHOD_NOT_ALLOWED,
             format!("method {method} is not allowed on /api/{endpoint}"),
         ));
     }
@@ -100,6 +101,9 @@ pub(super) fn route(
                 with_positions(s, status)
             })?)
         }
-        _ => Err(HttpError::coded(codes::UNKNOWN_ENDPOINT, format!("unknown endpoint /api/{endpoint}"))),
+        _ => Err(HttpError::coded(
+            codes::UNKNOWN_ENDPOINT,
+            format!("unknown endpoint /api/{endpoint}"),
+        )),
     }
 }

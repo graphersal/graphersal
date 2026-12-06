@@ -624,7 +624,8 @@ impl Session {
                          the live graph (Store menu: Back to the live graph) and run the write \
                          there, or {fork}."
                     ),
-                ),
+                )
+                .with_code(graphersal::error::ErrorCode::READ_ONLY),
             }))
             .map_err(|err| StoreError::internal(err.to_string()))?;
         let graph = self.load_shared(graph, &label, "store-view")?;

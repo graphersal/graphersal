@@ -301,7 +301,7 @@ pub mod codes {
         STORE_LOCKED = 4006, "store_locked", "Store locked", 409, true;
         /// A format or version this release cannot read or write.
         UNSUPPORTED_FORMAT = 4007, "unsupported_format", "Unsupported format", 500, false;
-        /// A backup was refused or is damaged.
+        /// A backup stopped on damage (of the store or of the copy).
         BACKUP_FAILED = 4008, "backup_failed", "Backup failed", 500, false;
         /// A data integrity conflict (the generic data code).
         DATA_CONFLICT = 5000, "data_conflict", "Data conflict", 409, false;
@@ -462,13 +462,15 @@ impl Problem {
             .map(|errors| {
                 errors
                     .iter()
-                    .map(|error| match (error["field"].as_str(), error["message"].as_str()) {
-                        (Some(field), Some(message)) if !field.is_empty() => {
-                            format!("{field}: {message}")
-                        }
-                        (_, Some(message)) => message.to_string(),
-                        _ => error.to_string(),
-                    })
+                    .map(
+                        |error| match (error["field"].as_str(), error["message"].as_str()) {
+                            (Some(field), Some(message)) if !field.is_empty() => {
+                                format!("{field}: {message}")
+                            }
+                            (_, Some(message)) => message.to_string(),
+                            _ => error.to_string(),
+                        },
+                    )
                     .collect::<Vec<_>>()
                     .join("; ")
             })
@@ -561,7 +563,9 @@ impl From<&SessionError> for Problem {
         match err {
             SessionError::Graph(err) => Problem::of_error(err.code(), &**err),
             SessionError::Persist(err) => Problem::of_error(err.code(), &**err),
-            other => Problem::of_diagnostic(ProblemCode::of_engine(other.code()), &other.to_string()),
+            other => {
+                Problem::of_diagnostic(ProblemCode::of_engine(other.code()), &other.to_string())
+            }
         }
     }
 }
@@ -652,10 +656,9 @@ pub fn of_failure_answer(answer: &Value) -> Option<Problem> {
             }
             problem
         }
-        Value::String(text) => Problem::of_diagnostic(
-            code_of(answer).unwrap_or(codes::OPERATION_FAILED),
-            text,
-        ),
+        Value::String(text) => {
+            Problem::of_diagnostic(code_of(answer).unwrap_or(codes::OPERATION_FAILED), text)
+        }
         _ => Problem::new(
             code_of(answer).unwrap_or(codes::OPERATION_FAILED),
             codes::OPERATION_FAILED.title(),
@@ -774,7 +777,10 @@ const MEANINGS: &[(u16, &str)] = &[
         3,
         "The body's media type is not accepted (`Content-Type: application/json`).",
     ),
-    (4, "The body or its options hold a key the endpoint does not know."),
+    (
+        4,
+        "The body or its options hold a key the endpoint does not know.",
+    ),
     (
         5,
         "The body lacks a field, has one of the wrong type or is not an object; a malformed request header.",
@@ -797,28 +803,46 @@ const MEANINGS: &[(u16, &str)] = &[
         1001,
         "The query text does not parse (Rhai, GQL). GQL: `details.gqlstatus`, `details.line`, `details.column`.",
     ),
-    (1002, "The query calls a function or step the DSL does not have."),
+    (
+        1002,
+        "The query calls a function or step the DSL does not have.",
+    ),
     (
         1003,
         "The GQL query parses but means nothing (an unknown variable, a misplaced aggregate).",
     ),
-    (1004, "A query parameter is invalid (name, reserved name, depth, value)."),
-    (1005, "The saved query needs a parameter the call does not give."),
-    (1006, "The saved query does not declare a parameter the call gives."),
+    (
+        1004,
+        "A query parameter is invalid (name, reserved name, depth, value).",
+    ),
+    (
+        1005,
+        "The saved query needs a parameter the call does not give.",
+    ),
+    (
+        1006,
+        "The saved query does not declare a parameter the call gives.",
+    ),
     (1007, "A parameter value does not fit its declaration."),
     (1010, "No saved query of this name."),
     (
         1011,
         "The saved query's definition is invalid. `details.errors`: `[{field, message}]`.",
     ),
-    (1012, "No catalog definition (index, job, rule) of this name."),
+    (
+        1012,
+        "No catalog definition (index, job, rule) of this name.",
+    ),
     (1020, "The schema document is not valid."),
     (1030, "An option is invalid, locked or above its ceiling."),
     (
         1040,
         "A definition has invalid fields. `details.errors`: `[{field, message}]`.",
     ),
-    (1041, "A run id is malformed, or a cancel lacks what identifies its runs."),
+    (
+        1041,
+        "A run id is malformed, or a cancel lacks what identifies its runs.",
+    ),
     (
         1050,
         "The traversal is built wrongly: a misplaced step or modulator, an undeclared step label.",
@@ -843,11 +867,17 @@ const MEANINGS: &[(u16, &str)] = &[
     (3000, "An operation failed while it ran."),
     (3001, "A value of the wrong type for the operation."),
     (3002, "A property the element does not have."),
-    (3003, "A step, construct or operation that is not supported."),
+    (
+        3003,
+        "A step, construct or operation that is not supported.",
+    ),
     (3004, "A `merge_v` whose vertex cannot be resolved."),
     (3005, "An invalid merge map or override."),
     (3006, "A vertex or edge that does not exist."),
-    (3007, "Overflow, division by zero, a failing `math()` expression."),
+    (
+        3007,
+        "Overflow, division by zero, a failing `math()` expression.",
+    ),
     (
         3008,
         "An invalid value for the operation (a JSON path, a pattern, a temporal value).",
@@ -861,10 +891,19 @@ const MEANINGS: &[(u16, &str)] = &[
     (4002, "The disk is full."),
     (4003, "The store is damaged or in maintenance mode."),
     (4004, "A commit could not be made durable (journal, sync)."),
-    (4005, "A rollback failed; the graph is poisoned until it is reopened."),
+    (
+        4005,
+        "A rollback failed; the graph is poisoned until it is reopened.",
+    ),
     (4006, "Another process holds the store's lock."),
-    (4007, "A format or version this release cannot read or write."),
-    (4008, "A backup was refused or is damaged."),
+    (
+        4007,
+        "A format or version this release cannot read or write.",
+    ),
+    (
+        4008,
+        "A backup stopped on damage (of the store or of the copy).",
+    ),
     (5000, "A data integrity conflict."),
     (5001, "A write the schema refuses."),
     (
@@ -898,7 +937,10 @@ const MEANINGS: &[(u16, &str)] = &[
         6004,
         "A script or traversal limit was reached (operations, sizes, depth, repeats).",
     ),
-    (6005, "The result is larger than the request's or the host's limit."),
+    (
+        6005,
+        "The result is larger than the request's or the host's limit.",
+    ),
     (6006, "The host's job queue cannot take the request now."),
     (6007, "Too many definitions of one kind."),
     (6008, "The server's connection limit is reached."),
@@ -910,8 +952,14 @@ const MEANINGS: &[(u16, &str)] = &[
     ),
     (7004, "The server is stopping."),
     (7006, "The graph has no source file to save to."),
-    (7007, "An operation running now conflicts (a backup, a job, a prune)."),
-    (7008, "The endpoint needs a store and the graph is not served from one."),
+    (
+        7007,
+        "An operation running now conflicts (a backup, a job, a prune).",
+    ),
+    (
+        7008,
+        "The endpoint needs a store and the graph is not served from one.",
+    ),
     (7009, "A run with this run id is in flight already."),
 ];
 
@@ -923,7 +971,12 @@ mod tests {
     fn the_table_is_ordered_unique_and_in_its_ranges() {
         let all = ProblemCode::all();
         for pair in all.windows(2) {
-            assert!(pair[0].code < pair[1].code, "{} {}", pair[0].code, pair[1].code);
+            assert!(
+                pair[0].code < pair[1].code,
+                "{} {}",
+                pair[0].code,
+                pair[1].code
+            );
         }
         let mut names = std::collections::HashSet::new();
         let mut titles = std::collections::HashSet::new();
@@ -933,7 +986,11 @@ mod tests {
             assert!(code.code >= 1 && code.code < 8000, "{}", code.code);
             // Hosts own x500-x999 (and 9500-9999).
             assert!(code.code % 1000 < 500, "{} is in a host range", code.code);
-            assert!(!meaning(code.code).is_empty(), "{} has no meaning", code.code);
+            assert!(
+                !meaning(code.code).is_empty(),
+                "{} has no meaning",
+                code.code
+            );
             assert!(
                 matches!(code.status, 400..=599),
                 "{}: status {}",
@@ -996,7 +1053,8 @@ mod tests {
 
     #[test]
     fn in_band_failures_become_problems() {
-        let fields = serde_json::json!({"ok": false, "errors": [{"field": "name", "message": "empty"}]});
+        let fields =
+            serde_json::json!({"ok": false, "errors": [{"field": "name", "message": "empty"}]});
         let problem = of_failure_answer(&fields).unwrap();
         assert_eq!(problem.code(), codes::INVALID_DEFINITION);
         assert_eq!(problem.detail(), "name: empty");
@@ -1004,7 +1062,10 @@ mod tests {
         let coded = failure(ErrorCode::READ_ONLY, "the graph is read-only");
         assert_eq!(of_failure_answer(&coded).unwrap().status(), 409);
         let plain = serde_json::json!({"ok": false, "error": "nope"});
-        assert_eq!(of_failure_answer(&plain).unwrap().code(), codes::OPERATION_FAILED);
+        assert_eq!(
+            of_failure_answer(&plain).unwrap().code(),
+            codes::OPERATION_FAILED
+        );
         assert!(of_failure_answer(&serde_json::json!({"ok": true})).is_none());
     }
 
@@ -1012,8 +1073,8 @@ mod tests {
     /// (`GRAPHERSAL_UPDATE_BOOK=1` rewrites it).
     #[test]
     fn the_book_error_page_is_current() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../book/src/http/errors.md");
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../book/src/http/errors.md");
         let page = book_page();
         if std::env::var_os("GRAPHERSAL_UPDATE_BOOK").is_some() {
             if let Some(dir) = path.parent() {

@@ -1065,10 +1065,12 @@ impl Session {
         let text = self.execute_with_cancel(script, &options, authorizer, cancel);
         let answer: Value = match serde_json::from_str(&text) {
             Ok(answer) => answer,
-            Err(err) => return api_failure(
-                format!("malformed engine answer: {err}"),
-                graphersal::error::ErrorCode::INTERNAL_ERROR,
-            ),
+            Err(err) => {
+                return api_failure(
+                    format!("malformed engine answer: {err}"),
+                    graphersal::error::ErrorCode::INTERNAL_ERROR,
+                );
+            }
         };
         let ok = answer["ok"].as_bool().unwrap_or(false);
         let mutated = answer["mutated"].as_bool().unwrap_or(false);
@@ -1138,11 +1140,12 @@ impl Session {
 /// The JSON answer of an API run's text ([`Session::run_gql_text`],
 /// [`Session::run_saved_query_text`]).
 fn answer_value(text: &str) -> Value {
-    serde_json::from_str(text)
-        .unwrap_or_else(|err| api_failure(
-                format!("malformed engine answer: {err}"),
-                graphersal::error::ErrorCode::INTERNAL_ERROR,
-            ))
+    serde_json::from_str(text).unwrap_or_else(|err| {
+        api_failure(
+            format!("malformed engine answer: {err}"),
+            graphersal::error::ErrorCode::INTERNAL_ERROR,
+        )
+    })
 }
 
 /// The answer of an API run ([`Session::run_saved_query`], [`Session::run_gql`]) refused before

@@ -83,7 +83,7 @@ Codes are grouped by their thousands: `0001`-`0999` general and protocol, `1000`
 | <a id="4005"></a>`4005` | `rollback_failed` | Rollback failed | 500 | no | A rollback failed; the graph is poisoned until it is reopened. |
 | <a id="4006"></a>`4006` | `store_locked` | Store locked | 409 | yes | Another process holds the store's lock. |
 | <a id="4007"></a>`4007` | `unsupported_format` | Unsupported format | 500 | no | A format or version this release cannot read or write. |
-| <a id="4008"></a>`4008` | `backup_failed` | Backup failed | 500 | no | A backup was refused or is damaged. |
+| <a id="4008"></a>`4008` | `backup_failed` | Backup failed | 500 | no | A backup stopped on damage (of the store or of the copy). |
 | <a id="5000"></a>`5000` | `data_conflict` | Data conflict | 409 | no | A data integrity conflict. |
 | <a id="5001"></a>`5001` | `schema_violation` | Schema violation | 422 | no | A write the schema refuses. |
 | <a id="5002"></a>`5002` | `existing_data_violates_schema` | Existing data violates the schema | 422 | no | The graph's existing data violates the schema. `details.groups`. |
