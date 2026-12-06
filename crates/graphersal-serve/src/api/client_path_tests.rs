@@ -291,3 +291,77 @@ fn the_allow_list_mode_keeps_its_rules_for_a_saved_gql_query() {
     let denied = answer(&handle(&full, marked));
     assert_eq!(denied["ok"], false, "{denied}");
 }
+
+/// A raw JSON text posted to `url`.
+fn post_text(context: &Arc<Context>, url: &str, body: &str) -> Response {
+    let request = Request::new(Method::Post, url, Cursor::new(body.as_bytes().to_vec()))
+        .with_header("Host", HOST)
+        .with_header("Content-Type", "application/json")
+        .with_body_length(Some(body.len()));
+    handle(context, request)
+}
+
+#[test]
+fn an_integer_literal_beyond_int64_is_a_400_on_every_query_endpoint() {
+    let context = builder().build();
+    for (url, body) in [
+        (
+            "/api/v1/gql",
+            r#"{"query": "RETURN $x AS x", "params": {"x": 100000000000000000000}}"#,
+        ),
+        (
+            "/api/v1/gremlin",
+            r#"{"query": "x", "params": {"x": 9223372036854775808}}"#,
+        ),
+        (
+            "/api/v1/query",
+            r#"{"name": "older", "params": {"min": -9223372036854775809}}"#,
+        ),
+    ] {
+        let response = post_text(&context, url, body);
+        let text = String::from_utf8_lossy(response.body()).into_owned();
+        assert_eq!(response.status(), 400, "{url}: {text}");
+        assert!(text.contains("outside the int64 range"), "{url}: {text}");
+    }
+    // The same number as a float, or as a tagged int64 within range, is accepted.
+    let got = answer(&post_text(
+        &context,
+        "/api/v1/gql",
+        r#"{"query": "RETURN $x AS x, $y AS y", "params": {"x": 1e20,
+            "y": {"@type": "g:Int64", "@value": "-9223372036854775808"}}}"#,
+    ));
+    assert_eq!(got["ok"], true, "{got}");
+    assert_eq!(got["results"][0]["x"], json!(1e20), "{got}");
+    assert_eq!(
+        got["results"][0]["y"],
+        json!({"@type": "g:Int64", "@value": "-9223372036854775808"}),
+        "{got}"
+    );
+}
+
+#[test]
+fn typed_parameters_come_back_in_the_same_encoding() {
+    let context = builder().build();
+    let params = json!({
+        "id": {"@type": "g:UUID", "@value": "4b6f3c1e-8a0b-4b5c-9d4e-1f2a3b4c5d6e"},
+        "day": {"@type": "gx:LocalDate", "@value": "2024-03-02"},
+        "obj": {"@type": "graphersal:Object", "@value": {"@type": "mine"}},
+    });
+    let got = answer(&post(
+        &context,
+        "/api/v1/gql",
+        &json!({"query": "RETURN $id AS id, $day AS day, $obj AS obj", "params": params}),
+    ));
+    assert_eq!(got["ok"], true, "{got}");
+    for key in ["id", "day", "obj"] {
+        assert_eq!(got["results"][0][key], params[key], "{key}: {got}");
+    }
+    // A vertex is no parameter.
+    let refused = post(
+        &context,
+        "/api/v1/gremlin",
+        &json!({"query": "x", "params": {"x": {"@type": "g:Vertex", "@value": {}}}}),
+    );
+    let text = String::from_utf8_lossy(refused.body()).into_owned();
+    assert!(text.contains("not a data value"), "{text}");
+}

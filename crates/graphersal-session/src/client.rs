@@ -17,8 +17,11 @@
 //! mutated, changes}` (plus `profile` when asked) is written as JSON text once: the rows of a
 //! returned traversal straight from the execution's values (the engine's value codec), a value a
 //! Rhai body computed straight from the script value
-//! ([`graphersal::script::write_script_results_json`]), with no display, no graph info, no
-//! subgraph and no copy of the results.
+//! ([`graphersal::script::write_script_results_json_with`]), with no display, no graph info, no
+//! subgraph and no copy of the results. Results are written in the typed value encoding
+//! ([`graphersal::script::ValueEncoding::Typed`]: `g:Vertex`, `g:Edge`, `g:Path` with its
+//! labels, `g:UUID`, temporal tags, `g:Int64` beyond 2^53 - 1, ...), and parameters are read in
+//! it ([`json_params`]).
 
 use std::sync::Arc;
 
@@ -715,7 +718,14 @@ pub(crate) fn untyped(value: Value) -> Value {
                 "g:Map" => {
                     json!({"@type": "g:Map", "@value": untyped(payload)})
                 }
-                "graphersal:Object" | "graphersal:Graph" => untyped(payload),
+                // The payload's own keys are literal (its `@type` is the user's).
+                "graphersal:Object" => match payload {
+                    Value::Object(fields) => {
+                        Value::Object(fields.into_iter().map(|(k, v)| (k, untyped(v))).collect())
+                    }
+                    other => other,
+                },
+                "graphersal:Graph" => untyped(payload),
                 "g:Path" => untyped(payload["objects"].clone()),
                 "g:Vertex" => {
                     let mut out = Map::new();
