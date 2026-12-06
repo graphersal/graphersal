@@ -38,8 +38,8 @@ function callRows(list, bucketsMs) {
     name: r.name,
     calls: r.calls,
     errors: r.errors,
-    mean: msText(r.mean_ms),
-    max: msText(r.max_ms),
+    mean: msText((r.mean_us || 0) / 1000),
+    max: msText((r.max_us || 0) / 1000),
     chars: r.answer_chars,
     histogram: histogramText(r.histogram, bucketsMs),
   }));

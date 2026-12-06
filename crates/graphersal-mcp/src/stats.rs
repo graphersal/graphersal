@@ -146,18 +146,13 @@ impl Counters {
             "name": name,
             "calls": calls,
             "errors": self.errors.load(Ordering::Relaxed),
-            "total_ms": ms(total_us),
-            "mean_ms": total_us.checked_div(calls).map_or(0.0, ms),
-            "max_ms": ms(self.max_us.load(Ordering::Relaxed)),
+            "total_us": total_us,
+            "mean_us": total_us.checked_div(calls).unwrap_or(0),
+            "max_us": self.max_us.load(Ordering::Relaxed),
             "histogram": self.histogram.iter().map(|b| b.load(Ordering::Relaxed)).collect::<Vec<_>>(),
             "answer_chars": self.answer_chars.load(Ordering::Relaxed),
         })
     }
-}
-
-/// Microseconds as milliseconds with three decimals.
-fn ms(us: u64) -> f64 {
-    us as f64 / 1000.0
 }
 
 /// Counters by name, at most [`MAX_COUNTED_NAMES`] names (then [`OTHER`]).
