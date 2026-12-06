@@ -33,7 +33,7 @@
 //! // A graph the host already holds (of any storage) is served as it is.
 //! let shared = Arc::new(Graph::new(TraversalGraph::tinkerpop_modern()));
 //! let info = session.load_shared(shared, "host graph", "host").unwrap();
-//! assert_eq!(info["vertexCount"], 6);
+//! assert_eq!(info["vertex_count"], 6);
 //! ```
 //!
 //! Every answer is the same JSON for every storage; a storage shows only what it really lacks:
