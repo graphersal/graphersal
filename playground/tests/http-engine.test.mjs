@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { HttpEngine, hostHeaders } from '../js/engine/http-engine.js';
 import { isProblemDocument, queryAnswer } from '../js/engine/engine.js';
 
-const HOST = { protocol: 'graphersal/1', server: 'graphersal-dev' };
+const HOST = { api: 'graphersal-database/1', server: { name: 'graphersal-dev' } };
 import { createReadyGate } from '../js/ready.js';
 
 const BASE = 'http://127.0.0.1:8080/';
@@ -27,7 +27,7 @@ function fakeFetch(routes) {
   return { fetch, calls };
 }
 
-const INFO = { ...HOST, version: '0.1.0', memoryTracked: true, saveable: true, source: '/tmp/g.json', dev: true };
+const INFO = { ...HOST, engine_version: '0.1.0', memory_tracked: true, saveable: true, source: '/tmp/g.json', dev: true };
 
 test('detect: a dev server answers /api/info; anything else is the wasm playground', async () => {
   const { fetch } = fakeFetch({ 'GET /api/info': [200, INFO] });
@@ -48,9 +48,9 @@ test('detect: a dev server answers /api/info; anything else is the wasm playgrou
   assert.equal(await HttpEngine.detect({ base: BASE, fetch: down }), null);
 });
 
-test('info().dev follows the host\'s dev field; an info without protocol is no engine', async () => {
+test('info().dev follows the host\'s dev field; an info without api is no engine', async () => {
   assert.equal((await new HttpEngine(INFO, { base: BASE, fetch: fakeFetch({}).fetch }).info()).dev, true);
-  const host = { protocol: 'graphersal/1', server: 'graphersal-server', version: '0.1.0' };
+  const host = { api: 'graphersal-database/1', server: { name: 'graphersal-server' }, engine_version: '0.1.0' };
   const other = await HttpEngine.detect({ base: BASE, fetch: fakeFetch({ 'GET /api/info': [200, host] }).fetch });
   assert.ok(other instanceof HttpEngine, 'any host naming the protocol');
   assert.equal((await other.info()).dev, false, 'not a dev server: no DEV badge');
@@ -106,8 +106,8 @@ test('stop cancels on the server and flags the cancelled run as stopped', async 
   assert.equal(res.stopped, true);
   assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ['POST /api/v1/cancel', 'POST /api/ui/execute']);
   // Both name the run: the server cancels exactly it.
-  assert.deepEqual(JSON.parse(calls[0].init.body), { runId: 7 });
-  assert.deepEqual(JSON.parse(calls[1].init.body), { script: 'loop {}', options: {}, runId: 7 });
+  assert.deepEqual(JSON.parse(calls[0].init.body), { run_id: 7 });
+  assert.deepEqual(JSON.parse(calls[1].init.body), { script: 'loop {}', options: {}, run_id: 7 });
 });
 
 test('stop without a run id cancels every run of the page (no body)', async () => {
@@ -226,7 +226,7 @@ test('a Store directory: store info, checkpoint, mark, snapshot downloads', asyn
 });
 
 test('a damaged store: info() carries the maintenance report for the banner', async () => {
-  const maintenance = { recoverable: false, commitSeq: 8, damage: [{ kind: 'wal_record', lost: true, text: 'x' }] };
+  const maintenance = { recoverable: false, commit_seq: 8, damage: [{ kind: 'wal_record', lost: true, text: 'x' }] };
   const engine = new HttpEngine({ ...INFO, store: '/tmp/data', maintenance }, { base: BASE, fetch: fakeFetch({}).fetch });
   const info = await engine.info();
   assert.equal(info.store, '/tmp/data');
@@ -409,7 +409,7 @@ test('info() passes the UI profile and the read-only flag on', async () => {
   assert.equal((await plain.info()).readOnly, false);
   const profile = { name: 'memory', title: 'Memory', startTab: 'o', tabs: [{ id: 'o', title: 'O', module: 'o.js' }] };
   for (const uiProfile of ['demo', profile]) {
-    const engine = new HttpEngine({ ...INFO, uiProfile, readOnly: true }, { base: BASE, fetch: fakeFetch({}).fetch });
+    const engine = new HttpEngine({ ...INFO, ui_profile: uiProfile, read_only: true }, { base: BASE, fetch: fakeFetch({}).fetch });
     assert.deepEqual((await engine.info()).uiProfile, uiProfile);
     assert.equal((await engine.info()).readOnly, true);
   }
@@ -430,7 +430,7 @@ test('runSavedQuery posts {name, params} to /api/v1/query; a refusal rejects wit
       return [200, answer];
     },
   });
-  const engine = new HttpEngine({ ...INFO, apiMode: 'allow-list' }, { base: BASE, fetch });
+  const engine = new HttpEngine({ ...INFO, api_mode: 'allow-list' }, { base: BASE, fetch });
   assert.deepEqual(await engine.runSavedQuery('people', { min_age: 30, project: 'p' }), answer);
   const call = calls.find((c) => c.path === '/api/v1/query');
   assert.equal(call.method, 'POST');
@@ -456,9 +456,9 @@ test('queryAnswer passes the envelope and throws a problem document like a refus
 test('info() names the API mode: allow-list only when the server says so', async () => {
   const plain = new HttpEngine(INFO, { base: BASE, fetch: fakeFetch({}).fetch });
   assert.equal((await plain.info()).apiMode, 'full');
-  const allow = new HttpEngine({ ...INFO, apiMode: 'allow-list' }, { base: BASE, fetch: fakeFetch({}).fetch });
+  const allow = new HttpEngine({ ...INFO, api_mode: 'allow-list' }, { base: BASE, fetch: fakeFetch({}).fetch });
   assert.equal((await allow.info()).apiMode, 'allow-list');
-  const odd = new HttpEngine({ ...INFO, apiMode: 'something' }, { base: BASE, fetch: fakeFetch({}).fetch });
+  const odd = new HttpEngine({ ...INFO, api_mode: 'something' }, { base: BASE, fetch: fakeFetch({}).fetch });
   assert.equal((await odd.info()).apiMode, 'full');
 });
 
@@ -559,7 +559,7 @@ test('host headers: unused, requests and snapshot links are exactly as before', 
 });
 
 test('a host naming apiPaths is spoken to on api/v1/ (public) and api/ui/ (UI-internal) paths', async () => {
-  const versioned = { ...INFO, apiPaths: { v1: '/api/v1', ui: '/api/ui' } };
+  const versioned = { ...INFO, api_paths: { v1: '/api/v1', ui: '/api/ui' } };
   const { fetch, calls } = fakeFetch({
     'GET /api/info': [200, versioned],
     'POST /api/ui/execute': [200, { ok: true, terminal: 'execute', execution: { results: [1], error: null, profile: null } }],

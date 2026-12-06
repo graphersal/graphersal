@@ -94,7 +94,7 @@ in its path (from 0.11.0 on):
   not EXPERIMENTAL (they carry no `x-experimental` marker). Additions come in any
   release; a removal or other breaking change goes deprecate-then-remove with the window above.
   An incompatible redesign would come as a new path version (`/api/v2`), and `GET /api/info`
-  `protocol` (`graphersal/1`) names the major version a server speaks.
+  `api` (`graphersal-database/1`) names the major version a server speaks.
 - **Internal**, under `/api/ui/...`, described by `openapi-ui.json` (EXPERIMENTAL, with
   `x-experimental` and `x-internal: true` on every operation): the endpoints only Graphersal's own UI uses. No guarantee: they may change in
   any release.

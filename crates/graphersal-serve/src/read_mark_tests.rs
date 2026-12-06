@@ -309,10 +309,10 @@ fn info_and_changes_answer_read_only_per_request() {
     let context = mem_context("read-mark-info").build();
     for url in ["/api/info", "/api/v1/changes"] {
         assert_eq!(
-            body_json(&handle(&context, marked(get(url))))["readOnly"],
+            body_json(&handle(&context, marked(get(url))))["read_only"],
             true
         );
-        assert_eq!(body_json(&handle(&context, get(url)))["readOnly"], false);
+        assert_eq!(body_json(&handle(&context, get(url)))["read_only"], false);
     }
     // The mark lives for one request: the context is not read-only.
     assert!(!context.is_read_only());
@@ -344,9 +344,9 @@ fn a_request_filter_marks_requests_read_only() {
         .build();
     let as_user = |request: Request<'static>, user: &str| request.with_header("X-Test-User", user);
     let info = handle(&context, as_user(get("/api/info"), "reader"));
-    assert_eq!(body_json(&info)["readOnly"], true);
+    assert_eq!(body_json(&info)["read_only"], true);
     let info = handle(&context, as_user(get("/api/info"), "writer"));
-    assert_eq!(body_json(&info)["readOnly"], false);
+    assert_eq!(body_json(&info)["read_only"], false);
     let body: &'static [u8] = br#"{"name": "x"}"#;
     let refused = handle(
         &context,

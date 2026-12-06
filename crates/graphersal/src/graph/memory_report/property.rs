@@ -314,10 +314,7 @@ impl MemoryReport {
         map.insert("visited_elements", int(self.visited_elements));
         map.insert("path_depth", int(u64::from(self.path_depth)));
         map.insert("commit_seq", int(self.commit_seq));
-        map.insert(
-            "elapsed_ms",
-            ElementProperty::from(self.elapsed_micros as f64 / 1000.0),
-        );
+        map.insert("elapsed_ms", int(self.elapsed_micros / 1000));
         object(map)
     }
 

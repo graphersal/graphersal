@@ -10,7 +10,7 @@
 `graphersal --server` serves the [Web Playground](../users_guide/web_playground.md) UI over
 HTTP, with the CLI process itself as the engine instead of the WebAssembly worker. It is the same single-page app:
 the page asks the serving origin `GET /api/info` at start, and when a Graphersal host answers
-(its answer names the protocol, `"protocol": "graphersal/1"`), every engine call goes to it over
+(its answer names the API, `"api": "graphersal-database/1"`), every engine call goes to it over
 HTTP. Served from GitHub Pages or any static file
 server, the page stays the WebAssembly playground.
 
@@ -53,7 +53,7 @@ graphersal --graph g.graphml --schema schema.json --server        # a graph file
   `UI: embedded` or `UI: <dir> (embedded fallback)` (in its Server section). A path leaving the UI root (`..`) is a 404.
 - `--ui-profile <NAME|FILE>` (EXPERIMENTAL) chooses the [UI profile](../users_guide/web_playground.md#ui-profiles)
   the pages show: a built-in name (`full`, the default: the whole playground; `demo`) or a JSON
-  file holding a profile object. `GET /api/info` names it as `uiProfile`; a profile's tab modules
+  file holding a profile object. `GET /api/info` names it as `ui_profile`; a profile's tab modules
   are files of the UI, so put them into the `--ui-dir` directory. An unknown name or an invalid
   object is not refused at start: the page shows it as an error (never another profile).
 - After the graph is in memory, stderr shows **what was loaded and how the server runs**, in
@@ -409,13 +409,14 @@ graphersal --graph data.gstore --server --admin-runs --admin-runs-token my-admin
 ```
 
 - `GET /api/v1/admin/runs` lists every run that waits for the session or runs now, oldest first:
-  `{runs: [{id, client, alias, kind, state, cancelled, startedAtMs, durationMs, text, identity,
-  mount}], textHeadChars}`. `client` is `page:<id>` (a browser tab's `X-Graphersal-Client`),
+  `{runs: [{id, client, run_id, kind, state, cancelled, started_at, duration_ms, text, identity,
+  mount}], text_head_chars}`. `run_id` is the client's own id of the run (null without one), `started_at` an RFC 3339
+  instant. `client` is `page:<id>` (a browser tab's `X-Graphersal-Client`),
   `mcp:<MCP session>` or `ai:<conversation>`, under a host that attaches identities prefixed by
   `<length>:<identity>/` (`5:alice/page:tab`); `kind` is `query` (`POST /api/ui/execute`,
   `/api/v1/query`, `/api/v1/gremlin`), `gql` (`POST /api/v1/gql`), `layout`,
   `tool` (an MCP or AI Chat tool call) or `other`; `state` is `queued` or `running`; `text` is the first 200
-  characters of the query (`textHeadChars`).
+  characters of the query (`text_head_chars`).
 - `POST /api/v1/admin/runs/cancel` `{"id": 12}` cancels the run `12` whatever its client: a waiting
   run runs nothing, a running one stops at its next check, and what it changed is rolled back
   (the client gets its usual "Script cancelled" answer). `{cancelled}` says whether the run was
@@ -425,8 +426,8 @@ graphersal --graph data.gstore --server --admin-runs --admin-runs-token my-admin
   only the [`Host`/`Origin` checks](#safety) protect it, so anyone who can reach the server sees
   the other users' query texts.
 - Without `--admin-runs` both endpoints answer `404` ("the run administration is off: start the
-  server with --admin-runs") and `GET /api/info` has no `adminRuns` field. With it, `GET
-  /api/info` answers `adminRuns: {"tokenRequired": true|false}` and the playground shows a
+  server with --admin-runs") and `GET /api/info` has no `admin_runs` field. With it, `GET
+  /api/info` answers `admin_runs: {"token_required": true|false}` and the playground shows a
   **Runs** button in its top bar: a list that reloads every 2 seconds while it is open, with a
   Kill button per run (it asks for the token when the server needs one; the token stays in the
   page's memory).
@@ -1177,12 +1178,12 @@ each answered by a running server with the server's own version in `info.version
 
 Generate a client from the two public files or open them in any OpenAPI viewer. The schemas in
 them are deliberately loose (objects with the documented keys); the table below and the linked
-pages describe every answer. `GET /api/info` names the files (`openapiFiles: {data, admin, ui}`,
-and `openapi`, the data file) and the prefixes (`apiPaths: {v1, ui}`), all under the host's
+pages describe every answer. `GET /api/info` names the files (`openapi_files: {data, admin, ui}`,
+and `openapi`, the data file) and the prefixes (`api_paths: {v1, ui}`), all under the host's
 mount (a multi-database host serving a graph under `/db/<name>/` answers `/db/<name>/api/v1`;
 the host strips the prefix before the core routes, so `/db/<name>/api/v1/...` works like
-`/api/v1/...`). `protocol` (`graphersal/1`) is the major version of the HTTP API: `1` is
-`/api/v1`; an incompatible redesign would come as `/api/v2` with `graphersal/2`.
+`/api/v1/...`). `api` (`graphersal-database/1`) is the major version of the HTTP API: `1` is
+`/api/v1`; an incompatible redesign would come as `/api/v2` with `graphersal-database/2`.
 
 **`GET /api/info` stays unversioned** (and is also served at `/api/v1/info`): it is the
 version-neutral discovery endpoint a client calls before it knows which versions a host speaks.
@@ -1213,7 +1214,7 @@ deprecated ones, new deprecations; reviewing it is a [release step](../for_devel
 **Allow-list mode** (EXPERIMENTAL, for hosts built on the server's core, `graphersal-serve`; the
 `graphersal` CLI never turns it on): a host that serves a UI profile to a page it does not fully
 trust with the graph builds its context with `ContextBuilder::api_allow_list(selection, policy)`.
-The server then answers only `GET /api/info` (with `apiMode: "allow-list"`), `GET /api/v1/changes`
+The server then answers only `GET /api/info` (with `api_mode: "allow-list"`), `GET /api/v1/changes`
 and `POST /api/v1/query` for the saved queries the selection names (folders with their subfolders,
 names, excluded names: `graphersal_session::queries::SavedQuerySelection`), each run under the
 access policy (`graphersal::auth::AccessPolicy`: a write the policy does not allow is refused by
@@ -1230,8 +1231,8 @@ workspace (which reads the whole graph) is shown as an error.
 
 | Endpoint | Engine method |
 |---|---|
-| `GET /api/info` (also `GET /api/v1/info`) | `info()` (`protocol: "graphersal/1"`: the protocol id of this API, by which the page recognizes a Graphersal host; its number is the major version of the HTTP API, `1` = `/api/v1`; `apiPaths`: `{v1, ui}`, where the public and the UI endpoints live; `openapiFiles`: `{data, admin, ui}`, the three OpenAPI descriptions; `server: "graphersal-dev"`: only the host's name; `dev: true`: a development server, the page shows its DEV SERVER badge; `version`, `saveable`, `source`, `presets`: the limits in force, `mcp`: `{endpoint, readOnly, client}` or null, `ai`: `{provider, model, readOnly, sendsDataTo, maxToolCallsPerTurn}` or null (never the key; `sendsDataTo` is the provider's host, null for one on this machine), `damageFound`: `{text, frozen, foundBy, policy, problems}` or null, `embedders`: `[{name, model, dimension, default}]`, the built-in `hash-ngram/1` and every model of the database, `adminRuns`: `{tokenRequired}` only with `--admin-runs`) |
-| `GET /api/v1/changes` | `changes()`: the change feed `{version, commitSeq, recent: [{version, by, commitSeq, detail?}], view, mcp, damageFound, readOnly}` (`readOnly` as in `GET /api/v1/info`: it changes while the server runs when its host turns read-only on or off); `by` is the page's `X-Graphersal-Client` header (every request of the page sends it), `mcp`, or `ai` (an AI Chat conversation, its id in `detail`); under a host that attaches identities, a change made under another identity than the request's (anonymous included) reads `by: "another identity"` without `detail` |
+| `GET /api/info` (also `GET /api/v1/info`) | `info()` (`api: "graphersal-database/1"`: the API id, by which the page recognizes a Graphersal host; its number is the major version of the HTTP API, `1` = `/api/v1`; `api_version`: the revision of the v1 surface; `engine_version`: the engine's version; `server: {name, version}`: the host's name (`graphersal-dev`) and its own version, only names, a host can leave both versions out (`ContextBuilder::hide_versions`, per request `Request::mark_hide_versions`); `capabilities`: what this database offers (`gql`, `gremlin`, `saved_queries`, `schema`, `vectors`, `cancel`, `if_match`, `typed_values`, and when on `store`, `mcp`, `admin_runs`); `api_paths`: `{v1, ui}`, where the public and the UI endpoints live; `openapi_files`: `{data, admin, ui}`, the three OpenAPI descriptions; `dev: true`: a development server, the page shows its DEV SERVER badge; `read_only`: writes are refused for THIS request (the database's mode, or a request the host marked read-only), `database_read_only`: the database's own mode (`--read-only`, a Store the process may not write, the runtime toggle); `saveable`, `source`, `presets`: the limits in force, `mcp`: `{endpoint, read_only, client}` or null, `ai`: `{provider, model, read_only, sends_data_to, max_tool_calls_per_turn}` or null (never the key; `sends_data_to` is the provider's host, null for one on this machine), `damage_found`: `{text, frozen, found_by, policy, problems}` or null, `embedders`: `[{name, model, dimension, default}]`, the built-in `hash-ngram/1` and every model of the database, `admin_runs`: `{token_required}` only with `--admin-runs`) |
+| `GET /api/v1/changes` | `changes()`: the change feed `{version, commit_seq, recent: [{version, by, commit_seq, detail?}], view, mcp, damage_found, read_only}` (`read_only` as in `GET /api/v1/info`: it changes while the server runs when its host turns read-only on or off); `by` is the page's `X-Graphersal-Client` header (every request of the page sends it; `null` for a request without one), `mcp`, or `ai` (an AI Chat conversation, its id in `detail`); under a host that attaches identities, a change made under another identity than the request's (anonymous included) reads `by: "another identity"` without `detail` |
 | `POST /mcp` | the MCP endpoint (with `--mcp`, [above](#mcp-an-ai-agent-on-the-same-graph)) |
 | `POST /api/ui/ai/conversations` | with `--ai` (EXPERIMENTAL): a new AI Chat conversation `{id}` (random, 128 bits) owned by the page's `X-Graphersal-Client` (required); every other client gets `403` for it, an unknown id is `404`, and without `--ai` every `/api/ui/ai/*` is `404` |
 | `POST /api/ui/ai/conversations/<id>/messages` `{text}` | starts a turn on the server (`{turn}`; `409` while one runs): the provider is called, the tools it asks for run on the session like MCP tool calls (commits in the change feed as `ai`), until it answers without a tool call or reaches `max_tool_calls_per_turn` |
@@ -1243,8 +1244,8 @@ workspace (which reads the whole graph) is shown as an error.
 | `POST /api/v1/query` `{name, params?, options?, run_id?}` | `runSavedQuery(name, params)`, the profile API's `query`: one run of the saved query `name` with the named arguments `params` (the caller passes every parameter; the server binds none), without the display, answered with the [one query envelope](#the-query-endpoints-one-request-one-answer): `200` `{results, columns?, mutated, changes, counters, commit_seq, run_id?, profile?}` (every result, never cut; `columns` for a query written in GQL) or the problem document of the failure with its status (an unknown query `404`, a parameter its schema refuses `400`, a denied write `403`) |
 | `POST /api/v1/gql` `{query, params?, options?, run_id?}` | for GQL users: one run of the GQL query `query` with the parameter values `params` (an object, `$name` reads the entry `name`; in the [typed value encoding](#the-query-endpoints-one-request-one-answer): an integer stays an integer, an object a map), no Rhai string around it. ONE unit like `POST /api/ui/execute` (a write commits on success, a failure rolls everything back), answered with the one query envelope: `200` `{results, columns, mutated, changes, counters, commit_seq, run_id?, profile?}` (one JSON object per row, every row, never cut; `columns` the `RETURN` names in order, `[]` for a write without `RETURN`) or the failure's problem document (a syntax error `400`, a missing parameter `400`, a denied write `403`, a write while the server is read-only `409`, a failing expression `422`). Refused in allow-list mode (403); a run of kind `gql` in the run administration. Example: `curl -s -X POST localhost:8080/api/v1/gql -H 'Content-Type: application/json' -d '{"query": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name", "params": {"min": 30}}'` answers `{"results":[{"name":"josh"},{"name":"peter"}],"columns":["name"],"mutated":false,"changes":{...},"counters":{...},"commit_seq":null}` |
 | `POST /api/v1/gremlin` `{query, params?, options?, run_id?}` | for Gremlin clients: one run of the Gremlin text `query` (a script, as `POST /api/ui/execute` takes it) with the parameter values `params` (an object: each entry is a script variable of its name, all of them the map `params`; typed like the parameters of `POST /api/v1/gql`), never spliced into the text; the text is parsed once per server thread, so send a fixed text and vary `params` ([Gremlin with parameters](#gremlin-with-parameters)). ONE unit like `POST /api/ui/execute`, answered with the one query envelope (no `columns`) or the failure's problem document (a script error carries `details.position`); `options.profile` adds `profile` for a text whose value is a traversal. Refused in allow-list mode (403); a run of kind `query` in the run administration, its text without the parameters |
-| `POST /api/v1/cancel` | `stop(runId)`: cancels the client's run `runId` (body `{"runId": 7}`, the integer given to `POST /api/v1/execute`; a string is `1041`), or without a body every run of the client; the `X-Graphersal-Client` header is required here (`400`/`1041` without it) (queries, layout slices); never another client's, and under a host that attaches identities never another identity's with the same page id: `{cancelled}` |
-| `GET /api/v1/admin/runs` | with `--admin-runs` (EXPERIMENTAL; [Run administration](#run-administration)): every client's queued and running runs `{runs: [{id, client, alias, kind, state, cancelled, startedAtMs, durationMs, text, identity, mount}], textHeadChars}`; the header `X-Graphersal-Admin-Token` with `--admin-runs-token`; `404` without the flag |
+| `POST /api/v1/cancel` | `stop(runId)`: cancels the client's run `run_id` (body `{"run_id": 7}`, the integer given to `POST /api/v1/execute`; a string is `1041`), or without a body every run of the client; the `X-Graphersal-Client` header is required here (`400`/`1041` without it) (queries, layout slices); never another client's, and under a host that attaches identities never another identity's with the same page id: `{cancelled}` |
+| `GET /api/v1/admin/runs` | with `--admin-runs` (EXPERIMENTAL; [Run administration](#run-administration)): every client's queued and running runs `{runs: [{id, client, run_id, kind, state, cancelled, started_at, duration_ms, text, identity, mount}], text_head_chars}`; the header `X-Graphersal-Admin-Token` with `--admin-runs-token`; `404` without the flag |
 | `POST /api/v1/admin/runs/cancel` `{id}` | with `--admin-runs`: cancels the run `id` whatever its client: `{cancelled}` |
 | `GET /api/ui/schema` | `schema()` (the schema views) |
 | `GET /api/v1/schema/stored`, `GET /api/v1/schema/infer` | `getSchema()`, `inferSchema()` |
@@ -1263,7 +1264,7 @@ workspace (which reads the whole graph) is shown as an error.
 | `POST /api/ui/element/create` `{kind: "vertex", labels, id?, properties: [[key, typed]], validateOnly?}` or `{kind: "edge", label, from, to, id?, properties, validateOnly?}` | `createElement(request)`: creates the element as ONE commit, validated by the engine (labels, connections, required properties, types); every property is tried, so all bad values come back at once: `{ok: true, created, element, drawn: {kind, id, label, caption, source?, target?}}` or `{ok: false, errors: [{field, message, help?}]}` (`field` a property key, `label`, `id`, `from`/`to` or `general`; always 200). `validateOnly` runs it as a dry run (no commit, no automatic id used up) |
 | `POST /api/ui/element/delete` `{kind, id, validateOnly?}` | `deleteElement(request)`: deletes a vertex with its edges, or an edge, as ONE commit: `{ok: true, deleted, edges}` (`edges`: the edges removed with the vertex; with `validateOnly` they are counted and nothing is deleted) or `{ok: false, errors}`. Creating and deleting are refused, like `element/update`, while the graph is read-only (a past state's view, a backup, maintenance mode) |
 | `POST /api/ui/layout` | `layoutStart(input, options)`: starts the engine's force layout of a drawing (`{vertexCount, edgeSource, edgeTarget, seed?, iterations?, budgetMs?}`) and runs its first slice; answers the job's status `{job, state, iterations, totalIterations, progress, elapsedMs, vertexCount, cached}`, with `positions` (`x, y` per vertex) once `state` is `done` or `cancelled`. A drawing laid out recently comes from the cache at once |
-| `POST /api/ui/layout/step` | `layoutStep(job, budgetMs)`: the next slice (`{job, budgetMs?}`, default 100 ms, at most 500); Stop (`POST /api/v1/cancel` without a `runId`) ends a running or waiting slice as `cancelled` |
+| `POST /api/ui/layout/step` | `layoutStep(job, budgetMs)`: the next slice (`{job, budgetMs?}`, default 100 ms, at most 500); Stop (`POST /api/v1/cancel` without a `run_id`) ends a running or waiting slice as `cancelled` |
 | `POST /api/ui/layout/cancel` | `layoutCancel(job)`: ends the job, keeping the positions reached so far |
 | `GET /api/ui/completions`, `GET /api/ui/token-values`, `GET /api/v1/memory` | `completions()`, `tokenValues()`, `memoryUsage()` |
 | `GET /api/v1/statistics` | `statistics()`: `{statistics, memory, process, limits: {presets, defaults}}`. `process` is the memory the process holds beside the graph (`GraphStatistics` stays data counts): `memory` is the whole process (`live_heap_bytes`: the bytes the Rust allocator holds, from the CLI's tracking allocator; `rss_bytes` and `peak_rss_bytes`: the resident set size, from `/proc/self/status` `VmRSS`/`VmHWM` on Linux and from `ps -o rss=` on macOS, where the peak is the highest value any report of this server has seen; no RSS on Windows or other platforms; each member is left out when unknown; `source` is `proc`, `ps`, `allocator` or `none`; the WebAssembly playground adds `wasm_memory_bytes`, the linear memory size, `source` `wasm`; beside them the process memory bar: `used_bytes` (the tracked live heap, else the sum of the known segments with `used_tracked` false), `limit_bytes` and `used_percent` (the process ceiling and the share used; absent with `--memory-limit none`), `limit_source` (`configured`, `cgroup`, `physical`, `wasm`, `none`, `unknown`), `segments` (`[{name, bytes}]`: `structure`, `properties`, `compressed`, `indexes`, `models`, then `other` when tracked), `compression {plain_bytes, stored_bytes}` when values are compressed or deduplicated, `estimate_above_heap: true` when the graph's estimate exceeds the live heap, or `limit_error` when the ceiling cannot be read; see [Seeing how full the process is](../users_guide/resource_limits.md#seeing-how-full-the-process-is)), `models` lists every loaded embedding model that reports its size (`name`, `model`, `dimension`, `bytes`, `default`; an estimate of the weights and the tokenizer), and `aiChat {conversations, historyBytes, historyUncompressedBytes}` (the bytes the stored chat history takes, compressed per finished turn, and the bytes it would take uncompressed) is added when the server runs with `--ai`. The MCP `statistics` tool returns the same |
@@ -1327,7 +1328,7 @@ typed value encoding (plain JSON values, `{"@type": "g:UUID", "@value": ".."}`, 
 `g:Int64` beyond 2^53, ...; an integer literal beyond the int64 range is `400`, never a float).
 `run_id` is the client's integer id of the run (0 to 2^53-1, [run identity](#run-identity-and-disconnects)).
 An **unknown key**, at the top or in `options`, is `400` with code `0004` (`unknown_field`) and
-`details.field` naming it (`runId`, `options.max_rows`): a field a later version adds is never
+`details.field` naming it (`run_id`, `options.max_rows`): a field a later version adds is never
 silently ignored. `options` (every key optional):
 
 | Option | Meaning |
@@ -1405,7 +1406,7 @@ curl -s -X POST localhost:8080/api/v1/gremlin -H 'Content-Type: application/json
   `POST /api/ui/execute`; `changes` says what was written.
 - **Access** as for `POST /api/v1/gql`: the playground's authorizer, the reading one on a request
   the host marked read-only, not offered in allow-list mode; `POST /api/v1/cancel` with the
-  request's `run_id` (as `runId`, the cancel body's key) stops it.
+  request's `run_id` (the same key in the cancel body) stops it.
 
 ## Run identity and disconnects
 

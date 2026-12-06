@@ -10,7 +10,7 @@ import {
 } from '../js/journal.js';
 import { HttpEngine } from '../js/engine/http-engine.js';
 
-const HOST = { protocol: 'graphersal/1', server: 'graphersal-dev' };
+const HOST = { api: 'graphersal-database/1', server: { name: 'graphersal-dev' } };
 
 const T0 = Date.UTC(2026, 9, 31, 9, 15, 2, 345) * 1000 + 678; // µs
 
@@ -215,7 +215,7 @@ test('the dev server engine asks GET /api/v1/journal with the request keys as pa
     const u = new URL(url);
     calls.push({ method: init.method || 'GET', path: u.pathname, search: u.searchParams });
     const body = u.pathname === '/api/info'
-      ? { ...HOST, version: '0.5.0', dev: true }
+      ? { ...HOST, engine_version: '0.5.0', dev: true }
       : page;
     return { ok: true, status: 200, text: async () => JSON.stringify(body) };
   };

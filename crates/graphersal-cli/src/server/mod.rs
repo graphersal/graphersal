@@ -680,7 +680,7 @@ pub fn run(cli: &Cli) -> i32 {
         .read_only(read_only)
         .mcp(mcp)
         .hooks(hooks);
-    // `--ui-profile`: what the playground pages show (`GET /api/info` `uiProfile`).
+    // `--ui-profile`: what the playground pages show (`GET /api/info` `ui_profile`).
     let context = match cli.ui_profile.clone() {
         Some(profile) => context.ui_profile(profile),
         None => context,
@@ -782,8 +782,8 @@ impl graphersal::storage::MemorySource for ServerMemory {
 }
 
 /// What the dev server adds to `graphersal_serve`'s API: the AI Chat (its endpoints, `ai` of
-/// `GET /api/info`, `process.aiChat` of the statistics) and the embedding models the start found
-/// (`embedders` and `modelsNote` of `GET /api/info`, `process.models` without an open Store).
+/// `GET /api/info`, `process.ai_chat` of the statistics) and the embedding models the start found
+/// (`embedders` and `models_note` of `GET /api/info`, `process.models` without an open Store).
 struct CliHooks {
     #[cfg(feature = "ai")]
     ai: Option<Arc<ai::Ai>>,
@@ -791,20 +791,20 @@ struct CliHooks {
 
 impl Hooks for CliHooks {
     fn add_info(&self, context: &Context, info: &mut Value) {
-        // The AI Chat (`--ai`): `{provider, model, readOnly, sendsDataTo, maxToolCallsPerTurn}`
+        // The AI Chat (`--ai`): `{provider, model, read_only, sends_data_to, max_tool_calls_per_turn}`
         // (never the key), or null.
         info["ai"] = self.ai_status();
         // The embedders queries can call: the built-in hash-ngram/1 and the models of the
         // served database (`[{name, model, dimension, default, license, state}]`), with the
-        // note when it holds models but none is the default (`modelsNote`).
+        // note when it holds models but none is the default (`models_note`).
         info["embedders"] = embedders_value(context);
-        info["modelsNote"] = json!(
+        info["models_note"] = json!(
             models_of(context)
                 .and_then(|(models, place)| crate::cli::no_default_note(&models, &place))
         );
     }
 
-    /// `process.aiChat {conversations, historyBytes}` when the AI Chat is on
+    /// `process.ai_chat {conversations, history_bytes}` when the AI Chat is on
     /// ([`ai::process_memory`]), and without an open Store the database's loaded models in
     /// `process.models` ([`served_model_values`]).
     fn add_process_statistics(&self, context: &Context, statistics: &mut Value) {
@@ -826,7 +826,7 @@ impl Hooks for CliHooks {
         if let Some(chat) = self.ai.as_deref().and_then(ai::process_memory)
             && let Some(process) = statistics.get_mut("process").and_then(Value::as_object_mut)
         {
-            process.insert("aiChat".to_string(), chat);
+            process.insert("ai_chat".to_string(), chat);
         }
     }
 

@@ -147,22 +147,22 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
     assert_eq!(mark.status(), 200, "{}", text(&mark));
     assert!(!context.is_read_only());
     assert_eq!(
-        body_json(&handle(&context, get("/api/info")))["readOnly"],
+        body_json(&handle(&context, get("/api/info")))["read_only"],
         false
     );
     assert_eq!(
-        body_json(&handle(&context, get("/api/v1/changes")))["readOnly"],
+        body_json(&handle(&context, get("/api/v1/changes")))["read_only"],
         false
     );
 
     context.set_read_only(true).expect("read-only turns on");
     assert!(context.is_read_only());
     assert_eq!(
-        body_json(&handle(&context, get("/api/info")))["readOnly"],
+        body_json(&handle(&context, get("/api/info")))["read_only"],
         true
     );
     let feed = body_json(&handle(&context, get("/api/v1/changes")));
-    assert_eq!(feed["readOnly"], true, "{feed}");
+    assert_eq!(feed["read_only"], true, "{feed}");
 
     // A writing query: the commit hook's one diagnostic, nothing written.
     let refused = execute(&context, "g.add_v(\"thing\").iterate()");
@@ -262,7 +262,7 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
     context.set_read_only(false).expect("read-only turns off");
     assert!(!context.is_read_only());
     assert_eq!(
-        body_json(&handle(&context, get("/api/info")))["readOnly"],
+        body_json(&handle(&context, get("/api/info")))["read_only"],
         false
     );
     let written = execute(&context, "g.add_v(\"thing\").iterate()");
@@ -360,7 +360,7 @@ fn a_context_built_read_only_refuses_from_its_first_job_with_the_hosts_help() {
         .build();
     assert!(context.is_read_only());
     assert_eq!(
-        body_json(&handle(&context, get("/api/info")))["readOnly"],
+        body_json(&handle(&context, get("/api/info")))["read_only"],
         true
     );
     let refused = execute(&context, "g.add_v(\"thing\").iterate()");
@@ -399,7 +399,7 @@ fn without_the_toggle_read_only_is_fixed_and_cannot_be_set() {
     assert!(context.is_read_only());
     // The host refuses the writes itself (the CLI's hook); the core only answers the flag.
     let feed = body_json(&handle(&context, get("/api/v1/changes")));
-    assert_eq!(feed["readOnly"], true, "{feed}");
+    assert_eq!(feed["read_only"], true, "{feed}");
     let written = execute(&context, "g.add_v(\"thing\").iterate()");
     assert!(written["error"].is_null(), "{written}");
     // The scheduled jobs are not refused by a toggle it does not have.
@@ -524,7 +524,7 @@ mod mcp {
         assert!(page.to_string().contains(READ_ONLY_HEADLINE), "{page}");
         assert_eq!(vertices(&context), 7);
         // What the endpoint reports follows the toggle (the profile stays as it is).
-        assert_eq!(info(&server)["readOnly"], true);
+        assert_eq!(info(&server)["read_only"], true);
         assert_eq!(info(&server)["mcp"]["read_only"], true);
         let changes = body_json(&server.handle(get("/api/v1/changes")));
         assert_eq!(changes["mcp"]["read_only"], true, "{changes}");

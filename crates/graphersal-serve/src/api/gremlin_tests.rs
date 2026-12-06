@@ -650,7 +650,7 @@ fn a_running_text_is_stopped_by_its_run_id() {
         std::thread::spawn(move || handle(&context, post("/api/v1/gremlin", body.as_bytes())))
     };
     wait_for_runs(&runs, 1);
-    let cancel = handle(&context, post("/api/v1/cancel", br#"{"runId": 1}"#));
+    let cancel = handle(&context, post("/api/v1/cancel", br#"{"run_id": 1}"#));
     assert_eq!(body_json(&cancel)["cancelled"], true, "{}", text(&cancel));
     let answer = running.join().expect("the request thread");
     assert_eq!(answer.status(), 409);

@@ -15,7 +15,7 @@ import {
 } from '../js/server-mode.js';
 import { HttpEngine, PROTOCOLS, isEngineInfo } from '../js/engine/http-engine.js';
 
-const DEV_INFO = { protocol: 'graphersal/1', server: 'graphersal-dev' };
+const DEV_INFO = { api: 'graphersal-database/1', server: { name: 'graphersal-dev' } };
 import { editModeState } from '../js/graph/edit-mode.js';
 import { mcpBadgeTitle, mcpEndpointUrl } from '../js/change-feed.js';
 
@@ -174,7 +174,7 @@ test('the HTTP engine passes mountPath, database, home and the raw info on', asy
     return { ok: true, status: 200, text: async () => JSON.stringify(info) };
   };
   const base = 'http://127.0.0.1:8484/db/acme/';
-  const raw = { ...DEV_INFO, version: '1', mountPath: '/db/acme', home: '/', uploadBytes: 4096, mcp: { endpoint: '/db/acme/mcp', read_only: false, client: null } };
+  const raw = { ...DEV_INFO, engine_version: '1', mount_path: '/db/acme', home: '/', upload_bytes: 4096, mcp: { endpoint: '/db/acme/mcp', read_only: false, client: null } };
   const engine = await HttpEngine.detect({ base, fetch: fake(raw) });
   const info = await engine.info();
   assert.equal(info.mountPath, '/db/acme');
@@ -188,24 +188,24 @@ test('the HTTP engine passes mountPath, database, home and the raw info on', asy
   assert.equal(mcpEndpointUrl(info.mcp, 'h:1'), 'http://h:1/db/acme/mcp');
   assert.match(mcpBadgeTitle(info.mcp, 'h:1', 'https:'), /https:\/\/h:1\/db\/acme\/mcp/);
 
-  const plain = await (await HttpEngine.detect({ base, fetch: fake({ ...DEV_INFO, version: '1' }) })).info();
+  const plain = await (await HttpEngine.detect({ base, fetch: fake({ ...DEV_INFO, engine_version: '1' }) })).info();
   assert.equal(plain.mountPath, null, 'the dev server announces no mount');
   assert.equal(plain.home, null);
   assert.equal(databaseName(plain), null);
-  assert.deepEqual(plain.host, { ...DEV_INFO, version: '1' });
+  assert.deepEqual(plain.host, { ...DEV_INFO, engine_version: '1' });
 });
 
-test('isEngineInfo: any host that names the protocol, never by its name', () => {
-  assert.deepEqual(PROTOCOLS, ['graphersal/1']);
-  assert.equal(isEngineInfo({ protocol: 'graphersal/1', server: 'graphersal-dev', dev: true }), true, 'the dev server');
-  assert.equal(isEngineInfo({ protocol: 'graphersal/1', server: 'graphersal-server' }), true, 'another host, no profile needed');
-  assert.equal(isEngineInfo({ protocol: 'graphersal/1', server: 'graphersal-server', uiProfile: 'demo' }), true);
-  assert.equal(isEngineInfo({ protocol: 'graphersal/1' }), true, 'the name does not decide');
-  assert.equal(isEngineInfo({ server: 'graphersal-dev' }), false, 'no protocol: an older host, not an engine');
+test('isEngineInfo: any host that names the API, never by its name', () => {
+  assert.deepEqual(PROTOCOLS, ['graphersal-database/1']);
+  assert.equal(isEngineInfo({ api: 'graphersal-database/1', server: { name: 'graphersal-dev' }, dev: true }), true, 'the dev server');
+  assert.equal(isEngineInfo({ api: 'graphersal-database/1', server: { name: 'graphersal-server' } }), true, 'another host, no profile needed');
+  assert.equal(isEngineInfo({ api: 'graphersal-database/1', server: { name: 'graphersal-server' }, ui_profile: 'demo' }), true);
+  assert.equal(isEngineInfo({ api: 'graphersal-database/1' }), true, 'the name does not decide');
+  assert.equal(isEngineInfo({ server: { name: 'graphersal-dev' } }), false, 'no api: an older host, not an engine');
   assert.equal(isEngineInfo({ server: 'graphersal-server', uiProfile: { name: 'server' } }), false);
-  assert.equal(isEngineInfo({ protocol: 'graphersal/2', server: 'graphersal-dev' }), false, 'a protocol this page does not speak');
-  assert.equal(isEngineInfo({ protocol: 'other/1' }), false);
-  assert.equal(isEngineInfo({ protocol: 1 }), false);
+  assert.equal(isEngineInfo({ api: 'graphersal-database/2', server: { name: 'graphersal-dev' } }), false, 'a protocol this page does not speak');
+  assert.equal(isEngineInfo({ api: 'other/1' }), false);
+  assert.equal(isEngineInfo({ api: 1 }), false);
   assert.equal(isEngineInfo([]), false);
   assert.equal(isEngineInfo(null), false);
   assert.equal(isEngineInfo('graphersal/1'), false);
@@ -221,11 +221,11 @@ async function mockServer() {
     if (req.url === '/api/info') {
       if (req.headers.authorization !== 'Bearer t') return send(401, { error: 'a token is required' });
       return send(200, {
-        protocol: 'graphersal/1', server: 'graphersal-server', version: '0.9.0', uploadBytes: 1024,
-        uiProfile: { name: 'server', title: 'Server', startTab: 'list', tabs: [{ id: 'list', title: 'List', module: 'list.js' }], files: 'server-ui/' },
+        api: 'graphersal-database/1', server: { name: 'graphersal-server' }, engine_version: '0.9.0', upload_bytes: 1024,
+        ui_profile: { name: 'server', title: 'Server', startTab: 'list', tabs: [{ id: 'list', title: 'List', module: 'list.js' }], files: 'server-ui/' },
       });
     }
-    if (req.url === '/db/acme/api/info') return send(200, { ...DEV_INFO, server: 'graphersal-server', version: '0.9.0', mountPath: '/db/acme', database: 'acme', home: '/' });
+    if (req.url === '/db/acme/api/info') return send(200, { ...DEV_INFO, server: { name: 'graphersal-server' }, engine_version: '0.9.0', mount_path: '/db/acme', database: 'acme', home: '/' });
     return send(404, { error: 'not found' });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -240,8 +240,8 @@ test('a host that is not the dev server delivers its profile; its mounts link ho
     const info = await root.info();
     assert.equal(info.server, true);
     assert.equal(info.uiProfile.name, 'server');
-    assert.equal(info.host.server, 'graphersal-server');
-    assert.equal(info.host.uploadBytes, 1024, 'a field of the host\'s own reaches the profile');
+    assert.equal(info.host.server.name, 'graphersal-server');
+    assert.equal(info.host.upload_bytes, 1024, 'a field of the host\'s own reaches the profile');
     assert.equal(await HttpEngine.detect({ base, fetch: globalThis.fetch, headers: {} }), null, 'refused: no engine');
 
     const db = await HttpEngine.detect({ base: `${base}db/acme/`, fetch: globalThis.fetch, headers: {} });
@@ -258,15 +258,15 @@ test('a host that is not the dev server delivers its profile; its mounts link ho
 test('readOnly follows the change feed; the edit mode follows it', () => {
   const info = { server: true, readOnly: false, mountPath: '/db/acme' };
   assert.equal(infoAfterChanges(info, { version: 3 }), null, 'an older server without the field');
-  assert.equal(infoAfterChanges(info, { readOnly: false }), null, 'unchanged');
-  const on = infoAfterChanges(info, { readOnly: true });
+  assert.equal(infoAfterChanges(info, { read_only: false }), null, 'unchanged');
+  const on = infoAfterChanges(info, { read_only: true });
   assert.equal(on.readOnly, true);
   assert.equal(on.mountPath, '/db/acme');
   assert.equal(info.readOnly, false, 'a copy');
   const reason = serverReadOnlyReason(on);
   assert.match(reason, /read-only/);
   assert.match(editModeState({ caps: { edit: true }, readOnly: reason }).reason || '', /Read-only/);
-  const off = infoAfterChanges(on, { readOnly: false });
+  const off = infoAfterChanges(on, { read_only: false });
   assert.equal(serverReadOnlyReason(off), null);
   assert.equal(serverReadOnlyReason({ server: false, readOnly: true }), null, 'the WebAssembly engine has no server flag');
 });

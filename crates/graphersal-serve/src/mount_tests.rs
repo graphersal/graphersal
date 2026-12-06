@@ -188,7 +188,7 @@ fn api_info_names_each_mount() {
     assert_eq!(b.mount_path(), Some("/db/b"), "the trailing / is dropped");
     for name in ["a", "b"] {
         let info = body_json(&get(&server, &format!("/db/{name}/api/info")));
-        assert_eq!(info["mountPath"], format!("/db/{name}"), "{info}");
+        assert_eq!(info["mount_path"], format!("/db/{name}"), "{info}");
         assert_eq!(
             info["openapi"],
             format!("/db/{name}/openapi.json"),
@@ -210,7 +210,7 @@ fn a_context_at_the_root_answers_as_before() {
     let request =
         Request::new(Method::Get, "/api/info", Cursor::new(&b""[..])).with_header("Host", HOST);
     let info = body_json(&server.handle(request));
-    assert!(info.get("mountPath").is_none(), "{info}");
+    assert!(info.get("mount_path").is_none(), "{info}");
     assert_eq!(info["openapi"], "/openapi.json");
 }
 

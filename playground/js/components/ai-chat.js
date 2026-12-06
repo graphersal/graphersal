@@ -113,7 +113,7 @@ export const AiChat = {
       if (!a) return '';
       // `provider` names the API format (`openai` is also what Gemini, Ollama, vLLM speak), not who runs it.
       const api = API_NAMES[a.provider] || `${a.provider} API`;
-      const where = a.sendsDataTo ? `Data you query is sent to ${a.sendsDataTo} (${api}).` : `The model runs on this machine (${api}).`;
+      const where = a.sends_data_to ? `Data you query is sent to ${a.sends_data_to} (${api}).` : `The model runs on this machine (${api}).`;
       return where;
     });
 
@@ -139,7 +139,7 @@ export const AiChat = {
         chat: props.tab.name,
         provider: a.provider,
         model: a.model,
-        readOnly: !!a.readOnly,
+        readOnly: !!a.read_only,
         server: state.engineInfo && state.engineInfo.server ? window.location.host : undefined,
         graph: state.graph ? state.graph.name : undefined,
         exportedAt: now,
@@ -161,8 +161,8 @@ export const AiChat = {
       <span class="ai-chat-badge">AI Chat</span>
       <template v-if="mode === 'on' && ai">
         <span class="ai-chat-model mono" :title="'Provider ' + ai.provider + ', model ' + ai.model">{{ ai.model }}</span>
-        <span v-if="ai.readOnly" class="badge" title="The agent may only read: the --ai file sets read_only">read-only</span>
-        <span class="ai-chat-notice" :class="{ remote: !!ai.sendsDataTo }">{{ notice }}</span>
+        <span v-if="ai.read_only" class="badge" title="The agent may only read: the --ai file sets read_only">read-only</span>
+        <span class="ai-chat-notice" :class="{ remote: !!ai.sends_data_to }">{{ notice }}</span>
       </template>
       <span v-else-if="mode === 'off'" class="faint">not enabled on this server</span>
       <span v-else-if="mode === 'wasm'" class="faint">read-only here</span>

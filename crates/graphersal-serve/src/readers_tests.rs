@@ -604,7 +604,7 @@ fn a_cancel_reaches_a_reading_call_waiting_for_a_reader() {
         assert!(Instant::now() < deadline, "the calls were not registered");
         std::thread::sleep(Duration::from_millis(5));
     }
-    let cancel = handle(&context, post("/api/v1/cancel", br#"{"runId": 1}"#));
+    let cancel = handle(&context, post("/api/v1/cancel", br#"{"run_id": 1}"#));
     assert_eq!(body_json(&cancel)["cancelled"], true, "{}", text(&cancel));
     assert!(context.runs().cancel_all().expect("cancelled") >= 1);
     release.send(()).expect("released");

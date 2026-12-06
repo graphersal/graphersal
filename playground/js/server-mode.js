@@ -70,14 +70,14 @@ export function homeHref(info) {
 }
 
 /**
- * The engine info after a change-feed answer (`GET /api/changes`): a copy with `readOnly` from
+ * The engine info after a change-feed answer (`GET /api/changes`): a copy with `read_only` from
  * the answer when it is a boolean that differs (a multi-database server toggles it at run time),
  * else null (nothing changed; an older server without the field changes nothing).
  */
 export function infoAfterChanges(engineInfo, answer) {
-  if (!engineInfo || !answer || typeof answer.readOnly !== 'boolean') return null;
-  if (answer.readOnly === !!engineInfo.readOnly) return null;
-  return { ...engineInfo, readOnly: answer.readOnly };
+  if (!engineInfo || !answer || typeof answer.read_only !== 'boolean') return null;
+  if (answer.read_only === !!engineInfo.readOnly) return null;
+  return { ...engineInfo, readOnly: answer.read_only };
 }
 
 /** The reason the UI gives for a server that refuses writes now (`readOnly`), or null. */

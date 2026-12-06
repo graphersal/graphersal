@@ -361,7 +361,7 @@
  *               segments?:Array<{name:string, bytes:number}>,
  *               compression?:{plain_bytes:number, stored_bytes:number},
  *               estimate_above_heap?:boolean, limit_error?:string},
- *             aiChat?:Object}} process
+ *             ai_chat?:Object}} process
  *   Memory beside the graph. `memory` (added by the host, volatile) is the whole process and
  *   its ceiling bar, computed in Rust (`graphersal_session::process::MemoryBar`): `used_bytes`
  *   (the tracked live heap, else the known segments: `used_tracked` false), `limit_bytes` and
@@ -386,7 +386,7 @@
  *   `saveToSource()` writes back.
  * @property {string|null} [source]  Dev server: that file's path.
  * @property {Object|null} [ai]  Dev server started with `--ai FILE`: the AI Chat's `{provider,
- *   model, readOnly, sendsDataTo, maxToolCallsPerTurn}` (never the key); null or absent otherwise.
+ *   model, read_only, sends_data_to, max_tool_calls_per_turn}` (never the key); null or absent otherwise.
  */
 
 /**

@@ -337,7 +337,7 @@ export const Workspace = {
       serverMode: computed(isServerMode),
       // Served under a mount of a multi-database server: its database name (js/server-mode.js),
       // the link to the host's home page (when `/api/info` names a `home`) and the read-only
-      // flag, which follows the change feed (`/api/changes` `readOnly`).
+      // flag, which follows the change feed (`/api/v1/changes` `read_only`).
       database: computed(() => databaseName(state.engineInfo)),
       databaseHome: computed(() => homeHref(state.engineInfo) || ''),
       serverReadOnly: computed(() => serverReadOnlyReason(state.engineInfo)),
@@ -446,7 +446,7 @@ export const Workspace = {
     <div v-if="serverMode && state.engineInfo.maintenance" class="notice" role="alert">
       <b>Maintenance mode: read-only.</b> The store {{ state.engineInfo.store }} has damage
       ({{ state.engineInfo.maintenance.damage.length }} item(s){{ state.engineInfo.maintenance.recoverable ? ', every one with a donor' : ', DATA IS LOST without a backup' }}).
-      Queries read the intact data at commit {{ state.engineInfo.maintenance.commitSeq }}; writes are refused.
+      Queries read the intact data at commit {{ state.engineInfo.maintenance.commit_seq }}; writes are refused.
       Repair into a new directory: <code>graphersal store repair {{ state.engineInfo.store }} --to &lt;new_dir&gt;</code>.
       The damage report is in the Store menu.
     </div>

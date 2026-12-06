@@ -60,7 +60,7 @@ impl CommitHook for ReadOnlyGate {
     }
 }
 
-/// A context's toggle: the flag (shared with the context's `readOnly`), the help text and
+/// A context's toggle: the flag (shared with the context's `read_only`), the help text and
 /// whether the gate is on the graph yet.
 pub(crate) struct Toggle {
     pub(crate) on: Arc<AtomicBool>,

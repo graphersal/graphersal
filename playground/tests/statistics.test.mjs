@@ -147,7 +147,7 @@ test('the process memory section lists models and the AI Chat history, and is hi
     ...WASM,
     process: {
       models: [{ name: 'tiny', model: 'model2vec@abc', dimension: 256, bytes: 2097152, default: true }],
-      aiChat: { conversations: 2, historyBytes: 5120 },
+      ai_chat: { conversations: 2, history_bytes: 5120 },
     },
   });
   assert.deepEqual(m.process, [

@@ -1437,7 +1437,7 @@ pub struct Cli {
     /// UI; `None` is [`DEFAULT_UI_DIR`] when it exists, else the embedded UI alone.
     pub ui_dir: Option<String>,
     /// `--ui-profile`: the playground UI profile the dev server's pages show (`GET /api/info`
-    /// `uiProfile`): a built-in profile's name as a JSON string, or the profile object read
+    /// `ui_profile`): a built-in profile's name as a JSON string, or the profile object read
     /// from a file; `None`: the built-in `full` profile (the playground as it always was).
     pub ui_profile: Option<serde_json::Value>,
     /// `--create-store`: a `--graph <dir>` that is not a store yet is created.

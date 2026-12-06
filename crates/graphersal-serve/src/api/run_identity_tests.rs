@@ -86,7 +86,7 @@ fn spawn_script(
     std::thread::spawn(move || {
         let mut body = json!({ "script": script });
         if let Some(id) = run_id {
-            body["runId"] = json!(id);
+            body["run_id"] = json!(id);
         }
         let body = body.to_string();
         let mut request = post("/api/ui/execute", body.as_bytes());
@@ -148,12 +148,12 @@ fn an_anonymous_run_has_a_key_of_its_own_and_no_cancel_reaches_it() {
     );
     assert_ne!(clients[0], clients[1]);
     // A cancel without the header is refused; one with a header reaches neither run.
-    let refused = handle(&context, post("/api/v1/cancel", br#"{"runId": 1}"#));
+    let refused = handle(&context, post("/api/v1/cancel", br#"{"run_id": 1}"#));
     assert_eq!(refused.status(), 400);
     assert_eq!(body_json(&refused)["code"], 1041);
     let other = handle(
         &context,
-        post("/api/v1/cancel", br#"{"runId": 1}"#).with_header("X-Graphersal-Client", "tab-a"),
+        post("/api/v1/cancel", br#"{"run_id": 1}"#).with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(body_json(&other)["cancelled"], false);
     let all = handle(
@@ -189,7 +189,7 @@ fn a_cancel_without_a_run_id_stops_every_run_of_the_client() {
 fn a_run_id_is_an_integer_up_to_2_pow_53_minus_1() {
     let context = context(Arc::new(Runs::default()));
     let run = |id: Value| {
-        let body = json!({ "script": "1", "runId": id }).to_string();
+        let body = json!({ "script": "1", "run_id": id }).to_string();
         handle(
             &context,
             post("/api/ui/execute", body.as_bytes()).with_header("X-Graphersal-Client", "tab-a"),
@@ -219,7 +219,7 @@ fn the_run_id_is_echoed_and_absent_without_one() {
     let context = context(Arc::new(Runs::default()));
     let with = handle(
         &context,
-        post("/api/ui/execute", br#"{"script": "1", "runId": 42}"#),
+        post("/api/ui/execute", br#"{"script": "1", "run_id": 42}"#),
     );
     assert_eq!(body_json(&with)["run_id"], 42, "{}", text(&with));
     let gql = handle(
@@ -241,7 +241,7 @@ fn a_second_in_flight_run_with_the_same_run_id_is_a_409() {
     let context = context(runs.clone());
     let first = spawn_script(&context, ENDLESS.into(), Some("tab-a"), Some(5), None);
     wait_for_runs(&runs, 1);
-    let body = br#"{"script": "1", "runId": 5}"#;
+    let body = br#"{"script": "1", "run_id": 5}"#;
     let duplicate = handle(
         &context,
         post("/api/ui/execute", body).with_header("X-Graphersal-Client", "tab-a"),
@@ -250,7 +250,7 @@ fn a_second_in_flight_run_with_the_same_run_id_is_a_409() {
     assert_eq!(body_json(&duplicate)["code"], 7009);
     let cancel = handle(
         &context,
-        post("/api/v1/cancel", br#"{"runId": 5}"#).with_header("X-Graphersal-Client", "tab-a"),
+        post("/api/v1/cancel", br#"{"run_id": 5}"#).with_header("X-Graphersal-Client", "tab-a"),
     );
     assert_eq!(body_json(&cancel)["cancelled"], true);
     first.join().unwrap();

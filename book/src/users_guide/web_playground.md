@@ -257,12 +257,12 @@ server: exactly the page as it was before profiles.
 `#/play?profile=demo` (the parameter stays in the address, so a reload keeps it; a link that
 names no profile opens `full`). The dev server takes it from `graphersal --server --ui-profile
 NAME|FILE` (a built-in name or a JSON file with a profile object) and tells the page through
-`GET /api/info` (`uiProfile`); a host built on the server's core sets it with
+`GET /api/info` (`ui_profile`); a host built on the server's core sets it with
 `ContextBuilder::ui_profile`. A host that is not the dev server can deliver a profile too
-(EXPERIMENTAL): the page talks to any Graphersal host, recognized by `"protocol": "graphersal/1"`
+(EXPERIMENTAL): the page talks to any Graphersal host, recognized by `"api": "graphersal-database/1"`
 in its `GET /api/info` (every host built on the server's core answers it); `server` only names
 the host (`ContextBuilder::server_name`, for example `"graphersal-server"`), and an answer
-without `protocol` (a static file server, an older host) leaves the page in the browser
+without `api` (a static file server, an older host) leaves the page in the browser
 playground. The DEV SERVER badge shows only when the host says it is a development server
 (`"dev": true`, `ContextBuilder::dev`; the dev server does). A profile name the page does not know, or an object that breaks a
 rule above, is shown as an error naming every problem, never replaced by another profile. The
@@ -291,11 +291,11 @@ A module that cannot be loaded, has no default export or fails while rendering s
 card in its tab; the other tabs keep working.
 
 **A host's home page.** A server that serves the playground for several graphs, each under its
-own prefix such as `/db/<name>/` (`GET /api/info` `mountPath`), shows the graph's name in the top
+own prefix such as `/db/<name>/` (`GET /api/info` `mount_path`), shows the graph's name in the top
 bar. When its `GET /api/info` also has `home` (EXPERIMENTAL), the name links there: `home` is a
 path from the server root that starts with `/` (`"/"` is the root itself, `"/admin/"` a page
 below it). The page turns it into a link relative to itself, climbing one level per segment of
-`mountPath`, so `home: "/"` under `/db/acme/` links to `../../`, and a proxy that puts the whole
+`mount_path`, so `home: "/"` under `/db/acme/` links to `../../`, and a proxy that puts the whole
 server under a prefix of its own keeps working. A `home` that does not start with a single `/`,
 or has `.`/`..` segments, a query or a fragment, gives no link. The home page itself is
 usually the host's own UI profile.
@@ -463,7 +463,7 @@ is drawn as a grid.
 ### Allow-list mode
 
 A host built on the dev server's core can serve such a profile in **allow-list mode** (`GET
-/api/info` `apiMode: "allow-list"`): the server answers only the saved queries the host selected,
+/api/info` `api_mode: "allow-list"`): the server answers only the saved queries the host selected,
 so only a profile whose tabs are all modules can be shown there (a profile with the workspace is
 an error naming the reason). See [the HTTP API](../persistence/dev_server.md#the-http-api).
 

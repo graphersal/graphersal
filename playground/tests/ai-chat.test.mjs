@@ -13,7 +13,7 @@ import {
 } from '../js/ai-chat.js';
 import { HttpEngine } from '../js/engine/http-engine.js';
 
-const HOST = { protocol: 'graphersal/1', server: 'graphersal-dev' };
+const HOST = { api: 'graphersal-database/1', server: { name: 'graphersal-dev' } };
 import { WasmEngine } from '../js/engine/wasm-engine.js';
 import { AI_CHAT_UNAVAILABLE } from '../js/engine/engine.js';
 
@@ -71,7 +71,7 @@ class FakeServer {
         const was = c.running;
         if (was) {
           c.running = false;
-          this.push(c, { type: 'done', stopped: true, toolCalls: null });
+          this.push(c, { type: 'done', stopped: true, tool_calls: null });
         }
         return { stopped: was };
       },
@@ -90,7 +90,7 @@ class FakeServer {
     this.push(c, { type: 'tool_call', id: 't1', name: 'query', args: { script: 'g.v().count()' } });
     this.push(c, { type: 'tool_result', id: 't1', name: 'query', ok: true, summary: '1 result', text: '[6]' });
     this.push(c, { type: 'assistant', text });
-    this.push(c, { type: 'done', stopped: false, toolCalls: 1 });
+    this.push(c, { type: 'done', stopped: false, tool_calls: 1 });
     c.running = false;
   }
 }
@@ -242,7 +242,7 @@ test('a turn with interim texts and two tool calls: one group, the final answer 
     { type: 'tool_call', id: 'b', name: 'query', args: { script: 'g.v().out("knows")' } },
     { type: 'tool_result', id: 'b', name: 'query', ok: true, summary: '2 rows', text: '...' },
     { type: 'assistant', text: '**marko** knows vadas and josh.' },
-    { type: 'done', stopped: false, toolCalls: 2 },
+    { type: 'done', stopped: false, tool_calls: 2 },
   ]);
   const entries = groupTurns(items, { running: false });
   assert.equal(entries.length, 1);
@@ -266,7 +266,7 @@ test('a turn without tool calls has no group; leading notices stay ungrouped', (
     ...seqd([
       { type: 'user', text: 'hi' },
       { type: 'assistant', text: 'Hello!' },
-      { type: 'done', stopped: false, toolCalls: 0 },
+      { type: 'done', stopped: false, tool_calls: 0 },
     ]),
   ];
   const entries = groupTurns(items);
@@ -286,7 +286,7 @@ test('an error turn: the group stays, the error below it, the summary says how f
     { type: 'tool_call', id: 'a', name: 'list_saved_queries', args: {} },
     { type: 'tool_result', id: 'a', name: 'list_saved_queries', ok: true, summary: 'none', text: '[]' },
     { type: 'error', message: 'HTTP 500 (the turn stopped after 1 tool call; your next message continues the chat)', help: 'Try again.' },
-    { type: 'done', stopped: false, toolCalls: 1 },
+    { type: 'done', stopped: false, tool_calls: 1 },
   ]);
   const [turn] = groupTurns(items);
   assert.equal(turn.state, 'error');
@@ -302,7 +302,7 @@ test('an error turn: the group stays, the error below it, the summary says how f
     { type: 'tool_call', id: 'b', name: 'query', args: { script: 'g.e()' } },
     { type: 'tool_result', id: 'a', name: 'query', ok: true, summary: '6 rows', text: '' },
     { type: 'error', message: 'the turn reached its limit of 1 tool calls', help: 'Send a message to continue' },
-    { type: 'done', stopped: false, toolCalls: 1 },
+    { type: 'done', stopped: false, tool_calls: 1 },
   ]);
   const [t2] = groupTurns(limit);
   assert.equal(t2.toolCalls, 2);
@@ -313,7 +313,7 @@ test('an error turn: the group stays, the error below it, the summary says how f
   const stopped = seqd([
     { type: 'user', text: 'q' },
     { type: 'tool_call', id: 'a', name: 'query', args: { script: 'g.v()' } },
-    { type: 'done', stopped: true, toolCalls: null },
+    { type: 'done', stopped: true, tool_calls: null },
   ]);
   const [t3] = groupTurns(stopped);
   assert.equal(t3.state, 'stopped');
@@ -325,7 +325,7 @@ test('a running turn shows its current step; only the last turn runs', () => {
   const items = seqd([
     { type: 'user', text: 'first' },
     { type: 'assistant', text: 'Done.' },
-    { type: 'done', stopped: false, toolCalls: 0 },
+    { type: 'done', stopped: false, tool_calls: 0 },
     { type: 'user', text: 'second' },
     { type: 'assistant', text: 'Looking.' },
     { type: 'tool_call', id: 'a', name: 'list_saved_queries', args: {} },
@@ -356,7 +356,7 @@ test('a restored transcript groups the same way as the live one', () => {
       { type: 'tool_call', id: 'a', name: 'query', args: { script: 'g.v().count()' } },
       { type: 'tool_result', id: 'a', name: 'query', ok: true, summary: '6', text: 'x'.repeat(5000) },
       { type: 'assistant', text: 'There are 6.' },
-      { type: 'done', stopped: false, toolCalls: 1 },
+      { type: 'done', stopped: false, tool_calls: 1 },
     ]),
   });
   chat.openSteps.whatever = true;
@@ -615,7 +615,7 @@ test('timingText: the turn time and the tool time of the done event', async () =
   const [turn] = groupTurns([
     { type: 'user', text: 'q', seq: 1 },
     { type: 'assistant', text: 'a', seq: 2 },
-    { type: 'done', stopped: false, toolCalls: 0, elapsedMs: 1500, toolMs: 0, seq: 3 },
+    { type: 'done', stopped: false, tool_calls: 0, elapsed_ms: 1500, tool_ms: 0, seq: 3 },
   ]);
   assert.equal(timingText(turn), '1.5 s');
 });
@@ -630,8 +630,8 @@ test('timingText: the tokens of the turn and the tool-call limit', async () => {
   const [turn] = groupTurns([
     { type: 'user', text: 'q', seq: 1 },
     { type: 'assistant', text: 'a', seq: 2 },
-    { type: 'done', stopped: false, toolCalls: 20, elapsedMs: 12400, toolMs: 3100, llmCalls: 21,
-      inputTokens: 15234, outputTokens: 830, cachedTokens: 12000, limitReached: true, seq: 3 },
+    { type: 'done', stopped: false, tool_calls: 20, elapsed_ms: 12400, tool_ms: 3100, llm_calls: 21,
+      input_tokens: 15234, output_tokens: 830, cached_tokens: 12000, limit_reached: true, seq: 3 },
   ]);
   assert.equal(timingText(turn), '12.4 s · tools 3.1 s · tokens 15.2k in (12k cached) / 830 out · tool-call limit reached');
   assert.equal(timingText({ elapsedMs: 800, toolMs: 0, inputTokens: 40, outputTokens: 5 }), '800 ms · tokens 40 in / 5 out');
@@ -642,8 +642,8 @@ test('timingText: a provider that sends no token counts is named', async () => {
   const [turn] = groupTurns([
     { type: 'user', text: 'q', seq: 1 },
     { type: 'assistant', text: 'a', seq: 2 },
-    { type: 'done', stopped: false, toolCalls: 0, elapsedMs: 900, toolMs: 0, llmCalls: 1,
-      inputTokens: 0, outputTokens: 0, cachedTokens: 0, limitReached: false, seq: 3 },
+    { type: 'done', stopped: false, tool_calls: 0, elapsed_ms: 900, tool_ms: 0, llm_calls: 1,
+      input_tokens: 0, output_tokens: 0, cached_tokens: 0, limit_reached: false, seq: 3 },
   ]);
   assert.equal(timingText(turn), '900 ms · tokens not reported by the provider');
   // No provider call answered (an older server, or the call failed): nothing about tokens.
@@ -662,12 +662,12 @@ function exportTranscript() {
     { type: 'tool_call', id: 't1', name: 'query', args: { script: 'g.v().has_label("person").count()' }, seq: 3 },
     { type: 'tool_result', id: 't1', name: 'query', ok: true, summary: '1 result', text: '[4]', seq: 4 },
     { type: 'assistant', text: 'There are **4** people:\n\n| a | b |\n|---|---|\n| 1 | 2 |', seq: 5 },
-    { type: 'done', stopped: false, toolCalls: 1, elapsedMs: 12400, toolMs: 3100, llmCalls: 2,
-      inputTokens: 15234, outputTokens: 830, cachedTokens: 12000, limitReached: false, seq: 6 },
+    { type: 'done', stopped: false, tool_calls: 1, elapsed_ms: 12400, tool_ms: 3100, llm_calls: 2,
+      input_tokens: 15234, output_tokens: 830, cached_tokens: 12000, limit_reached: false, seq: 6 },
     { type: 'user', text: 'And now?', seq: 7 },
     { type: 'error', message: 'the provider answered 500', help: 'Try again later.', seq: 8 },
-    { type: 'done', stopped: false, toolCalls: 0, elapsedMs: 900, toolMs: 0, llmCalls: 1,
-      inputTokens: 0, outputTokens: 0, cachedTokens: 0, limitReached: false, seq: 9 },
+    { type: 'done', stopped: false, tool_calls: 0, elapsed_ms: 900, tool_ms: 0, llm_calls: 1,
+      input_tokens: 0, output_tokens: 0, cached_tokens: 0, limit_reached: false, seq: 9 },
   ];
 }
 
@@ -809,17 +809,17 @@ test('the group summary carries the live time while running and the done time af
     ...items,
     { type: 'tool_result', id: 'b', name: 'list_saved_queries', ok: true, summary: 'none', text: '', seq: 5 },
     { type: 'assistant', text: 'Six.', seq: 6 },
-    { type: 'done', stopped: false, toolCalls: 2, elapsedMs: 34600, seq: 7 },
+    { type: 'done', stopped: false, tool_calls: 2, elapsed_ms: 34600, seq: 7 },
   ])[0];
   // A finished turn shows the server's time, whatever live value is passed.
   assert.equal(turnSummary(done, 99000), 'Worked for 34 s: 2 tool calls (query, list_saved_queries)');
 
-  const stopped = groupTurns([...items, { type: 'done', stopped: true, toolCalls: null, elapsedMs: 5200, seq: 5 }])[0];
+  const stopped = groupTurns([...items, { type: 'done', stopped: true, tool_calls: null, elapsed_ms: 5200, seq: 5 }])[0];
   assert.equal(turnSummary(stopped), 'Stopped by you after 5 s and 1 tool call: query, list_saved_queries');
   const early = groupTurns([
     { type: 'user', text: 'q', seq: 1 },
     { type: 'tool_call', id: 'a', name: 'query', args: {}, seq: 2 },
-    { type: 'done', stopped: true, elapsedMs: 2100, seq: 3 },
+    { type: 'done', stopped: true, elapsed_ms: 2100, seq: 3 },
   ])[0];
   assert.equal(turnSummary(early), 'Stopped by you after 2 s during query (no tool call finished)');
 });
@@ -926,7 +926,7 @@ test('a restored transcript keeps each answer\'s time and tool calls (summary an
     { type: 'tool_call', id: 'a', name: 'query', args: { script: 'g.v()' } },
     { type: 'tool_result', id: 'a', name: 'query', ok: true, summary: '6 rows', text: '[..]' },
     { type: 'assistant', text: 'Six.' },
-    { type: 'done', stopped: false, toolCalls: 1, elapsedMs: 34200, toolMs: 100 },
+    { type: 'done', stopped: false, tool_calls: 1, elapsed_ms: 34200, tool_ms: 100 },
   ]);
   const restored = createChat(JSON.parse(JSON.stringify(serializeChat(chat))));
   assert.equal(turnSummary(groupTurns(restored.items)[0]), 'Worked for 34 s: 1 tool call (query)');
@@ -939,10 +939,10 @@ test('export answer line: stopped, limit reached, no stored duration, tool calls
     { type: 'user', text: 'one' },
     { type: 'tool_call', id: 'a', name: 'query', args: {} },
     { type: 'tool_result', id: 'a', name: 'query', ok: true, summary: 'ok', text: '' },
-    { type: 'done', stopped: true, toolCalls: 1, elapsedMs: 12000 },
+    { type: 'done', stopped: true, tool_calls: 1, elapsed_ms: 12000 },
     { type: 'user', text: 'two' },
     { type: 'assistant', text: 'Partial.' },
-    { type: 'done', stopped: false, toolCalls: 5, elapsedMs: 61000, limitReached: true },
+    { type: 'done', stopped: false, tool_calls: 5, elapsed_ms: 61000, limit_reached: true },
     { type: 'user', text: 'three' },
     { type: 'assistant', text: 'Old answer.' },
     { type: 'done', stopped: false },

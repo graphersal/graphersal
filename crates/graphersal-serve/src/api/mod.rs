@@ -7,7 +7,7 @@
 //! `POST /api/v1/cancel` and `GET /api/info` never wait for the session thread, so Stop works while
 //! a query runs. Every run a client may cancel (a query, a layout slice, an MCP query, an AI Chat
 //! tool call) has a [`CancelToken`] of its own, registered before its job is queued
-//! ([`crate::runs`]): Stop cancels the page's run `runId` or all its runs, never another
+//! ([`crate::runs`]): Stop cancels the page's run `run_id` or all its runs, never another
 //! client's (with an identity from the host's request filter, a run belongs to the identity and
 //! the page id together: another identity sending the same `X-Graphersal-Client` reaches none of
 //! them); a run cancelled while it waits stops when it starts, a running one at its next
@@ -35,7 +35,7 @@ use graphersal_session::{
 use access::{RouteAccess, route_access};
 use serde_json::{Value, json};
 
-use crate::context::{CLIENT, Client, Context, position, request_read_only};
+use crate::context::{CLIENT, Client, Context, position, request_hide_versions, request_read_only};
 use crate::http::{HttpError, Method, Request, Response};
 use crate::runs::RunKind;
 use crate::ui::Ui;
@@ -59,6 +59,8 @@ mod allow_list_tests;
 #[cfg(test)]
 mod boundary_tests;
 #[cfg(test)]
+mod casing_tests;
+#[cfg(test)]
 mod client_path_tests;
 #[cfg(test)]
 mod envelope_tests;
@@ -75,15 +77,22 @@ mod saved_rhai_path_tests;
 #[cfg(test)]
 mod version_tests;
 
-/// The protocol id of this HTTP API, `GET /api/info` `protocol` in every answer of every host
-/// built on this crate: the playground takes a server as its engine when its info names this
-/// protocol (never by the host's name, `server`). A host that serves the API itself (without
-/// this crate) answers the same marker. The number is the MAJOR VERSION of the HTTP API: `1` is
-/// the path version `/api/v1`. It changes only with a new path version (`/api/v2`) for an
-/// incompatible redesign; within v1 additions come freely and an element is removed only after
-/// its deprecation window (`x-deprecated-since`, book page "Compatibility"), neither bumps it.
-/// The playground accepts only the versions it speaks.
-pub const PROTOCOL: &str = "graphersal/1";
+/// The API id of the per-database HTTP API, `GET /api/info` `api` in every answer of every host
+/// built on this crate (and of graphersal-server's databases): the playground takes a server as
+/// its engine when its info names this id (never by the host's name, `server.name`). A host that
+/// serves the API itself (without this crate) answers the same marker. The number is the MAJOR
+/// VERSION of the HTTP API: `1` is the path version `/api/v1`. It changes only with a new path
+/// version (`/api/v2`) for an incompatible redesign; additions within v1 come freely.
+pub const API: &str = "graphersal-database/1";
+
+/// `GET /api/info` `api_version`: the revision of the v1 surface this crate serves. Additive
+/// releases may raise the minor part; the major part is [`API`]'s number.
+pub const API_VERSION: &str = "1.0";
+
+/// The version of this crate, which is the engine's version (the workspace crates are released
+/// together): `GET /api/info` `engine_version`, and `server.version` of a host that sets none
+/// ([`crate::ContextBuilder::server_version`]).
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The host name `GET /api/info` `server` answers when the host sets none
 /// ([`crate::ContextBuilder::server_name`]): the CLI's dev server. It only names the host:
@@ -151,10 +160,12 @@ pub fn handle(context: &Arc<Context>, mut request: Request) -> Response {
         .and_then(|()| {
             let identity = request.identity().map(str::to_string);
             let read_only = request.is_read_only();
+            let hide_versions = request.is_hide_versions();
             CLIENT.with(|c| {
                 let mut client = c.borrow_mut();
                 client.identity = identity;
                 client.read_only = read_only;
+                client.hide_versions = hide_versions;
             });
             route(context, &mut request)
         });
@@ -219,7 +230,7 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         (Method::Get, "info") => Ok(Response::json(200, &info(context))),
         (Method::Get, "changes") => Ok(Response::json(200, &changes(context))),
         (Method::Get, "mcp/stats") => mcp::stats(context),
-        // Stop of a page: its run `runId`, or all its runs; never another client's, nor another
+        // Stop of a page: its run `run_id`, or all its runs; never another client's, nor another
         // identity's with the same page id (the key includes the identity: Client::pool_key).
         (Method::Post, "cancel") => {
             let run_id = cancel_run_id(request)?;
@@ -1108,7 +1119,7 @@ fn openapi(file: ApiClass) -> Value {
     spec
 }
 
-/// `GET /api/info` `openapiFiles`: the paths of the three OpenAPI descriptions under `mount`.
+/// `GET /api/info` `openapi_files`: the paths of the three OpenAPI descriptions under `mount`.
 fn openapi_files(mount: Option<&str>) -> Value {
     let mount = mount.unwrap_or("");
     json!({
@@ -1118,8 +1129,8 @@ fn openapi_files(mount: Option<&str>) -> Value {
     })
 }
 
-/// `GET /api/info` `apiPaths`: where the public (`v1`) and the UI-internal (`ui`) endpoints
-/// live under `mount`. `protocol`'s number (`graphersal/1`) is the major version of `v1`.
+/// `GET /api/info` `api_paths`: where the public (`v1`) and the UI-internal (`ui`) endpoints
+/// live under `mount`. `api`'s number (`graphersal-database/1`) is the major version of `v1`.
 fn api_paths(mount: Option<&str>) -> Value {
     let mount = mount.unwrap_or("");
     json!({ "v1": format!("{mount}/api/v1"), "ui": format!("{mount}/api/ui") })
@@ -1136,36 +1147,60 @@ fn info(context: &Context) -> Value {
     info
 }
 
+/// What this context offers beyond the always-present data API, `GET /api/info`
+/// `capabilities`: only what the context really serves (a host adds its own through
+/// [`crate::Hooks::add_info`]). An allow-list context offers saved queries only.
+fn capabilities(context: &Context) -> Value {
+    let mut list = vec!["saved_queries", "typed_values"];
+    if context.allow_list.is_none() {
+        list.extend(["gql", "gremlin", "schema", "vectors", "cancel", "if_match"]);
+        if context.store.is_some() {
+            list.push("store");
+        }
+        if !mcp::status(context).is_null() {
+            list.push("mcp");
+        }
+        if context.admin_runs.is_some() {
+            list.push("admin_runs");
+        }
+    }
+    json!(list)
+}
+
 /// The fields of `GET /api/info` every server answers, plus the host's ([`crate::Hooks`]).
 fn info_fields(context: &Context) -> Value {
-    let mut info = json!({
-        // The protocol marker the playground recognizes a Graphersal host by.
-        "protocol": PROTOCOL,
+    let hide_versions = context.hide_versions || request_hide_versions();
+    let mut server = json!({
         // The host's name (`ContextBuilder::server_name`); nothing recognizes a host by it.
-        "server": context.server_name.as_deref().unwrap_or(DEFAULT_SERVER_NAME),
-        "name": "server",
+        "name": context.server_name.as_deref().unwrap_or(DEFAULT_SERVER_NAME),
+    });
+    let database_read_only = context.is_read_only();
+    let mut info = json!({
+        // The API marker the playground recognizes a Graphersal host by.
+        "api": API,
+        "api_version": API_VERSION,
+        "server": server,
+        "capabilities": capabilities(context),
         // A development server (`ContextBuilder::dev`): the UI shows its DEV badge.
         "dev": context.dev,
-        "unstable": true,
         // The OpenAPI description of the public data-access API; all three
-        // files and the API's path prefixes are in `openapiFiles` and `apiPaths`.
+        // files and the API's path prefixes are in `openapi_files` and `api_paths`.
         "openapi": "/openapi.json",
-        "openapiFiles": openapi_files(context.mount_path.as_deref()),
-        "apiPaths": api_paths(context.mount_path.as_deref()),
-        "version": env!("CARGO_PKG_VERSION"),
+        "openapi_files": openapi_files(context.mount_path.as_deref()),
+        "api_paths": api_paths(context.mount_path.as_deref()),
         // The host installs the counting allocator (`ContextBuilder::memory_tracked`).
-        "memoryTracked": context.memory_tracked,
+        "memory_tracked": context.memory_tracked,
         "source": context.source.as_ref().map(|p| p.display().to_string()),
         "saveable": context.source.is_some(),
         // The --schema file the graph was loaded with.
-        "schemaSource": context.schema_source.as_ref().map(|p| p.display().to_string()),
+        "schema_source": context.schema_source.as_ref().map(|p| p.display().to_string()),
         // A Store directory: the UI shows its panel (GET /api/v1/store).
         "store": context.store.as_ref().map(|s| s.location()),
         // A damaged store opened read-only: the UI shows a banner and the damage report.
         "maintenance": context.store.as_ref().and_then(|s| s.maintenance()).map(damage_value),
         // Damage found on disk while the store is open (a backup, a checkpoint, verify): a
         // banner; read-only when the store's damage policy is `maintenance`.
-        "damageFound": match context.store.as_ref() {
+        "damage_found": match context.store.as_ref() {
             None => Value::Null,
             Some(store) => found_damage_value(&**store)
                 .unwrap_or_else(|err| json!({ "error": err.to_string() })),
@@ -1176,47 +1211,54 @@ fn info_fields(context: &Context) -> Value {
             s.backup_marker().map(|m| backup_value(&m, &s.location()))
         }),
         // Where the store lives: on disk here (the browser keeps its stores in memory).
-        "storeMemory": false,
+        "store_memory": false,
         // A read-only view of a past state of the store (POST /api/v1/store/view): the UI shows a
         // banner with "Back to the live graph".
         "view": store::current_view(context),
         // The limits every query runs under (from the command line, or as the host changed
         // them at run time: Context::set_presets).
         "presets": context.presets.value(),
-        // --read-only (or a Store this process may not write), the runtime read-only toggle
-        // on (ContextBuilder::runtime_read_only), or a request the host marked read-only
-        // (Request::mark_read_only): every write is refused.
-        "readOnly": context.is_read_only() || request_read_only(),
-        // The MCP endpoint (`--mcp`): `{readOnly, endpoint, client}`, or null.
+        // Read-only for THIS request: the database mode (below) or a request the host marked
+        // read-only (Request::mark_read_only): every write of the request is refused.
+        "read_only": database_read_only || request_read_only(),
+        // The database's own mode: --read-only (or a Store this process may not write), or the
+        // runtime read-only toggle on (ContextBuilder::runtime_read_only).
+        "database_read_only": database_read_only,
+        // The MCP endpoint (`--mcp`): `{read_only, endpoint, client}`, or null.
         "mcp": mcp::status(context),
     });
+    if !hide_versions {
+        info["engine_version"] = json!(VERSION);
+        server["version"] = json!(context.server_version.as_deref().unwrap_or(VERSION));
+        info["server"] = server;
+    }
     // The allow-list mode (`ContextBuilder::api_allow_list`): the page uses only `info`,
     // `changes` and `query`; absent otherwise, so a full server's answer is unchanged.
     if context.allow_list.is_some() {
-        info["apiMode"] = json!("allow-list");
+        info["api_mode"] = json!("allow-list");
     }
     // The playground UI profile (`ContextBuilder::ui_profile`); absent without one, so the
     // answer of a host that sets none is unchanged.
     if let Some(profile) = &context.ui_profile {
-        info["uiProfile"] = profile.clone();
+        info["ui_profile"] = profile.clone();
     }
     // The URL prefix the host serves this context under (`ContextBuilder::mount_path`); absent
     // at the root, so the answer of a host that mounts nothing is unchanged.
     if let Some(mount) = &context.mount_path {
-        info["mountPath"] = json!(mount);
+        info["mount_path"] = json!(mount);
         info["openapi"] = json!(format!("{mount}/openapi.json"));
     }
     // The run administration (`ContextBuilder::admin_runs`): the playground shows its panel;
     // absent while it is off, so the answer of a host that does not turn it on is unchanged.
     if let Some(admin) = &context.admin_runs {
-        info["adminRuns"] = json!({ "tokenRequired": admin.token.is_some() });
+        info["admin_runs"] = json!({ "token_required": admin.token.is_some() });
     }
     context.hooks.add_info(context, &mut info);
     info
 }
 
-/// `GET /api/v1/changes`: the change feed (`{version, commitSeq, recent: [{version, by,
-/// commitSeq}]}`, a change of another identity than the request's without its client:
+/// `GET /api/v1/changes`: the change feed (`{version, commit_seq, recent: [{version, by,
+/// commit_seq}]}`, a change of another identity than the request's without its client:
 /// `Feed::to_value`) plus what the top bar shows live (`view`, `mcp`); answered without the
 /// session, so a page polls it cheaply while a query runs.
 fn changes(context: &Context) -> Value {
@@ -1229,9 +1271,9 @@ fn changes(context: &Context) -> Value {
     answer["mcp"] = mcp::status(context);
     // Read-only now (it changes at run time: ContextBuilder::runtime_read_only), or for this
     // request (Request::mark_read_only).
-    answer["readOnly"] = json!(context.is_read_only() || request_read_only());
+    answer["read_only"] = json!(context.is_read_only() || request_read_only());
     // Damage found while the store is open: the banner appears without a reload.
-    answer["damageFound"] = match context.store.as_ref() {
+    answer["damage_found"] = match context.store.as_ref() {
         None => Value::Null,
         Some(store) => {
             found_damage_value(&**store).unwrap_or_else(|err| json!({ "error": err.to_string() }))
@@ -1319,7 +1361,7 @@ fn save_to_source(context: &Context, path: PathBuf) -> Result<Value, HttpError> 
     saved["format"] = json!(format);
     saved["bytes"] = json!(graph_bytes);
     if let Some((schema_path, _)) = &schema_file {
-        saved["schemaPath"] = json!(schema_path.display().to_string());
+        saved["schema_path"] = json!(schema_path.display().to_string());
     }
     Ok(saved)
 }
@@ -1386,12 +1428,12 @@ fn text_save(mut saved: Value) -> (Vec<u8>, Value) {
 // The largest run id: 2^53 - 1, the largest integer every JSON reader keeps exactly.
 use graphersal_session::envelope::MAX_RUN_ID;
 
-/// The client's own id of a run (`runId` or `run_id` of `POST /api/ui/execute` and
-/// `/api/v1/cancel`; the query endpoints read `run_id` only, `graphersal_session::QueryRequest`):
+/// The client's own id of a run (`run_id` of `POST /api/ui/execute` and
+/// `/api/v1/cancel` and of the query endpoints, `graphersal_session::QueryRequest`):
 /// an integer from 0 to 2^53 - 1 (a client's increasing sequence), or absent. A string or any
 /// other number is `1041`.
 fn run_id_of(body: &Value) -> Result<Option<u64>, HttpError> {
-    let found = body.get("runId").or_else(|| body.get("run_id"));
+    let found = body.get("run_id");
     match found {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Number(n)) if n.as_u64().is_some_and(|id| id <= MAX_RUN_ID) => Ok(n.as_u64()),
@@ -1419,7 +1461,7 @@ fn with_run_id(answer: String, run_id: Option<u64>) -> String {
     format!("{{\"run_id\":{id}{sep}{}", &answer[start + 1..])
 }
 
-/// The `runId` of a `POST /api/v1/cancel`: its body is optional (a Stop without one cancels all
+/// The `run_id` of a `POST /api/v1/cancel`: its body is optional (a Stop without one cancels all
 /// the client's runs), and read only when sent as JSON.
 fn cancel_run_id(request: &mut Request) -> Result<Option<u64>, HttpError> {
     let json_type = request.header("Content-Type").is_some_and(|t| {

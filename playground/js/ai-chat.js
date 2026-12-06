@@ -7,8 +7,8 @@
 // by the page's `X-Graphersal-Client`), sends a message (a turn runs on the server) and polls the
 // conversation's events (`GET .../events?after=N`) until the turn is done. The events are
 // `user {text}`, `assistant {text}`, `tool_call {id, name, args}`, `tool_result {id, name, ok,
-// summary, text}`, `error {message, help}` and `done {stopped, toolCalls, elapsedMs, toolMs,
-// llmCalls, inputTokens, outputTokens, cachedTokens, limitReached}`, each with `seq`.
+// summary, text}`, `error {message, help}` and `done {stopped, tool_calls, elapsed_ms, tool_ms,
+// llm_calls, input_tokens, output_tokens, cached_tokens, limit_reached}`, each with `seq`.
 //
 // Isolation: every chat tab owns its own conversation, cursor (`after`), poll loop, Stop and
 // error. The transcript and the conversation id persist with the tab (localStorage, shared by
@@ -62,7 +62,7 @@ export function createChat(saved = null) {
     stopping: false,
     // Runtime only (not persisted): when this page sent the running turn's message (epoch ms) for
     // the live "Working for N s" clock; null while no turn of this page runs. A finished turn
-    // keeps its duration in its `done` event (`elapsedMs`), which is persisted with the items.
+    // keeps its duration in its `done` event (`elapsed_ms`), which is persisted with the items.
     startedAt: null,
     // Runtime only (not persisted): the turn keys (`groupTurns`) whose step group the person opened.
     openSteps: {},
@@ -260,14 +260,14 @@ function finishTurn(turn, running) {
   turn.tail = tail;
   turn.state = state;
   turn.toolCalls = calls.length;
-  turn.elapsedMs = done && Number.isFinite(done.elapsedMs) ? done.elapsedMs : null;
-  turn.toolMs = done && Number.isFinite(done.toolMs) ? done.toolMs : 0;
+  turn.elapsedMs = done && Number.isFinite(done.elapsed_ms) ? done.elapsed_ms : null;
+  turn.toolMs = done && Number.isFinite(done.tool_ms) ? done.tool_ms : 0;
   const count = (key) => (done && Number.isFinite(done[key]) ? done[key] : null);
-  turn.inputTokens = count('inputTokens');
-  turn.outputTokens = count('outputTokens');
-  turn.cachedTokens = count('cachedTokens') || 0;
-  turn.llmCalls = count('llmCalls') || 0;
-  turn.limitReached = !!(done && done.limitReached);
+  turn.inputTokens = count('input_tokens');
+  turn.outputTokens = count('output_tokens');
+  turn.cachedTokens = count('cached_tokens') || 0;
+  turn.llmCalls = count('llm_calls') || 0;
+  turn.limitReached = !!(done && done.limit_reached);
   turn.ran = calls.length - open.length;
   turn.names = names;
   turn.current = state === 'running' && open.length ? open[open.length - 1].name : null;
@@ -277,7 +277,7 @@ function finishTurn(turn, running) {
  * The one-line summary of a turn's collapsed group: how far it got and how long it took, e.g.
  * "Worked for 34 s: 3 tool calls (query, list_saved_queries)", "Working for 12 s: running query
  * (1 tool call done)", "Stopped after 5 s and 1 tool call: list_saved_queries". The time of a
- * finished turn is its `done` event's `elapsedMs`; a running turn's is `liveMs` (`liveElapsedMs`,
+ * finished turn is its `done` event's `elapsed_ms`; a running turn's is `liveMs` (`liveElapsedMs`,
  * ticking in the view). Without a time (an older server, an interrupted turn, no clock) the line
  * has none: "Worked: 3 tool calls (...)". Empty for a turn without tool calls.
  * @param {object} turn  A turn entry of `groupTurns`.
@@ -493,14 +493,14 @@ export function chatExportModel(items) {
       answer: en.answer ? String(en.answer.text ?? '') : null,
       tail: en.tail.map(exportEntry).filter(Boolean),
       done: doneItem ? {
-        elapsedMs: finite(doneItem.elapsedMs),
-        toolMs: finite(doneItem.toolMs),
-        llmCalls: finite(doneItem.llmCalls),
-        inputTokens: finite(doneItem.inputTokens),
-        outputTokens: finite(doneItem.outputTokens),
-        cachedTokens: finite(doneItem.cachedTokens),
-        toolCalls: finite(doneItem.toolCalls),
-        limitReached: !!doneItem.limitReached,
+        elapsedMs: finite(doneItem.elapsed_ms),
+        toolMs: finite(doneItem.tool_ms),
+        llmCalls: finite(doneItem.llm_calls),
+        inputTokens: finite(doneItem.input_tokens),
+        outputTokens: finite(doneItem.output_tokens),
+        cachedTokens: finite(doneItem.cached_tokens),
+        toolCalls: finite(doneItem.tool_calls),
+        limitReached: !!doneItem.limit_reached,
         stopped: !!doneItem.stopped,
       } : null,
       timing: timingText(en),

@@ -121,7 +121,7 @@ fn the_query_endpoint_runs_any_saved_query_in_full_mode() {
     let context = builder().build();
     let info = body_json(&handle(&context, request(Method::Get, "/api/info", b"")));
     assert_eq!(
-        info.get("apiMode"),
+        info.get("api_mode"),
         None,
         "a full server's info is unchanged"
     );
@@ -219,8 +219,8 @@ fn allow_list_mode_answers_info_changes_and_query_and_refuses_every_other_api_ro
     let info = handle(&context, request(Method::Get, "/api/info", b""));
     assert_eq!(info.status(), 200);
     let info = body_json(&info);
-    assert_eq!(info["apiMode"], "allow-list");
-    assert_eq!(info["server"], crate::DEFAULT_SERVER_NAME);
+    assert_eq!(info["api_mode"], "allow-list");
+    assert_eq!(info["server"]["name"], crate::DEFAULT_SERVER_NAME);
     assert_eq!(info["mcp"], Value::Null);
     let changes = handle(&context, request(Method::Get, "/api/v1/changes", b""));
     assert_eq!(changes.status(), 200);

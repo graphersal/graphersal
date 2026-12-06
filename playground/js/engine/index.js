@@ -3,7 +3,7 @@
 //
 // Mode detection: when the page is served by a Graphersal host (the CLI's dev server
 // `graphersal --server`, or any other host built on graphersal-serve), its `GET /api/info` names
-// the protocol (`protocol: 'graphersal/1'`, js/engine/http-engine.js `isEngineInfo`) and the
+// the API id (`api: 'graphersal-database/1'`, js/engine/http-engine.js `isEngineInfo`) and the
 // HTTP engine is used (no WebAssembly download, no graph choice). Otherwise (GitHub Pages,
 // `python3 -m http.server`, an older host without `protocol`) it is the WebAssembly playground
 // as always. A host that requires a login (its `/api/info` answers 401 naming a `login` path)

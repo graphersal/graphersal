@@ -9,9 +9,9 @@
 //! #30 and #31 were three ways a shared, reused token lost a cancel or hit the wrong work.
 //!
 //! A run is cancelled by:
-//! - its client and the client's own id of the run ([`Runs::cancel_alias`]): a page's `runId`
+//! - its client and the client's own id of the run ([`Runs::cancel_alias`]): a page's `run_id`
 //!   (a query tab's Stop), an MCP request id (`notifications/cancelled`);
-//! - its client ([`Runs::cancel_client`]): `POST /api/v1/cancel` without a `runId`;
+//! - its client ([`Runs::cancel_client`]): `POST /api/v1/cancel` without a `run_id`;
 //!
 //! The client key includes the request's identity when the host's request filter attached one
 //! ([`RunInfo::client`]): the page id is chosen by the client, so with identities a run belongs
@@ -132,7 +132,7 @@ impl RunInfo {
         &self.client
     }
 
-    /// The client's own id of the run (a page's `runId`, an MCP request id), if it sent one.
+    /// The client's own id of the run (a page's `run_id`, an MCP request id), if it sent one.
     pub fn alias(&self) -> Option<&str> {
         self.alias.as_deref()
     }

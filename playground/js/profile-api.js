@@ -93,7 +93,7 @@
 //       (else the WebAssembly playground), the engine's version and read-only flag, the
 //       engine's whole `info()` answer (a frozen copy; fields may be added) and (EXPERIMENTAL)
 //       the server's `GET /api/info` answer as the host sent it, with fields of the host's own
-//       such as `uploadBytes` (a frozen copy; null with the WebAssembly engine).
+//       such as `upload_bytes` (a frozen copy; null with the WebAssembly engine).
 // Pure: every dependency is injected (`createProfileApi`), so tests/profile-api.test.mjs runs
 // it under Node; components/profile-tab.js wires it to the store and Vue.
 
