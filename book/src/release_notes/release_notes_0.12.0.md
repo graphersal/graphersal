@@ -23,6 +23,10 @@ snapshots, journals and backups of 0.11.1 are read and written exactly as before
   `{query | name, params?, options?, run_id?}` and answer
   `{results, columns?, mutated, changes, counters, commit_seq, run_id?, profile?}` (no `ok`).
   Unknown keys or options are `400`/`0004`. New options `limit` and `timeout_ms`.
+- **No `ok` member.** No success answer of `/api/v1` carries `ok: true` any more (an error is a
+  problem with its status, so the flag said nothing): an answer that was only `{ok: true}` is `{}`,
+  the others keep their members (`{query, revision}`, `{rule}`, `{diff}`, ...). `/api/ui` answers and
+  the playground's WebAssembly engine keep `ok`.
 - **Typed values.** `results` and `params` use the [typed value encoding](../persistence/dev_server.md#the-typed-value-encoding)
   (`g:Vertex`, `g:Edge`, `g:Path` with step labels, `g:UUID`, temporal tags, `g:Int64` beyond
   2^53-1, `graphersal:Vector`, ...). Vertices, edges and paths are refused as parameters; an integer

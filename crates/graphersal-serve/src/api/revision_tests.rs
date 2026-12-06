@@ -188,15 +188,12 @@ fn without_a_header_the_last_write_wins() {
     assert_eq!(set(&context, SCHEMA_B, &[]).status(), 200);
     assert_ne!(schema_etag(&context), before);
     let spec = query_spec("one", "fn one() { 1 }");
-    assert_eq!(
-        json_of(&post(&context, "/api/v1/queries/define", &[], &spec))["ok"],
-        true
-    );
+    let defined = json_of(&post(&context, "/api/v1/queries/define", &[], &spec));
+    assert!(defined.get("ok").is_none(), "{defined}");
+    assert_eq!(defined["query"]["name"], "one", "{defined}");
     let spec = json!({"name": "one", "body": "fn one() { 2 }", "replaces": "one"});
-    assert_eq!(
-        json_of(&post(&context, "/api/v1/queries/define", &[], &spec))["ok"],
-        true
-    );
+    let replaced = json_of(&post(&context, "/api/v1/queries/define", &[], &spec));
+    assert_eq!(replaced["query"]["name"], "one", "{replaced}");
     let response = post(
         &context,
         "/api/v1/queries/drop",

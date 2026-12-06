@@ -977,7 +977,7 @@
           "Optimize"
         ],
         "summary": "Memory report",
-        "description": "The memory report: one row per (element, label, property) with bytes, value types, size histogram, distinct strings, compression and index use; labels; the structure's totals. Read-only. `{ok: true, report}`; a failure is a problem document.",
+        "description": "The memory report: one row per (element, label, property) with bytes, value types, size histogram, distinct strings, compression and index use; labels; the structure's totals. Read-only. `{report}`; a failure is a problem document.",
         "operationId": "postApiV1MemoryReport",
         "requestBody": {
           "required": true,
@@ -1041,7 +1041,7 @@
           "Graph"
         ],
         "summary": "Layer diff",
-        "description": "What a layered graph (`--layer`, `--layer-store`) changed against its base: added, removed (with the base's values) and modified (base value -> layer value per property) vertices and edges, the form of the DSL's `g.layer_diff()` (snake_case keys). An empty diff on a graph without layers. Read-only. `{ok: true, diff: {added, removed, modified, truncated}}`; a failure is a problem document.",
+        "description": "What a layered graph (`--layer`, `--layer-store`) changed against its base: added, removed (with the base's values) and modified (base value -> layer value per property) vertices and edges, the form of the DSL's `g.layer_diff()` (snake_case keys). An empty diff on a graph without layers. Read-only. `{diff: {added, removed, modified, truncated}}`; a failure is a problem document.",
         "operationId": "postApiV1LayerDiff",
         "requestBody": {
           "required": true,
@@ -1119,7 +1119,7 @@
           "Graph"
         ],
         "summary": "Discard a layer's changes",
-        "description": "Discards every change the served layer (`--layer`, `--layer-store`) made over its base (data, schema, catalog) in ONE commit (journaled on a layer store); the base is never written, the layer is served on, now equal to its base. No body. `{ok: true, reset: {added, modified, removed: {vertices, edges}, schema, definitions}, info}` (what was discarded, the new graph info); a graph that is not a layer is `400` (`1000`), a read-only one `409` (`7003`). A writing route: refused on a read-only request.",
+        "description": "Discards every change the served layer (`--layer`, `--layer-store`) made over its base (data, schema, catalog) in ONE commit (journaled on a layer store); the base is never written, the layer is served on, now equal to its base. No body. `{reset: {added, modified, removed: {vertices, edges}, schema, definitions}, info}` (what was discarded, the new graph info); a graph that is not a layer is `400` (`1000`), a read-only one `409` (`7003`). A writing route: refused on a read-only request.",
         "operationId": "postApiV1LayerReset",
         "responses": {
           "200": {
@@ -1670,7 +1670,7 @@
           "Catalog"
         ],
         "summary": "Define a saved query",
-        "description": "`{ok: true, query, revision}`; refused input is `400` `invalid_saved_query` (`1011`) with `details.errors: [{field, message, help?}]`; `replaces` renames in the same commit. The answer carries the new `revision` (also as `ETag`). `If-Match` names the revision of the query written (`replaces` when given); `If-None-Match: *` creates only when absent.",
+        "description": "`{query, revision}`; refused input is `400` `invalid_saved_query` (`1011`) with `details.errors: [{field, message, help?}]`; `replaces` renames in the same commit. The answer carries the new `revision` (also as `ETag`). `If-Match` names the revision of the query written (`replaces` when given); `If-None-Match: *` creates only when absent.",
         "operationId": "postApiV1QueriesDefine",
         "requestBody": {
           "required": true,
@@ -2043,7 +2043,7 @@
           "Catalog"
         ],
         "summary": "Define a compression rule",
-        "description": "`{ok: true, rule}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`.",
+        "description": "`{rule}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`.",
         "operationId": "postApiV1CompressionDefine",
         "requestBody": {
           "required": true,
@@ -2114,7 +2114,7 @@
           "Catalog"
         ],
         "summary": "Estimate compression",
-        "description": "What candidate rules would save on the current data; changes nothing. `{ok: true, estimate}`; refused input is `400` (`1040`) with `details.errors`.",
+        "description": "What candidate rules would save on the current data; changes nothing. `{estimate}`; refused input is `400` (`1040`) with `details.errors`.",
         "operationId": "postApiV1CompressionEstimate",
         "requestBody": {
           "required": true,
@@ -2326,7 +2326,7 @@
           "Catalog"
         ],
         "summary": "Create a property index",
-        "description": "`{ok: true, index}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`.",
+        "description": "`{index}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`.",
         "operationId": "postApiV1IndexesCreate",
         "requestBody": {
           "required": true,
@@ -2462,7 +2462,7 @@
           "Jobs"
         ],
         "summary": "Define a job",
-        "description": "Defines or replaces a job of a user: `{ok: true, job}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`. With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) a backup job's `path` is resolved under the root (a relative path is relative to the root; `..` and symbolic links are resolved) and the job stores the resolved path; a path that leaves the root is refused like other input (`400`, `details.errors`).",
+        "description": "Defines or replaces a job of a user: `{job}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`. With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) a backup job's `path` is resolved under the root (a relative path is relative to the root; `..` and symbolic links are resolved) and the job stores the resolved path; a path that leaves the root is refused like other input (`400`, `details.errors`).",
         "operationId": "postApiV1JobsDefine",
         "requestBody": {
           "required": true,
@@ -2810,7 +2810,7 @@
           "Optimize"
         ],
         "summary": "Storage advice",
-        "description": "The storage advisor's recommendations (create or drop an index, add or drop a compression rule), each with evidence, cost, memory effect, impact (ordered by it), confidence and its command; `dismissed` and `applied` outcomes. Read-only. `{ok: true, advice}`; a failure is a problem document.",
+        "description": "The storage advisor's recommendations (create or drop an index, add or drop a compression rule), each with evidence, cost, memory effect, impact (ordered by it), confidence and its command; `dismissed` and `applied` outcomes. Read-only. `{advice}`; a failure is a problem document.",
         "operationId": "postApiV1Advise",
         "requestBody": {
           "required": true,
@@ -2883,7 +2883,7 @@
           "Optimize"
         ],
         "summary": "Apply one or several recommendations",
-        "description": "Recomputes the advice for `spec`, finds `id` and runs its catalog command (one commit): `{ok: true, id, kind, result}`; a failure is a problem document. With `ids` instead of `id`: applies every recommendation named in ONE commit (all new compression rules in one pass over the data), all or nothing: `{ok: true, applied: [{id, kind, title, memory_bytes}], memory_bytes}`; a failure is a problem document.",
+        "description": "Recomputes the advice for `spec`, finds `id` and runs its catalog command (one commit): `{id, kind, result}`; a failure is a problem document. With `ids` instead of `id`: applies every recommendation named in ONE commit (all new compression rules in one pass over the data), all or nothing: `{applied: [{id, kind, title, memory_bytes}], memory_bytes}`; a failure is a problem document.",
         "operationId": "postApiV1AdviseApply",
         "requestBody": {
           "required": true,
@@ -2968,7 +2968,7 @@
           "Optimize"
         ],
         "summary": "Dismiss a recommendation",
-        "description": "Hides it for `days` (without: for good); kept in the store's workload sidecar. `{ok}`.",
+        "description": "Hides it for `days` (without: for good); kept in the store's workload sidecar. `{}`.",
         "operationId": "postApiV1AdviseDismiss",
         "requestBody": {
           "required": true,
@@ -3019,7 +3019,7 @@
           "Optimize"
         ],
         "summary": "Restore a recommendation",
-        "description": "Lists a dismissed recommendation again. `{ok}`.",
+        "description": "Lists a dismissed recommendation again. `{}`.",
         "operationId": "postApiV1AdviseRestore",
         "requestBody": {
           "required": true,
@@ -4329,11 +4329,6 @@
         "type": "object",
         "description": "The query as stored (also its revision as `ETag`).",
         "properties": {
-          "ok": {
-            "type": "boolean",
-            "const": true,
-            "description": "Always `true` (a refusal is a problem document)."
-          },
           "query": {
             "$ref": "#/components/schemas/SavedQuery"
           },
@@ -4342,7 +4337,6 @@
           }
         },
         "required": [
-          "ok",
           "query",
           "revision"
         ]

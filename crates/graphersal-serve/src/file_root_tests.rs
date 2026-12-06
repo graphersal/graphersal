@@ -217,7 +217,7 @@ fn jobs_define_resolves_backup_paths_under_the_root() {
             &call(&context, "/api/v1/jobs/define", &backup_job(path)),
             path,
         );
-        assert_eq!(answer["ok"], true, "{path}: {answer}");
+        assert!(answer.get("ok").is_none(), "{path}: {answer}");
     }
     // The stored file effect is the resolved path inside the root.
     let catalog = text(&handle(&context, get("/api/v1/catalog/export")));
@@ -355,7 +355,7 @@ fn without_a_root_every_path_is_accepted_as_before() {
         &call(&context, "/api/v1/jobs/define", &backup_job(&outside)),
         "define",
     );
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(answer.get("ok").is_none(), "{answer}");
     let answer = load_catalog(
         &context,
         &catalog_with_backup(&layout.outside.join("loaded")),

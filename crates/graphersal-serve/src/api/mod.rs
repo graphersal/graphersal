@@ -222,6 +222,10 @@ fn route(context: &Arc<Context>, request: &mut Request) -> Result<Response, Http
         ));
     }
     let endpoint = api_path.endpoint;
+    PUBLIC_ANSWER.set(matches!(
+        version::class_of(endpoint),
+        Some(version::ApiClass::Data | version::ApiClass::Admin)
+    ));
     // A request the host marked read-only (`Request::mark_read_only`): every route that writes
     // is refused here, before anything runs; scripts and saved queries run under the reading
     // authorizer below.
@@ -1576,8 +1580,39 @@ fn precondition_of(request: &Request) -> Result<Precondition, HttpError> {
     }
 }
 
-fn value(body: Value) -> Result<Response, HttpError> {
+fn value(mut body: Value) -> Result<Response, HttpError> {
+    if PUBLIC_ANSWER.get() {
+        strip_ok(&mut body);
+    }
     Ok(Response::json(200, &body))
+}
+
+thread_local! {
+    /// Whether the endpoint being served is public (`/api/v1/...`): its success answers carry no
+    /// `ok` member (a failure is a problem with its status). The session's answers keep their
+    /// in-band `ok` for the playground (`/api/ui/...`, the WebAssembly engine).
+    static PUBLIC_ANSWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Removes the in-band `ok: true` of a session answer from a public success answer: at the
+/// top and in the objects of its lists (a failure never gets here: [`answer`] turned it into a
+/// problem). Data inside the answer is never touched.
+fn strip_ok(body: &mut Value) {
+    let Value::Object(map) = body else { return };
+    if map.get("ok") == Some(&Value::Bool(true)) {
+        map.remove("ok");
+    }
+    for member in map.values_mut() {
+        if let Value::Array(items) = member {
+            for item in items {
+                if let Value::Object(entry) = item {
+                    if entry.get("ok") == Some(&Value::Bool(true)) {
+                        entry.remove("ok");
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// A static file of the UI directory. The path is percent-decoded, must not contain `..`, and
