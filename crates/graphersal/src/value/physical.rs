@@ -557,41 +557,54 @@ pub(crate) fn write_json_string<W: fmt::Write>(
     Ok(())
 }
 
+#[cfg_attr(not(any(feature = "script", feature = "serde")), allow(dead_code))]
 /// The key of a per-value type tag (TinkerPop GraphSON style).
 pub(crate) const TYPE_KEY: &str = "@type";
+#[cfg_attr(not(feature = "serde"), allow(dead_code))]
 /// The key of a tagged value's payload.
 pub(crate) const VALUE_KEY: &str = "@value";
+#[cfg_attr(not(any(feature = "script", feature = "serde")), allow(dead_code))]
 /// The tag of a `uuid`: `{"@type": "g:UUID", "@value": "<canonical>"}` (GraphSON's name).
 pub(crate) const UUID_TAG: &str = "g:UUID";
+#[cfg_attr(not(feature = "serde"), allow(dead_code))]
 /// The tag that escapes a user object whose own keys include `"@type"`:
 /// `{"@type": "graphersal:Object", "@value": {..the object..}}`. Its payload's keys are
 /// taken literally (the payload itself is never read as a tag; its values are).
 pub(crate) const OBJECT_TAG: &str = "graphersal:Object";
+#[cfg_attr(not(any(feature = "script", feature = "serde")), allow(dead_code))]
 /// The API encoding's tag of an integer beyond the JSON-safe range: `{"@type": "g:Int64",
 /// "@value": "9007199254740993"}` (the decimal text, so no reader rounds it).
 pub(crate) const INT64_TAG: &str = "g:Int64";
+#[cfg_attr(not(any(feature = "script", feature = "serde")), allow(dead_code))]
 /// The API encoding's tag of a vertex: `{"@type": "g:Vertex", "@value": {"id", "label",
 /// "labels", "properties"}}`.
 pub(crate) const VERTEX_TAG: &str = "g:Vertex";
+#[cfg_attr(not(any(feature = "script", feature = "serde")), allow(dead_code))]
 /// The API encoding's tag of an edge: `{"@type": "g:Edge", "@value": {"id", "label", "out_v",
 /// "out_v_label", "in_v", "in_v_label", "properties"}}`.
 pub(crate) const EDGE_TAG: &str = "g:Edge";
+#[cfg_attr(not(any(feature = "script", feature = "serde")), allow(dead_code))]
 /// The API encoding's tag of a path: `{"@type": "g:Path", "@value": {"labels": [[..], ..],
 /// "objects": [..]}}`.
 pub(crate) const PATH_TAG: &str = "g:Path";
+#[cfg_attr(not(any(feature = "script", feature = "serde")), allow(dead_code))]
 /// The tag of a map with keys that are not all strings: `{"@type": "g:Map", "@value": [k1, v1,
 /// k2, v2, ..]}` (GraphSON 3).
 pub(crate) const MAP_TAG: &str = "g:Map";
+#[cfg_attr(not(feature = "serde"), allow(dead_code))]
 /// The API encoding's reserved tag of a set (no result is a set today: `Set.of(..)` gives a list).
 pub(crate) const SET_TAG: &str = "g:Set";
+#[cfg_attr(not(any(feature = "script", feature = "serde")), allow(dead_code))]
 /// The API encoding's tag of a graph value (a subgraph): `{"@type": "graphersal:Graph",
 /// "@value": {"vertices": [..], "edges": [..]}}`.
 pub(crate) const GRAPH_TAG: &str = "graphersal:Graph";
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 /// The largest integer every JSON reader holds exactly (2^53 - 1, JavaScript's
 /// `Number.MAX_SAFE_INTEGER`): an integer beyond `±MAX_SAFE_INTEGER` is a [`INT64_TAG`] in the API
 /// encoding.
 pub(crate) const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 /// Writes `value` in the typed API encoding (the answers of the public query endpoints): JSON
 /// text in which every JSON-native value stays native (null, booleans, strings, finite floats,
 /// integers within `±(2^53 - 1)`, string-keyed maps, lists) and a `{"@type", "@value"}` tag
@@ -644,7 +657,7 @@ pub(crate) fn write_api_json(
         ElementProperty::Path(path) => {
             write_tag_start(PATH_TAG, out);
             out.push_str("{\"labels\":[");
-            for (index, labels) in path.labels().iter().enumerate() {
+            for (index, labels) in path.labels().enumerate() {
                 if index > 0 {
                     out.push(',');
                 }
@@ -714,6 +727,7 @@ pub(crate) fn write_api_json(
     Ok(())
 }
 
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 /// `{"@type":"<tag>","@value":` (the caller writes the payload and the closing brace).
 pub(crate) fn write_tag_start(tag: &str, out: &mut String) {
     out.push_str("{\"@type\":\"");
@@ -721,6 +735,7 @@ pub(crate) fn write_tag_start(tag: &str, out: &mut String) {
     out.push_str("\",\"@value\":");
 }
 
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 /// An integer in the API encoding: native within `±MAX_SAFE_INTEGER`, else an [`INT64_TAG`]
 /// with its decimal text.
 pub(crate) fn write_api_int(value: i64, out: &mut String) -> Result<(), PhysicalError> {
@@ -733,6 +748,7 @@ pub(crate) fn write_api_int(value: i64, out: &mut String) -> Result<(), Physical
     Ok(())
 }
 
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 /// A float in the API encoding: a JSON number with a fraction or an exponent, a non-finite one a
 /// [`DOUBLE_TAG`] (`"NaN"`, `"Infinity"`, `"-Infinity"`).
 pub(crate) fn write_api_float(value: f64, out: &mut String) -> Result<(), PhysicalError> {
@@ -748,6 +764,7 @@ pub(crate) fn write_api_float(value: f64, out: &mut String) -> Result<(), Physic
     }
 }
 
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 fn write_api_text(text: Option<&str>, out: &mut String) -> Result<(), PhysicalError> {
     match text {
         Some(text) => write_json_string(text, out),
@@ -758,6 +775,7 @@ fn write_api_text(text: Option<&str>, out: &mut String) -> Result<(), PhysicalEr
     }
 }
 
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 fn write_api_list(items: &[ElementProperty], out: &mut String) -> Result<(), PhysicalError> {
     out.push('[');
     for (index, item) in items.iter().enumerate() {
@@ -770,6 +788,7 @@ fn write_api_list(items: &[ElementProperty], out: &mut String) -> Result<(), Phy
     Ok(())
 }
 
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 /// A string-keyed map in the API encoding: a JSON object of its entries, wrapped in an
 /// [`OBJECT_TAG`] when one of its keys is `"@type"` (found while the entries are written, so the
 /// common map is written in one pass and only an escaped one is moved once).
@@ -793,6 +812,7 @@ fn write_api_map(map: &PropertyMap, out: &mut String) -> Result<(), PhysicalErro
     Ok(())
 }
 
+#[cfg_attr(not(feature = "script"), allow(dead_code))]
 /// Wraps the object written from `start` to the end of `out` in an [`OBJECT_TAG`].
 pub(crate) fn wrap_object_tag(start: usize, out: &mut String) {
     out.insert_str(start, "{\"@type\":\"graphersal:Object\",\"@value\":");
@@ -1093,9 +1113,12 @@ impl JsonReader<'_> {
 type ReadResult = Result<PhysicalValue<'static>, JsonReadError>;
 
 #[cfg(feature = "serde")]
+#[cfg_attr(not(feature = "script"), allow(unused_imports))]
+pub(crate) use self::serde_glue::deserialize_api_value;
+#[cfg(feature = "serde")]
 pub(crate) use self::serde_glue::from_serde_json;
 #[cfg(feature = "serde")]
-pub(crate) use self::serde_glue::{Tagged, TaggedOwned, TypedFloats, deserialize_api_value};
+pub(crate) use self::serde_glue::{Tagged, TaggedOwned, TypedFloats};
 
 /// Plain-JSON serde for [`ElementProperty`] and [`Number`], built on the codec.
 #[cfg(feature = "serde")]
@@ -1417,6 +1440,7 @@ mod serde_glue {
     /// tags, `graphersal:Vector`, `g:Map` (a flat list of keys and values), `graphersal:Object`.
     /// A vertex, an edge, a path, a graph or a blob reference is not a data value and is refused,
     /// and so is the reserved `g:Set`, an unknown tag or a malformed one.
+    #[cfg_attr(not(feature = "script"), allow(dead_code))]
     pub(crate) fn deserialize_api_value<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<ElementProperty, D::Error> {
