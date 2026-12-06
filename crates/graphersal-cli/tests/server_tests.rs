@@ -1928,10 +1928,10 @@ fn a_server_on_a_store_directory_keeps_its_writes_across_restarts() {
     );
     assert_eq!(r["ok"], true, "{r}");
     let snapshot = post(port, "/api/v1/store/checkpoint", r#"{"name": "first"}"#).json();
-    assert_eq!(snapshot["snapshot"]["commitSeq"], 1, "{snapshot}");
+    assert_eq!(snapshot["snapshot"]["commit_seq"], 1, "{snapshot}");
     assert_eq!(snapshot["snapshot"]["name"], "first");
     let mark = post(port, "/api/v1/store/mark", r#"{"name": "after-ann"}"#).json();
-    assert_eq!(mark["mark"]["commitSeq"], 1, "{mark}");
+    assert_eq!(mark["mark"]["commit_seq"], 1, "{mark}");
     let dup = post(port, "/api/v1/store/mark", r#"{"name": "after-ann"}"#);
     assert_eq!(dup.status, 409, "{}", dup.body);
     execute(
@@ -1939,7 +1939,7 @@ fn a_server_on_a_store_directory_keeps_its_writes_across_restarts() {
         r#"g.add_v("person").property("name", "bob").to_list()"#,
     );
     let store = get(port, "/api/v1/store").json();
-    assert_eq!(store["store"]["commitSeq"], 2, "{store}");
+    assert_eq!(store["store"]["commit_seq"], 2, "{store}");
     assert_eq!(store["store"]["snapshots"].as_array().unwrap().len(), 2);
     assert_eq!(store["store"]["marks"][0]["name"], "after-ann");
     let download = get(port, "/api/v1/store/snapshot?commit=1");
@@ -2087,7 +2087,7 @@ fn a_backup_directory_is_served_read_only() {
     let ui_arg = ui.to_str().unwrap().to_string();
     let server = start(&["--graph", b, "--ui-dir", &ui_arg]);
     let info = get(server.port, "/api/info").json();
-    assert_eq!(info["backup"]["commitSeq"], 1, "{info}");
+    assert_eq!(info["backup"]["commit_seq"], 1, "{info}");
     assert!(
         info["backup"]["restore"]
             .as_str()
@@ -2096,7 +2096,7 @@ fn a_backup_directory_is_served_read_only() {
         "{info}"
     );
     let store = get(server.port, "/api/v1/store").json();
-    assert_eq!(store["store"]["backup"]["commitSeq"], 1, "{store}");
+    assert_eq!(store["store"]["backup"]["commit_seq"], 1, "{store}");
     let r = execute(server.port, r#"g.v().count().next()"#);
     assert_eq!(r["execution"]["results"], serde_json::json!([7]), "{r}");
     let r = execute(server.port, r#"g.add_v("x").to_list()"#);
@@ -2113,7 +2113,7 @@ fn a_backup_directory_is_served_read_only() {
         "/api/v1/store/view",
         r#"{"target": {"commit": 0}}"#,
     ));
-    assert_eq!(view["view"]["commitSeq"], 0, "{view}");
+    assert_eq!(view["view"]["commit_seq"], 0, "{view}");
     assert_eq!(names(server.port).as_array().unwrap().len(), 6);
     drop(server);
     for path in [&data, &backup] {
@@ -2164,9 +2164,10 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     ok_json(post(port, "/api/v1/store/checkpoint", r#"{"name": "two"}"#));
     add("cy"); // commit 3
     let store = ok_json(get(port, "/api/v1/store"))["store"].clone();
-    assert_eq!(store["commitSeq"], 3, "{store}");
+    assert_eq!(store["commit_seq"], 3, "{store}");
     assert_eq!(store["view"], Value::Null, "{store}");
-    let mark_time = store["marks"][0]["time"].as_i64().unwrap();
+    let mark_time = store["marks"][0]["time"].as_str().unwrap().to_string();
+    assert!(mark_time.ends_with('Z'), "{mark_time}");
 
     // A read-only view at the mark: queries read it, writes are refused, Checkpoint too.
     let view = ok_json(post(
@@ -2174,7 +2175,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
         "/api/v1/store/view",
         r#"{"target": {"mark": "m1"}}"#,
     ));
-    assert_eq!(view["view"]["commitSeq"], 1, "{view}");
+    assert_eq!(view["view"]["commit_seq"], 1, "{view}");
     assert!(
         view["graph"]["name"]
             .as_str()
@@ -2183,7 +2184,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
         "{view}"
     );
     assert_eq!(names(port), serde_json::json!(["ann"]));
-    assert_eq!(get(port, "/api/info").json()["view"]["commitSeq"], 1);
+    assert_eq!(get(port, "/api/info").json()["view"]["commit_seq"], 1);
     let r = execute(port, r#"g.add_v("person").property("name", "x").to_list()"#);
     assert_eq!(r["ok"], false, "{r}");
     assert!(
@@ -2202,17 +2203,17 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
         "/api/v1/store/view",
         r#"{"target": {"commit": 2}}"#,
     ));
-    assert_eq!(view["view"]["commitSeq"], 2, "{view}");
+    assert_eq!(view["view"]["commit_seq"], 2, "{view}");
     assert_eq!(names(port), serde_json::json!(["ann", "bob"]));
-    let body = format!(r#"{{"target": {{"time": {mark_time}}}}}"#);
+    let body = format!(r#"{{"target": {{"time": "{mark_time}"}}}}"#);
     let view = ok_json(post(port, "/api/v1/store/view", &body));
-    assert_eq!(view["view"]["commitSeq"], 1, "{view}");
+    assert_eq!(view["view"]["commit_seq"], 1, "{view}");
     let view = ok_json(post(
         port,
         "/api/v1/store/view",
         r#"{"target": {"time": "2000-01-01T00:00Z"}}"#,
     ));
-    assert_eq!(view["view"]["commitSeq"], 0, "{view}");
+    assert_eq!(view["view"]["commit_seq"], 0, "{view}");
     assert_eq!(names(port), serde_json::json!([]));
     assert_eq!(
         post(
@@ -2293,7 +2294,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     waits_for_the_query("/api/v1/store/view", r#"{"target": {"commit": 2}}"#);
     let rolled = waits_for_the_query("/api/v1/store/rollback", r#"{"target": {"mark": "m1"}}"#);
     assert_eq!(rolled["rollback"]["target"], 1, "{rolled}");
-    assert_eq!(rolled["rollback"]["previousCommitSeq"], 3, "{rolled}");
+    assert_eq!(rolled["rollback"]["previous_commit_seq"], 3, "{rolled}");
     assert!(
         rolled["rollback"]["undo"]
             .as_str()
@@ -2308,11 +2309,11 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     let entry = &rolled["store"]["attic"][0];
     assert_eq!(entry["id"], id.as_str(), "{rolled}");
     assert_eq!(entry["restorable"], true, "{rolled}");
-    assert_eq!(entry["firstCommitSeq"], 2, "{rolled}");
+    assert_eq!(entry["first_commit_seq"], 2, "{rolled}");
     assert!(entry["bytes"].as_u64().unwrap() > 0, "{rolled}");
     let changes = ok_json(get(port, &format!("/api/v1/store/attic/changes?id={id}")));
-    assert_eq!(changes["commitCount"], 2, "{changes}");
-    assert_eq!(changes["totals"]["addVertex"], 2, "{changes}");
+    assert_eq!(changes["commit_count"], 2, "{changes}");
+    assert_eq!(changes["totals"]["add_vertex"], 2, "{changes}");
     assert!(
         changes["commits"][0]["samples"][0]
             .as_str()
@@ -2326,9 +2327,9 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
         &format!("/api/v1/store/attic/changes?id={id}&offset=1&limit=1"),
     ));
     assert_eq!(page["commits"].as_array().unwrap().len(), 1, "{page}");
-    assert_eq!(page["commits"][0]["commitSeq"], 3, "{page}");
-    assert_eq!(page["totals"]["addVertex"], 2, "{page}");
-    assert_eq!(page["hasMore"], false, "{page}");
+    assert_eq!(page["commits"][0]["commit_seq"], 3, "{page}");
+    assert_eq!(page["totals"]["add_vertex"], 2, "{page}");
+    assert_eq!(page["has_more"], false, "{page}");
     assert_eq!(changes["limit"], 100, "{changes}");
     assert_eq!(
         get(
@@ -2350,7 +2351,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
         "/api/v1/store/attic/restore",
         &format!(r#"{{"id": "{id}"}}"#),
     ));
-    assert_eq!(restored["restored"]["commitSeq"], 3, "{restored}");
+    assert_eq!(restored["restored"]["commit_seq"], 3, "{restored}");
     assert_eq!(restored["graph"]["vertex_count"], 3, "{restored}");
     assert_eq!(names(port), serde_json::json!(["ann", "bob", "cy"]));
     assert_eq!(
@@ -2370,7 +2371,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     let store = ok_json(get(port, "/api/v1/store"))["store"].clone();
     assert_eq!(store["attic"][0]["restorable"], false, "{store}");
     assert!(
-        store["attic"][0]["restoreBlocked"]
+        store["attic"][0]["restore_blocked"]
             .as_str()
             .unwrap()
             .contains("new commits"),
@@ -2439,7 +2440,7 @@ fn store_views_forks_rollbacks_and_the_attic_over_http() {
     }
 }
 
-/// Compact never makes a mark unreachable without `dropMarks`: 409 with the list, nothing
+/// Compact never makes a mark unreachable without `drop_marks`: 409 with the list, nothing
 /// changed; confirmed, it runs and names them.
 #[test]
 fn compact_answers_409_with_the_marks_it_would_make_unreachable() {
@@ -2469,22 +2470,22 @@ fn compact_answers_409_with_the_marks_it_would_make_unreachable() {
     }
     let store = ok_json(get(port, "/api/v1/store"))["store"].clone();
     assert_eq!(
-        store["compaction"]["pruneMarksUnreachable"],
+        store["compaction"]["prune_marks_unreachable"],
         serde_json::json!(["m0", "m1"]),
         "{store}"
     );
-    for body in ["{}", "", r#"{"dropMarks": false}"#] {
+    for body in ["{}", "", r#"{"drop_marks": false}"#] {
         let refused = post(port, "/api/v1/store/compact", body);
         assert_eq!(refused.status, 409, "{}", refused.body);
         let answer = refused.json();
         assert_eq!(
-            answer["details"]["marksUnreachable"],
+            answer["details"]["marks_unreachable"],
             serde_json::json!(["m0", "m1"]),
             "{answer}"
         );
         let error = answer["detail"].as_str().unwrap();
         assert!(error.contains("\"m0\", \"m1\""), "{error}");
-        assert!(error.contains("dropMarks"), "{error}");
+        assert!(error.contains("drop_marks"), "{error}");
     }
     let after = ok_json(get(port, "/api/v1/store"))["store"].clone();
     assert_eq!(after["marks"].as_array().unwrap().len(), 2, "{after}");
@@ -2492,10 +2493,10 @@ fn compact_answers_409_with_the_marks_it_would_make_unreachable() {
     let done = ok_json(post(
         port,
         "/api/v1/store/compact",
-        r#"{"dropMarks": true}"#,
+        r#"{"drop_marks": true}"#,
     ));
     assert_eq!(
-        done["compact"]["marksUnreachable"],
+        done["compact"]["marks_unreachable"],
         serde_json::json!(["m0", "m1"]),
         "{done}"
     );
@@ -2539,29 +2540,29 @@ fn a_single_file_store_is_served_with_the_compaction_advice_and_compact() {
     let store = ok_json(get(port, "/api/v1/store"))["store"].clone();
     assert_eq!(store["kind"], "file", "{store}");
     assert!(
-        store["space"]["totalBytes"].as_u64().unwrap() > 0,
+        store["space"]["total_bytes"].as_u64().unwrap() > 0,
         "{store}"
     );
     let advice = &store["compaction"];
     assert_eq!(advice["compactable"], true, "{advice}");
     assert_eq!(advice["recommended"], false, "small: {advice}");
-    assert_eq!(advice["decidedBy"], "total_bytes", "{advice}");
-    assert_eq!(advice["pruneFirst"], true, "{advice}");
+    assert_eq!(advice["decided_by"], "total_bytes", "{advice}");
+    assert_eq!(advice["prune_first"], true, "{advice}");
     let polled = ok_json(get(port, "/api/v1/store/compaction"));
-    assert_eq!(polled["compaction"]["totalBytes"], advice["totalBytes"]);
+    assert_eq!(polled["compaction"]["total_bytes"], advice["total_bytes"]);
     // Compact (the menu enables it only when recommended; the endpoint always runs it).
     let size = std::fs::metadata(&data).unwrap().len();
     let compacted = ok_json(post(port, "/api/v1/store/compact", "{}"));
     assert_eq!(compacted["compact"]["compacted"], true, "{compacted}");
     assert!(
-        !compacted["compact"]["snapshotsRemoved"]
+        !compacted["compact"]["snapshots_removed"]
             .as_array()
             .unwrap()
             .is_empty(),
         "{compacted}"
     );
     assert!(std::fs::metadata(&data).unwrap().len() < size);
-    assert_eq!(compacted["compaction"]["pruneFirst"], false, "{compacted}");
+    assert_eq!(compacted["compaction"]["prune_first"], false, "{compacted}");
     assert_eq!(names(port), serde_json::json!(["p2"]));
     let r = execute(
         port,
@@ -3930,7 +3931,7 @@ fn mcp_on_a_store_offers_the_graph_tools_only() {
     );
     assert_eq!(opened.status, 200, "{}", opened.body);
     let feed = changes(port);
-    assert_eq!(feed["view"]["commitSeq"], 0, "{feed}");
+    assert_eq!(feed["view"]["commit_seq"], 0, "{feed}");
     assert_eq!(
         feed["recent"].as_array().unwrap().last().unwrap()["by"],
         "tab-1"
@@ -4608,13 +4609,13 @@ fn backups_over_http_and_damage_found_while_served() {
     );
     assert_eq!(r["ok"], true, "{r}");
     let store = get(port, "/api/v1/store").json();
-    assert_eq!(store["store"]["damagePolicy"], "maintenance", "{store}");
+    assert_eq!(store["store"]["damage_policy"], "maintenance", "{store}");
     assert_eq!(
-        store["store"]["storeId"].as_str().map(str::len),
+        store["store"]["store_id"].as_str().map(str::len),
         Some(36),
         "{store}"
     );
-    assert_eq!(store["store"]["frozenByDamage"], false, "{store}");
+    assert_eq!(store["store"]["frozen_by_damage"], false, "{store}");
     let first = ok_json(post(port, "/api/v1/store/backup", "{}"));
     assert_eq!(first["backup"]["incremental"], false, "{first}");
     assert!(default_backup.join("GRAPH").exists());
@@ -4625,7 +4626,7 @@ fn backups_over_http_and_damage_found_while_served() {
     assert_eq!(r["ok"], true, "{r}");
     let second = ok_json(post(port, "/api/v1/store/backup", "{}"));
     assert_eq!(second["backup"]["incremental"], true, "{second}");
-    assert_eq!(second["backup"]["commitSeq"], 2, "{second}");
+    assert_eq!(second["backup"]["commit_seq"], 2, "{second}");
     // Refused while no damage is known.
     let refused = post(
         port,
@@ -4653,13 +4654,13 @@ fn backups_over_http_and_damage_found_while_served() {
     assert!(!base.join("bk1-other").exists());
     let info = get(port, "/api/info").json();
     assert_eq!(info["damageFound"]["frozen"], true, "{info}");
-    assert_eq!(info["damageFound"]["foundBy"], "backup", "{info}");
+    assert_eq!(info["damageFound"]["found_by"], "backup", "{info}");
     assert_eq!(changes(port)["damageFound"]["frozen"], true);
     let store = get(port, "/api/v1/store").json();
-    assert_eq!(store["store"]["frozenByDamage"], true, "{store}");
-    assert_eq!(store["store"]["backupFromMemory"], true, "{store}");
+    assert_eq!(store["store"]["frozen_by_damage"], true, "{store}");
+    assert_eq!(store["store"]["backup_from_memory"], true, "{store}");
     assert!(
-        store["store"]["damageText"]
+        store["store"]["damage_text"]
             .as_str()
             .unwrap()
             .contains("READ-ONLY"),
@@ -4683,7 +4684,7 @@ fn backups_over_http_and_damage_found_while_served() {
         "/api/v1/store/backup",
         r#"{"from_memory": true, "dir": "bk1-saved"}"#,
     ));
-    assert_eq!(from_memory["backup"]["fromMemory"], true, "{from_memory}");
+    assert_eq!(from_memory["backup"]["from_memory"], true, "{from_memory}");
     drop(server);
     let restored = Command::new(env!("CARGO_BIN_EXE_graphersal"))
         .args(["store", "restore", saved.to_str().unwrap()])
@@ -8060,7 +8061,7 @@ fn mcp_set_schema_with_a_vector_rule_notes_the_fill() {
 }
 
 /// The Store menu's two calls over HTTP: `GET /api/v1/store/summary` (everything but the sizes and
-/// the compaction advice, `detailsPending`) and `GET /api/v1/store/details` (those figures), which
+/// the compaction advice, `details_pending`) and `GET /api/v1/store/details` (those figures), which
 /// together answer what `GET /api/v1/store` answers.
 #[test]
 fn the_store_menu_loads_its_summary_then_its_details() {
@@ -8077,26 +8078,26 @@ fn the_store_menu_loads_its_summary_then_its_details() {
     );
     assert_eq!(r["ok"], true, "{r}");
     let summary = get(port, "/api/v1/store/summary").json()["store"].clone();
-    assert_eq!(summary["detailsPending"], true, "{summary}");
-    assert_eq!(summary["commitSeq"], 1, "{summary}");
+    assert_eq!(summary["details_pending"], true, "{summary}");
+    assert_eq!(summary["commit_seq"], 1, "{summary}");
     assert_eq!(summary["compaction"], Value::Null, "{summary}");
-    assert_eq!(summary["storeBytes"], Value::Null, "{summary}");
-    assert_eq!(summary["graphBytes"], Value::Null, "{summary}");
+    assert_eq!(summary["store_bytes"], Value::Null, "{summary}");
+    assert_eq!(summary["graph_bytes"], Value::Null, "{summary}");
     let details = get(port, "/api/v1/store/details").json()["details"].clone();
-    assert_eq!(details["commitSeq"], 1, "{details}");
+    assert_eq!(details["commit_seq"], 1, "{details}");
     let store = get(port, "/api/v1/store").json()["store"].clone();
     for key in [
         "compaction",
-        "compactionError",
-        "storeBytes",
-        "storeBytesText",
-        "graphBytes",
-        "graphBytesText",
+        "compaction_error",
+        "store_bytes",
+        "store_bytes_text",
+        "graph_bytes",
+        "graph_bytes_text",
     ] {
         assert_eq!(details[key], store[key], "{key}: {details} / {store}");
     }
-    assert!(details["storeBytes"].as_u64().unwrap() > 0, "{details}");
-    assert!(details["graphBytes"].as_u64().unwrap() > 0, "{details}");
+    assert!(details["store_bytes"].as_u64().unwrap() > 0, "{details}");
+    assert!(details["graph_bytes"].as_u64().unwrap() > 0, "{details}");
     assert_eq!(summary["dir"], store["dir"]);
     assert_eq!(summary["snapshots"], store["snapshots"]);
     assert_eq!(post(port, "/api/v1/store/summary", "{}").status, 405);

@@ -179,7 +179,7 @@ export function changesCompressionRules(kinds) {
  */
 export function checkpointDue(store, rulesCommit) {
   if (!store || rulesCommit == null) return false;
-  const newest = Math.max(0, ...(store.snapshots || []).map((s) => Number(s.commitSeq) || 0));
+  const newest = Math.max(0, ...(store.snapshots || []).map((s) => Number(s.commit_seq) || 0));
   return newest < rulesCommit;
 }
 

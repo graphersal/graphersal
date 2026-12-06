@@ -40,3 +40,4 @@ Memory report: every `Session` registers a `SessionMemory` source (`session`: it
 ## Book tests that live here
 
 `book_playground_examples` runs every `rhai,graph=<sample>` block of the book; `book_step_reference` generates the step reference (see `book/CLAUDE.md`).
+- Store JSON (`store.rs`): every key snake_case; an instant (`time`, `at`, `*_at`) is an RFC 3339 UTC string ending in `Z` (or `null` for none) made by `store::instant(micros)`, a display twin is `*_text` (`store::format_time`, whole seconds); requests are snake_case only (`drop_marks`, `from_memory`), no aliases. The test `every_store_answer_is_snake_case_with_rfc_3339_instants` lints the answers; the `graph` member of an answer is the session info (not the Store's).

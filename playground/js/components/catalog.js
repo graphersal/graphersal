@@ -376,7 +376,7 @@ export const CompressionManager = {
           try {
             const res = await runStoreTask('checkpoint', () => e.checkpoint(''));
             if (res.refused) toast('Not written: a query or another store action is running.', 'error', 6000);
-            else toast(`Snapshot written at commit ${res.value.commitSeq}.`, 'info', 5000);
+            else toast(`Snapshot written at commit ${res.value.commit_seq}.`, 'info', 5000);
           } catch (err) {
             toast(`Checkpoint failed: ${message(err)}`, 'error', 12000);
           }

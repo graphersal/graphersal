@@ -244,9 +244,9 @@ fn secrets_targets_and_sentences() {
     assert!(!same_secret("abd", "abc"));
     assert!(!same_secret("ab", "abc"));
     assert_eq!(view_note(&Value::Null), None);
-    let note = view_note(&json!({"commitSeq": 3, "target": "commit 3"})).unwrap();
+    let note = view_note(&json!({"commit_seq": 3, "target": "commit 3"})).unwrap();
     assert!(note.starts_with("the served state is a read-only view at commit 3, opened"));
-    let note = view_note(&json!({"commitSeq": 3, "target": "mark \"m1\""})).unwrap();
+    let note = view_note(&json!({"commit_seq": 3, "target": "mark \"m1\""})).unwrap();
     assert!(note.starts_with("the served state is a read-only view at commit 3 (mark \"m1\")"));
     assert_eq!(
         doc_line("Filters by label.\n\nExample: `g.v().has_label(\"x\")`  returns `[]`"),

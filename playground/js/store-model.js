@@ -30,23 +30,23 @@ export function storeWhere(store) {
 /**
  * The keys the Store menu's second call fills in (`storeDetails()`, `GET /api/store/details`):
  * the first call (`storeSummary()`, `GET /api/store/summary`) answers them `null` with
- * `detailsPending: true`, so the menu shows at once without walking the graph or weighing the
+ * `details_pending: true`, so the menu shows at once without walking the graph or weighing the
  * history.
  */
 export const STORE_DETAIL_KEYS = Object.freeze([
-  'compaction', 'compactionError', 'storeBytes', 'storeBytesText', 'graphBytes', 'graphBytesText',
+  'compaction', 'compaction_error', 'store_bytes', 'store_bytes_text', 'graph_bytes', 'graph_bytes_text',
 ]);
 
 /**
  * The menu's info: the `summary` with the figures of `details` filled in (`details` null: the
  * summary as it is, its figures pending). A `details` of another commit than the summary's is
  * left out (the store moved between the two calls; the next refresh brings both again). A
- * complete info (`storeInfo()`, no `detailsPending`) is returned as it is.
+ * complete info (`storeInfo()`, no `details_pending`) is returned as it is.
  */
 export function withStoreDetails(summary, details) {
-  if (!summary || !summary.detailsPending || !details) return summary;
-  if (details.commitSeq !== undefined && details.commitSeq !== summary.commitSeq) return summary;
-  const out = { ...summary, detailsPending: false };
+  if (!summary || !summary.details_pending || !details) return summary;
+  if (details.commit_seq !== undefined && details.commit_seq !== summary.commit_seq) return summary;
+  const out = { ...summary, details_pending: false };
   for (const key of STORE_DETAIL_KEYS) if (key in details) out[key] = details[key];
   return out;
 }
@@ -54,7 +54,7 @@ export function withStoreDetails(summary, details) {
 /** A size of the menu: its text, `…` while the second call is pending, else `?`. */
 export function pendingText(store, text) {
   if (text) return text;
-  return store && store.detailsPending ? '…' : '?';
+  return store && store.details_pending ? '…' : '?';
 }
 
 const percent = (ratio) => `${Math.round((Number(ratio) || 0) * 100)} %`;
@@ -70,22 +70,22 @@ export function compactionModel(store) {
   if (!a) return null;
   const lines = [];
   if (a.compactable) {
-    // The store's size (the whole file) is shown once, in the block above (`storeBytesText`,
+    // The store's size (the whole file) is shown once, in the block above (`store_bytes_text`,
     // the same figure as the advice's total): here only how it splits.
-    lines.push(`live ${a.liveBytesText} · free space inside ${a.garbageBytesText} (${percent(a.garbageRatio)})`);
+    lines.push(`live ${a.live_bytes_text} · free space inside ${a.garbage_bytes_text} (${percent(a.garbage_ratio)})`);
   } else {
     lines.push(`${store.memory ? 'In memory' : 'A directory'}: Compact is a prune (a removal frees its space at once).`);
   }
-  if (a.pruneFirst) {
-    const snapshots = (a.pruneSnapshots || []).length;
-    lines.push(`A prune frees ${a.pruneBytesText} first (${snapshots} snapshot(s), ${a.pruneSegments} WAL segment(s)).`);
+  if (a.prune_first) {
+    const snapshots = (a.prune_snapshots || []).length;
+    lines.push(`A prune frees ${a.prune_bytes_text} first (${snapshots} snapshot(s), ${a.prune_segments} WAL segment(s)).`);
   }
-  const lost = a.pruneMarksUnreachable || [];
+  const lost = a.prune_marks_unreachable || [];
   if (lost.length) {
     lines.push(`Its history is gone afterwards for the mark(s) ${lost.map((m) => `"${m}"`).join(', ')}: they can no longer be opened, forked or rolled back to.`);
   }
   if (a.compactable) {
-    lines.push(`A compaction needs ${a.spaceNeededText} of free disk space${a.freeSpaceText ? `; ${a.freeSpaceText} are free` : ''}.`);
+    lines.push(`A compaction needs ${a.space_needed_text} of free disk space${a.free_space_text ? `; ${a.free_space_text} are free` : ''}.`);
   }
   return {
     recommended: !!a.recommended,
@@ -93,15 +93,15 @@ export function compactionModel(store) {
     reason: a.reason,
     lines,
     title: a.recommended
-      ? `Prune up to the current commit${a.compactable ? ', then rewrite the file without its free space (queries wait meanwhile)' : ''}: gives back about ${a.reclaimableBytesText}.${lost.length ? ` The mark(s) ${lost.join(', ')} become unreachable (Compact asks first).` : ''}`
+      ? `Prune up to the current commit${a.compactable ? ', then rewrite the file without its free space (queries wait meanwhile)' : ''}: gives back about ${a.reclaimable_bytes_text}.${lost.length ? ` The mark(s) ${lost.join(', ')} become unreachable (Compact asks first).` : ''}`
       : `Not recommended now: ${a.reason}. Compact anyway asks first.`,
     // The question Compact asks before running (null: run at once): always when marks become
     // unreachable (recommended or not; a mark is never lost without a question), and when the
     // advice does not recommend it.
     confirm: compactQuestion(a, lost),
-    // Marks the confirmed Compact drops: the request carries `dropMarks` then (the session
+    // Marks the confirmed Compact drops: the request carries `drop_marks` then (the session
     // refuses with 409 and the list without it).
-    dropMarks: lost.length > 0,
+    drop_marks: lost.length > 0,
   };
 }
 
@@ -116,9 +116,9 @@ function compactQuestion(a, lost) {
     );
   }
   if (!a.recommended) {
-    parts.push(`${lost.length ? 'It frees' : 'Compacting frees'} about ${a.reclaimableBytesText || '0 B'}; not recommended: ${a.reason}.`);
+    parts.push(`${lost.length ? 'It frees' : 'Compacting frees'} about ${a.reclaimable_bytes_text || '0 B'}; not recommended: ${a.reason}.`);
   } else {
-    parts.push(`It frees about ${a.reclaimableBytesText || '0 B'}.`);
+    parts.push(`It frees about ${a.reclaimable_bytes_text || '0 B'}.`);
   }
   parts.push('Compact anyway?');
   return parts.join(' ');
@@ -140,29 +140,29 @@ export function actionsFor(memory, readOnly = false) {
 }
 
 /**
- * Whether an action on the point at `commitSeq` is disabled: everything while `locked` (a store
+ * Whether an action on the point at `commit_seq` is disabled: everything while `locked` (a store
  * action or a query runs), and Roll back in maintenance mode or at or after the store's commit
  * (nothing to roll back). The menu and the history calendar share it. `compact` (the Disk space
- * block's button, no point: `commitSeq` is ignored) is disabled in maintenance mode, on a backup,
+ * block's button, no point: `commit_seq` is ignored) is disabled in maintenance mode, on a backup,
  * on a store frozen by damage and while `viewing` a read-only view; never because the compaction
  * advice does not recommend it (the button asks first then, `compactionModel(..).confirm`).
  */
-export function actionDisabled(store, actionId, commitSeq, locked, viewing = false) {
+export function actionDisabled(store, actionId, commit_seq, locked, viewing = false) {
   if (locked) return true;
   if (actionId === 'compact') {
-    return !store || !!viewing || !!store.maintenance || !!store.backup || !!store.frozenByDamage;
+    return !store || !!viewing || !!store.maintenance || !!store.backup || !!store.frozen_by_damage;
   }
   if (actionId !== 'rollback') return false;
-  return !!(store && store.maintenance) || !store || Number(commitSeq) >= Number(store.commitSeq);
+  return !!(store && store.maintenance) || !store || Number(commit_seq) >= Number(store.commit_seq);
 }
 
 /**
  * The banner text of a backup directory served read-only (`backup` from the server's info or
- * store answer: `commitSeq`, `takenText`, `restore`).
+ * store answer: `commit_seq`, `taken_text`, `restore`).
  */
 export function backupBanner(backup) {
   if (!backup) return '';
-  return `A BACKUP, read-only: it holds the store up to commit ${backup.commitSeq} (taken ${backup.takenText}). ` +
+  return `A BACKUP, read-only: it holds the store up to commit ${backup.commit_seq} (taken ${backup.taken_text}). ` +
     'Queries read it; writes, checkpoints, marks and rollbacks are refused. ' +
     `To continue from it as the live store, stop the server and run: ${backup.restore}`;
 }
@@ -171,8 +171,8 @@ export function backupBanner(backup) {
 export const ACTIONS = Object.freeze(actionsFor(false));
 
 /** A commit target. */
-export function commitTarget(commitSeq) {
-  return { commit: Number(commitSeq) };
+export function commitTarget(commit_seq) {
+  return { commit: Number(commit_seq) };
 }
 
 /** A mark target. */
@@ -265,12 +265,12 @@ export function parseTime(text, offsetMinutes) {
  * dialog's "delete instead of keeping in the attic" option.
  */
 export function rollbackPlan(store, target, deleteHistory = false) {
-  const current = store ? store.commitSeq : null;
+  const current = store ? store.commit_seq : null;
   let commit = null;
   if ('commit' in target) commit = target.commit;
   else if ('mark' in target && store) {
     const mark = (store.marks || []).find((m) => m.name === target.mark);
-    if (mark) commit = mark.commitSeq;
+    if (mark) commit = mark.commit_seq;
   }
   const where = commit === null ? targetText(target) : `commit ${commit}`;
   const after = commit === null ? `everything after ${where}` : `everything after commit ${commit}`;
@@ -300,29 +300,29 @@ export function atticRows(store) {
   const entries = (store && store.attic) || [];
   return entries.slice().reverse().map((a) => ({
     id: a.id,
-    range: a.firstCommitSeq === a.lastCommitSeq ? `commit ${a.lastCommitSeq}` : `commits ${a.firstCommitSeq ?? a.target + 1}..${a.lastCommitSeq}`,
-    when: a.timeText,
-    size: a.bytesText || '',
+    range: a.first_commit_seq === a.last_commit_seq ? `commit ${a.last_commit_seq}` : `commits ${a.first_commit_seq ?? a.target + 1}..${a.last_commit_seq}`,
+    when: a.time_text,
+    size: a.bytes_text || '',
     reason: a.reason,
     restorable: !!a.restorable,
-    blocked: a.restorable ? null : (a.restoreBlocked || 'not possible now'),
+    blocked: a.restorable ? null : (a.restore_blocked || 'not possible now'),
   }));
 }
 
 const KIND_TEXT = {
-  addVertex: ['vertex added', 'vertices added'],
-  dropVertex: ['vertex dropped', 'vertices dropped'],
-  addEdge: ['edge added', 'edges added'],
-  dropEdge: ['edge dropped', 'edges dropped'],
-  setProperty: ['property written', 'properties written'],
-  removeProperty: ['property removed', 'properties removed'],
-  addLabel: ['label added', 'labels added'],
-  removeLabel: ['label removed', 'labels removed'],
-  setSchema: ['schema change', 'schema changes'],
+  add_vertex: ['vertex added', 'vertices added'],
+  drop_vertex: ['vertex dropped', 'vertices dropped'],
+  add_edge: ['edge added', 'edges added'],
+  drop_edge: ['edge dropped', 'edges dropped'],
+  set_property: ['property written', 'properties written'],
+  remove_property: ['property removed', 'properties removed'],
+  add_label: ['label added', 'labels added'],
+  remove_label: ['label removed', 'labels removed'],
+  set_schema: ['schema change', 'schema changes'],
   other: ['other change', 'other changes'],
 };
 
-/** `{addVertex: 2, setProperty: 1}` -> `2 vertices added, 1 property written`. */
+/** `{add_vertex: 2, set_property: 1}` -> `2 vertices added, 1 property written`. */
 export function countsText(counts) {
   return Object.entries(counts || {})
     .filter(([, n]) => n > 0)
@@ -344,24 +344,24 @@ export const CHANGES_PAGE = 100;
  */
 export function changesModel(summary) {
   const commits = (summary && summary.commits) || [];
-  const n = summary ? summary.commitCount : 0;
+  const n = summary ? summary.commit_count : 0;
   const offset = (summary && summary.offset) || 0;
   const limit = (summary && summary.limit) || CHANGES_PAGE;
   const page = commits.length
-    ? `commits ${commits[0].commitSeq}..${commits[commits.length - 1].commitSeq} of ${n}`
+    ? `commits ${commits[0].commit_seq}..${commits[commits.length - 1].commit_seq} of ${n}`
     : (n ? `no commits from #${offset + 1} on (${n} in all)` : 'no commits');
   return {
-    headline: `${n} commit${n === 1 ? '' : 's'}, ${summary ? summary.mutationCount : 0} change${summary && summary.mutationCount === 1 ? '' : 's'}: ${countsText(summary && summary.totals)}`,
+    headline: `${n} commit${n === 1 ? '' : 's'}, ${summary ? summary.mutation_count : 0} change${summary && summary.mutation_count === 1 ? '' : 's'}: ${countsText(summary && summary.totals)}`,
     page,
     rows: commits.map((c) => ({
-      commit: c.commitSeq,
-      when: c.timeText,
+      commit: c.commit_seq,
+      when: c.time_text,
       by: c.principal || '',
       what: countsText(c.counts),
       samples: c.samples || [],
     })),
     prevOffset: offset > 0 ? Math.max(0, offset - limit) : null,
-    nextOffset: summary && summary.hasMore ? offset + commits.length : null,
+    nextOffset: summary && summary.has_more ? offset + commits.length : null,
   };
 }
 
@@ -378,10 +378,10 @@ function licenceName(id) {
  * licence.
  */
 export function licenceTextOf(m) {
-  if (m.licenseText === 'file') {
+  if (m.license_text === 'file') {
     return 'from the repository (its own licence file)';
   }
-  if (m.licenseText === 'template') {
+  if (m.license_text === 'template') {
     return `standard ${licenceName(m.license)} text (the repository has no licence file)`;
   }
   return 'none (no standard text for this licence)';
@@ -399,17 +399,17 @@ export function modelRows(store) {
     identity: m.identity || m.id,
     repo: m.repo || '',
     isDefault: !!m.default,
-    // `sizeText`: in memory when loaded, else on disk (the session decides).
-    size: m.sizeText || m.bytesText || '',
-    licence: m.licenseText === 'template'
+    // `size_text`: in memory when loaded, else on disk (the session decides).
+    size: m.size_text || m.bytes_text || '',
+    licence: m.license_text === 'template'
       ? `${m.license || 'unknown'} (named in the model card)` : (m.license || 'unknown'),
     licenceText: licenceTextOf(m),
     gated: !!m.gated,
-    used: !!m.usedBySchema,
+    used: !!m.used_by_schema,
     problem: m.problem || null,
     missing: false,
   }));
-  for (const identity of (store && store.missingModels) || []) {
+  for (const identity of (store && store.missing_models) || []) {
     rows.push({
       id: identity, identity, repo: '', isDefault: false, size: '', licence: '', licenceText: '',
       gated: false, used: true,
@@ -420,12 +420,12 @@ export function modelRows(store) {
 }
 
 /**
- * The note of a store that holds embedding models but none is the default (`store.modelsNote`,
+ * The note of a store that holds embedding models but none is the default (`store.models_note`,
  * the session's text; the CLI prints the same): `embed()` without a name then uses
  * hash-ngram/1. Empty when there is nothing to say.
  */
-export function modelsNote(store) {
-  return (store && store.modelsNote) || '';
+export function models_note(store) {
+  return (store && store.models_note) || '';
 }
 
 /** Whether the snapshot downloads offer a copy without the models (the store keeps some). */
@@ -447,8 +447,8 @@ export function snapshotModelChoice(store) {
 }
 
 /** The file name of a snapshot download (`graph-N.gsnap`, `graph-N-without-models.gsnap`). */
-export function snapshotFileName(commitSeq, withModels = true) {
-  return withModels ? `graph-${commitSeq}.gsnap` : `graph-${commitSeq}-without-models.gsnap`;
+export function snapshotFileName(commit_seq, withModels = true) {
+  return withModels ? `graph-${commit_seq}.gsnap` : `graph-${commit_seq}-without-models.gsnap`;
 }
 
 /**
@@ -459,7 +459,7 @@ export function databaseRows(store) {
   return ((store && store.databases) || []).map((db) => ({
     id: db.id,
     label: db.label,
-    commit: db.commitSeq,
+    commit: db.commit_seq,
     active: !!db.active,
     canClose: !db.active,
   }));
@@ -468,8 +468,8 @@ export function databaseRows(store) {
 /** The banner text of a read-only view (`GET /api/info` `view`). */
 export function viewBanner(view) {
   if (!view) return '';
-  const when = view.timeText && view.timeText !== '-' ? ` (last commit ${view.timeText})` : '';
-  return `${view.label || `Read-only view of commit ${view.commitSeq}`}${when}`;
+  const when = view.time_text && view.time_text !== '-' ? ` (last commit ${view.time_text})` : '';
+  return `${view.label || `Read-only view of commit ${view.commit_seq}`}${when}`;
 }
 
 /**
@@ -483,7 +483,7 @@ export const STORE_TASKS = Object.freeze({
   verify: { label: 'Verify the store', running: 'Verifying the store…', short: 'verifying' },
   compact: { label: 'Compact', running: 'Compacting…', short: 'compacting' },
   backup: { label: 'Back up', running: 'Backing up…', short: 'backing up' },
-  backupFromMemory: { label: 'Back up from memory', running: 'Backing up from memory…', short: 'backing up' },
+  backup_from_memory: { label: 'Back up from memory', running: 'Backing up from memory…', short: 'backing up' },
   view: { label: 'Open read-only here', running: 'Opening the view…', short: 'opening a view' },
   live: { label: 'Back to the live graph', running: 'Going back…', short: 'going back' },
   fork: { label: 'Fork', running: 'Forking…', short: 'forking' },
@@ -561,9 +561,9 @@ export function storeButtonText(info, view, task) {
   const r = runningTask(task);
   const parts = ['Store'];
   if (r) parts.push(`${r.short}… ${r.elapsed}`);
-  else if (info) parts.push(`#${info.commitSeq}`);
-  if (view) parts.push(`viewing #${view.commitSeq}`);
-  if (info && (info.maintenance || (info.damageFound && info.damageFound.length))) parts.push('DAMAGED');
+  else if (info) parts.push(`#${info.commit_seq}`);
+  if (view) parts.push(`viewing #${view.commit_seq}`);
+  if (info && (info.maintenance || (info.damage_found && info.damage_found.length))) parts.push('DAMAGED');
   if (info && info.backup) parts.push('BACKUP');
   if (info && info.stopped) parts.push('STOPPED');
   return `${parts.join(' · ')} ▾`;

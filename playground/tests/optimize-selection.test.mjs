@@ -18,10 +18,10 @@ test('only a change of compression rules asks for a snapshot', () => {
 });
 
 test('a snapshot is due until one holds the commit of the rules', () => {
-  const store = { snapshots: [{ commitSeq: 12429 }, { commitSeq: 12076 }] };
+  const store = { snapshots: [{ commit_seq: 12429 }, { commit_seq: 12076 }] };
   assert.equal(checkpointDue(store, 12431), true);
   assert.equal(checkpointDue(store, 12429), false);
-  assert.equal(checkpointDue({ snapshots: [{ commitSeq: 12076 }, { commitSeq: 12431 }] }, 12431), false);
+  assert.equal(checkpointDue({ snapshots: [{ commit_seq: 12076 }, { commit_seq: 12431 }] }, 12431), false);
   assert.equal(checkpointDue({ snapshots: [] }, 1), true);
   // No store, or no rule change: nothing to recommend.
   assert.equal(checkpointDue(null, 12431), false);

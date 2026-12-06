@@ -275,11 +275,7 @@ pub(crate) fn view_note(view: &Value) -> Option<String> {
     if view.is_null() {
         return None;
     }
-    // `commit_seq`; `commitSeq` while a host still writes its view that way.
-    let commit = view["commit_seq"]
-        .as_u64()
-        .or_else(|| view["commitSeq"].as_u64())
-        .unwrap_or(0);
+    let commit = view["commit_seq"].as_u64().unwrap_or(0);
     // The target when it says more than the commit (a mark, a time).
     let target = view["target"].as_str().unwrap_or("");
     let target = if target.is_empty() || target.starts_with("commit ") {

@@ -250,7 +250,7 @@ fn the_store_menu_works_on_a_memory_store_of_either_storage() {
     }
     let positions = |info: &Value| {
         json!([
-            info["commitSeq"],
+            info["commit_seq"],
             info["memory"],
             info["kind"],
             info["databases"].as_array().unwrap().len()
@@ -259,16 +259,16 @@ fn the_store_menu_works_on_a_memory_store_of_either_storage() {
     let info = same(&mut s, |s| positions(&s.store_info().unwrap()));
     assert_eq!(info, json!([1, true, "memory", 1]));
     same(&mut s, |s| {
-        s.store_checkpoint("one").unwrap()["snapshot"]["commitSeq"].clone()
+        s.store_checkpoint("one").unwrap()["snapshot"]["commit_seq"].clone()
     });
     same(&mut s, |s| {
-        s.store_mark("m").unwrap()["mark"]["commitSeq"].clone()
+        s.store_mark("m").unwrap()["mark"]["commit_seq"].clone()
     });
     let backup = same(&mut s, |s| {
         let dir: Arc<dyn StoreDir> = Arc::new(MemDir::named("memory:backup"));
         let answer = s.store_backup(dir, false, false).unwrap();
         json!([
-            answer["backup"]["commitSeq"],
+            answer["backup"]["commit_seq"],
             answer["backup"]["incremental"]
         ])
     });
@@ -288,8 +288,8 @@ fn the_store_menu_works_on_a_memory_store_of_either_storage() {
             .store_fork(&json!({"target": {"commit": 0}}), ForkInto::Memory)
             .unwrap()["fork"]
             .clone();
-        fork["graphId"] = Value::Null;
-        fork["parentGraphId"] = Value::Null;
+        fork["graph_id"] = Value::Null;
+        fork["parent_graph_id"] = Value::Null;
         fork
     });
     let id = fork["database"].as_str().unwrap().to_string();
@@ -301,7 +301,7 @@ fn the_store_menu_works_on_a_memory_store_of_either_storage() {
     // Rollback to the loaded state, attic restore, verify.
     let rolled = same(&mut s, |s| {
         let answer = s.store_rollback(&json!({"target": {"commit": 0}})).unwrap();
-        json!([answer["graph"], answer["rollback"]["previousCommitSeq"]])
+        json!([answer["graph"], answer["rollback"]["previous_commit_seq"]])
     });
     assert_eq!(rolled[0]["vertex_count"], 6);
     same(&mut s, |s| {

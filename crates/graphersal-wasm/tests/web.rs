@@ -454,7 +454,7 @@ fn a_loaded_graph_is_a_store_in_memory_in_the_browser() {
         );
         assert_eq!(r["ok"], true, "{r}");
     }
-    assert_eq!(json(&p.store_info().unwrap())["commitSeq"], 3);
+    assert_eq!(json(&p.store_info().unwrap())["commit_seq"], 3);
     p.mark("three").unwrap();
     json(&p.checkpoint("cp").unwrap());
     let rolled = json(&p.rollback(r#"{"target": {"commit": 1}}"#).unwrap());
@@ -793,13 +793,13 @@ fn the_store_menu_loads_its_summary_then_its_details_in_the_browser() {
     let r = json(&p.execute("g.add_v(\"p\").next()", "{}").unwrap());
     assert_eq!(r["ok"], true, "{r}");
     let summary = json(&p.store_summary().unwrap());
-    assert_eq!(summary["detailsPending"], true, "{summary}");
-    assert_eq!(summary["storeBytes"], Value::Null, "{summary}");
+    assert_eq!(summary["details_pending"], true, "{summary}");
+    assert_eq!(summary["store_bytes"], Value::Null, "{summary}");
     let details = json(&p.store_details().unwrap());
     let info = json(&p.store_info().unwrap());
-    assert_eq!(details["commitSeq"], 1, "{details}");
-    assert_eq!(details["storeBytes"], info["storeBytes"], "{details}");
-    assert_eq!(details["graphBytes"], info["graphBytes"], "{details}");
+    assert_eq!(details["commit_seq"], 1, "{details}");
+    assert_eq!(details["store_bytes"], info["store_bytes"], "{details}");
+    assert_eq!(details["graph_bytes"], info["graph_bytes"], "{details}");
     assert_eq!(details["compaction"], info["compaction"], "{details}");
     assert_eq!(summary["snapshots"], info["snapshots"], "{summary}");
 }

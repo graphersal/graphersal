@@ -57,7 +57,7 @@ export function catalogTotal(info) {
 }
 
 /**
- * The text of the Store menu's catalog line from `StoreInfo`'s `definitionsByKind`
+ * The text of the Store menu's catalog line from `StoreInfo`'s `definitions_by_kind`
  * (`{query: 2, compression: 1}`): `"2 saved queries, 1 compression rule"`.
  */
 export function catalogCountsText(byKind, total) {
