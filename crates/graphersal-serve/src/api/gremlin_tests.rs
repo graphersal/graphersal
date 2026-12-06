@@ -97,13 +97,27 @@ fn gremlin(context: &Arc<Context>, body: Value) -> Value {
     body_json(&answer)
 }
 
+/// `POST /api/v1/gremlin` with `body`, answered with a problem document of `status` (and its
+/// headers): the problem.
+fn gremlin_failure(context: &Arc<Context>, body: Value, status: u16) -> Value {
+    let answer = gremlin_request(context, &body);
+    assert_eq!(answer.status(), status, "{body}: {}", text(&answer));
+    assert_eq!(
+        header(&answer, "Content-Type"),
+        Some("application/problem+json")
+    );
+    assert_eq!(header(&answer, "Cache-Control"), Some("no-store"));
+    let problem = body_json(&answer);
+    assert_eq!(problem["status"], status, "{problem}");
+    problem
+}
+
 /// The number of `city` vertices, read over `POST /api/v1/gremlin`.
 fn cities(context: &Arc<Context>) -> i64 {
     let answer = gremlin(
         context,
         json!({ "query": "g.v().has_label(l).count()", "params": {"l": "city"} }),
     );
-    assert_eq!(answer["ok"], true, "{answer}");
     answer["results"][0]
         .as_i64()
         .unwrap_or_else(|| panic!("a count: {answer}"))
@@ -138,7 +152,7 @@ fn a_read_with_parameters_answers_every_row_as_json() {
     );
     assert_eq!(
         answer,
-        json!({"ok": true, "results": [29], "mutated": false, "changes": unchanged(),
+        json!({"results": [29], "mutated": false, "changes": unchanged(),
                "counters": zero_counters(), "commit_seq": null})
     );
     // Rows of elements, maps and a computed value; no parameters (absent or null).
@@ -158,7 +172,8 @@ fn a_read_with_parameters_answers_every_row_as_json() {
         &context,
         json!({ "query": "g.v().has_label(\"software\").value_map(\"name\").order().by(__.select(\"name\"))" }),
     );
-    assert_eq!(maps["ok"], true, "{maps}");
+    assert!(maps["results"].is_array(), "{maps}");
+    assert!(maps.get("columns").is_none(), "GQL only: {maps}");
     for params in [Value::Null, json!({})] {
         let computed = gremlin(
             &context,
@@ -232,7 +247,7 @@ fn a_value_written_as_code_stays_data() {
         );
         assert_eq!(
             answer,
-            json!({"ok": true, "results": [attempt, 0], "mutated": false,
+            json!({"results": [attempt, 0], "mutated": false,
                    "changes": unchanged(), "counters": zero_counters(), "commit_seq": null}),
             "{attempt}"
         );
@@ -263,49 +278,56 @@ fn a_write_commits_feeds_the_changes_and_a_failure_rolls_back() {
     assert!(answer["commit_seq"].is_u64(), "{answer}");
     assert_eq!(
         answer,
-        json!({"ok": true, "results": ["Rome"], "mutated": true,
+        json!({"results": ["Rome"], "mutated": true,
                "changes": {"data": true, "schema": false, "definitions": false},
                "counters": one_vertex_created(), "commit_seq": answer["commit_seq"]})
     );
     assert!(version(&context) > before);
     assert_eq!(cities(&context), 1);
-    // A failing text: status 200, its earlier writes rolled back, the feed unchanged.
+    // A failing text: its problem, its earlier writes rolled back, the feed unchanged.
     let before = version(&context);
-    let failed = gremlin(
+    let failed = gremlin_failure(
         &context,
         json!({
             "query": "g.add_v(\"city\").property(\"name\", n).next(); n / 0",
             "params": { "n": 1 },
         }),
+        422,
     );
-    assert_eq!(failed["ok"], false, "{failed}");
-    assert_eq!(failed["mutated"], false, "{failed}");
-    assert!(failed["error"]["message"].is_string(), "{failed}");
+    assert!(failed.get("mutated").is_none(), "{failed}");
+    assert!(failed["detail"].is_string(), "{failed}");
     assert_eq!(cities(&context), 1);
     assert_eq!(version(&context), before);
 }
 
 #[test]
-fn parse_and_runtime_errors_answer_status_200_with_the_error() {
+fn parse_and_runtime_errors_answer_their_problem() {
     let context = context();
-    let syntax = gremlin(&context, json!({ "query": "g.v(." }));
-    assert_eq!(syntax["ok"], false, "{syntax}");
+    let syntax = gremlin_failure(&context, json!({ "query": "g.v(." }), 400);
+    assert_eq!(syntax["code"], 1001, "{syntax}");
     assert_eq!(
-        syntax["error"]["message"], "Syntax error: Unexpected '.' (line 1, position 5)",
+        syntax["detail"], "Syntax error: Unexpected '.' (line 1, position 5)",
         "{syntax}"
     );
-    let missing = gremlin(&context, json!({ "query": "g.v().has(\"name\", who)" }));
-    assert_eq!(missing["ok"], false, "{missing}");
+    assert_eq!(
+        syntax["details"]["position"],
+        json!({"line": 1, "column": 5}),
+        "{syntax}"
+    );
+    let missing = gremlin_request(&context, &json!({ "query": "g.v().has(\"name\", who)" }));
+    let missing_status = missing.status();
+    let missing = body_json(&missing);
+    assert_eq!(missing_status, missing["status"], "{missing}");
+    assert!(missing_status >= 400, "{missing}");
     assert!(
-        missing["error"]["message"]
+        missing["detail"]
             .as_str()
             .is_some_and(|m| m.contains("who")),
         "{missing}"
     );
-    let reserved = gremlin(&context, json!({ "query": "1", "params": {"g": 1} }));
-    assert_eq!(reserved["ok"], false, "{reserved}");
+    let reserved = gremlin_failure(&context, json!({ "query": "1", "params": {"g": 1} }), 400);
     assert!(
-        reserved["error"]["message"]
+        reserved["detail"]
             .as_str()
             .is_some_and(|m| m.contains("reserved")),
         "{reserved}"
@@ -315,33 +337,45 @@ fn parse_and_runtime_errors_answer_status_200_with_the_error() {
 #[test]
 fn a_malformed_body_is_a_400() {
     let context = context();
-    for (body, expected) in [
-        (json!({}), "expected {\"query\""),
-        (json!({ "query": "" }), "expected {\"query\""),
-        (json!({ "query": "  " }), "expected {\"query\""),
-        (json!({ "query": 5 }), "expected {\"query\""),
-        (json!({ "script": "g.v()" }), "expected {\"query\""),
+    for (body, expected, code) in [
+        (json!({}), "\"query\" is required", 5),
+        (json!({ "query": "" }), "\"query\" is required", 5),
+        (json!({ "query": "  " }), "\"query\" is required", 5),
+        (json!({ "query": 5 }), "\"query\" is required", 5),
+        (json!({ "script": "g.v()" }), "unknown field \"script\"", 4),
         (
             json!({ "query": "1", "params": [1] }),
             "\"params\" is a JSON object",
+            5,
         ),
         (
             json!({ "query": "1", "params": "x" }),
             "\"params\" is a JSON object",
+            5,
         ),
         (
             json!({ "query": "1", "options": { "nope": true } }),
-            "invalid options",
+            "unknown field \"options.nope\"",
+            4,
         ),
-        (json!({ "query": "1", "runId": "" }), "run_id"),
+        (
+            json!({ "query": "1", "options": { "max_rows": 5 } }),
+            "unknown field \"options.max_rows\"",
+            4,
+        ),
+        (json!({ "query": "1", "run_id": "" }), "run_id", 1041),
+        (
+            json!({ "query": "1", "runId": 1 }),
+            "unknown field \"runId\"",
+            4,
+        ),
     ] {
         let answer = gremlin_request(&context, &body);
         assert_eq!(answer.status(), 400, "{body}: {}", text(&answer));
-        let error = body_json(&answer)["detail"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
+        let problem = body_json(&answer);
+        let error = problem["detail"].as_str().unwrap_or_default().to_string();
         assert!(error.contains(expected), "{body}: {error}");
+        assert_eq!(problem["code"], code, "{body}: {problem}");
     }
     let not_json = handle(&context, post("/api/v1/gremlin", b"g.v()"));
     assert_eq!(not_json.status(), 400, "{}", text(&not_json));
@@ -377,14 +411,12 @@ fn a_request_marked_read_only_reads_and_its_writes_are_denied() {
     let mut marked = post("/api/v1/gremlin", body.as_bytes());
     marked.mark_read_only();
     let answer = handle(&context, marked);
-    assert_eq!(answer.status(), 200, "{}", text(&answer));
+    assert_eq!(answer.status(), 403, "{}", text(&answer));
     let answer = body_json(&answer);
-    assert_eq!(answer["ok"], false, "{answer}");
-    assert_eq!(answer["mutated"], false, "{answer}");
-    assert!(
-        answer["error"].to_string().contains("Permission denied"),
-        "{answer}"
-    );
+    // 2004 permission_denied: the title says it.
+    assert_eq!(answer["code"], 2004, "{answer}");
+    assert_eq!(answer["title"], "Permission denied", "{answer}");
+    assert!(answer.get("mutated").is_none(), "{answer}");
     assert_eq!(cities(&context), 0);
     let read =
         json!({ "query": "g.v().has_label(l).count()", "params": {"l": "person"} }).to_string();
@@ -398,15 +430,12 @@ fn a_request_marked_read_only_reads_and_its_writes_are_denied() {
 fn the_playground_authorizer_denies_files() {
     let context = context();
     let path = std::env::temp_dir().join("graphersal-s2-gremlin-denied.json");
-    let answer = gremlin(
+    let answer = gremlin_failure(
         &context,
         json!({ "query": "g.export_graphson(p)", "params": {"p": path.display().to_string()} }),
+        403,
     );
-    assert_eq!(answer["ok"], false, "{answer}");
-    assert!(
-        answer["error"].to_string().contains("Permission denied"),
-        "{answer}"
-    );
+    assert_eq!(answer["code"], 2004, "{answer}");
     assert!(!path.exists());
 }
 
@@ -444,15 +473,15 @@ fn the_servers_read_only_mode_refuses_a_write_and_answers_reads() {
     context.set_read_only(true).expect("read-only turns on");
     let write = json!({ "query": "g.add_v(\"city\").property(\"name\", n)",
                         "params": {"n": "Rome"} });
-    let answer = gremlin(&context, write.clone());
-    assert_eq!(answer["ok"], false, "{answer}");
-    assert_eq!(answer["mutated"], false, "{answer}");
-    let message = answer["error"]["message"].as_str().unwrap_or_default();
+    let answer = gremlin_failure(&context, write.clone(), 409);
+    assert_eq!(answer["code"], 7003, "{answer}");
+    assert!(answer.get("mutated").is_none(), "{answer}");
+    let message = answer["detail"].as_str().unwrap_or_default();
     assert!(message.contains(crate::READ_ONLY_HEADLINE), "{answer}");
     assert_eq!(cities(&context), 0);
     context.set_read_only(false).expect("read-only turns off");
     let written = gremlin(&context, write);
-    assert_eq!(written["ok"], true, "{written}");
+    assert_eq!(written["mutated"], true, "{written}");
     assert_eq!(cities(&context), 1);
 }
 
@@ -499,7 +528,6 @@ fn the_profile_option_adds_the_metrics_of_a_returned_traversal() {
             "options": { "profile": true },
         }),
     );
-    assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(answer["results"].as_array().map(Vec::len), Some(4));
     let metrics = answer["profile"]["metrics"]
         .as_array()
@@ -525,11 +553,11 @@ fn the_profile_option_adds_the_metrics_of_a_returned_traversal() {
     assert_eq!(listed["profile"], Value::Null, "{listed}");
     let plain = gremlin(&context, json!({ "query": "g.v().count()" }));
     assert!(plain.get("profile").is_none(), "{plain}");
-    let failed = gremlin(
+    let failed = gremlin_failure(
         &context,
         json!({ "query": "g.v(.", "options": { "profile": true } }),
+        400,
     );
-    assert_eq!(failed["ok"], false);
     assert!(failed.get("profile").is_some(), "{failed}");
 }
 
@@ -546,18 +574,19 @@ fn the_script_limits_bound_the_text() {
         check(),
     )
     .build();
-    let looped = gremlin(
+    let looped = gremlin_failure(
         &context,
         json!({ "query": "let n = 0; loop { n += step; }", "params": {"step": 1} }),
+        422,
     );
-    assert_eq!(looped["ok"], false, "{looped}");
-    let too_long = gremlin(
+    assert_eq!(looped["code"], 6004, "{looped}");
+    let too_long = gremlin_failure(
         &context,
         json!({ "query": "x", "params": {"x": [1, 2, 3, 4]} }),
+        422,
     );
-    assert_eq!(too_long["ok"], false, "{too_long}");
     assert!(
-        too_long["error"]["message"]
+        too_long["detail"]
             .as_str()
             .is_some_and(|m| m.contains("script.max_array_size")),
         "{too_long}"
@@ -585,9 +614,9 @@ fn a_run_is_registered_as_a_query_run_named_by_its_text() {
     let query = "g.v().has(\"age\", P.gt(min)).values(\"name\")";
     let answer = gremlin(
         &context,
-        json!({ "query": query, "params": { "min": 30 }, "runId": 1 }),
+        json!({ "query": query, "params": { "min": 30 }, "run_id": 1 }),
     );
-    assert_eq!(answer["ok"], true, "{answer}");
+    assert_eq!(answer["run_id"], 1, "{answer}");
     let runs = recorder.0.lock().expect("the recorder").clone();
     assert_eq!(runs.len(), 1);
     assert_eq!(runs[0].kind(), RunKind::Query);
@@ -613,7 +642,7 @@ fn a_running_text_is_stopped_by_its_run_id() {
     let body = json!({
         "query": "g.inject(1).repeat(__.identity()).times(n).count()",
         "params": {"n": 100_000_000_i64},
-        "runId": 1,
+        "run_id": 1,
     })
     .to_string();
     let running = {
@@ -624,11 +653,13 @@ fn a_running_text_is_stopped_by_its_run_id() {
     let cancel = handle(&context, post("/api/v1/cancel", br#"{"runId": 1}"#));
     assert_eq!(body_json(&cancel)["cancelled"], true, "{}", text(&cancel));
     let answer = running.join().expect("the request thread");
-    assert_eq!(answer.status(), 200);
+    assert_eq!(answer.status(), 409);
     let answer = body_json(&answer);
-    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(answer["code"], 6001, "{answer}");
+    // The problem names the run: the client's id and its run id.
+    assert_eq!(answer["instance"], "/api/v1/runs/tab-1/1", "{answer}");
     assert!(
-        answer["error"]
+        answer["detail"]
             .to_string()
             .to_lowercase()
             .contains("cancel"),

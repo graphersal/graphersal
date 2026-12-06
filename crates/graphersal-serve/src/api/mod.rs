@@ -28,7 +28,9 @@ use std::sync::mpsc::channel;
 
 use graphersal::{GraphSource, exec::CancelToken};
 use graphersal_session::store::{backup_value, damage_value, found_damage_value};
-use graphersal_session::{Precondition, RunOptions, authorizer_for, views};
+use graphersal_session::{
+    ApiAnswer, Precondition, QueryRequest, RunOptions, SavedQueryRequest, authorizer_for, views,
+};
 
 use access::{RouteAccess, route_access};
 use serde_json::{Value, json};
@@ -58,6 +60,8 @@ mod allow_list_tests;
 mod boundary_tests;
 #[cfg(test)]
 mod client_path_tests;
+#[cfg(test)]
+mod envelope_tests;
 #[cfg(test)]
 mod gql_tests;
 #[cfg(test)]
@@ -884,52 +888,52 @@ fn allow_list_refusal(method: &Method, path: &str) -> String {
     )
 }
 
-/// The JSON body of a public query endpoint (`POST /api/v1/query`, `/gql`, `/gremlin`): like
-/// [`Request::json_body`], and an integer literal beyond the `i64` range anywhere in it is a 400
-/// (`graphersal_session::queries::check_integer_literals`): the typed value encoding never turns
-/// an integer into a float, which a JSON parser without arbitrary precision would do.
-fn query_body(request: &mut Request) -> Result<Value, HttpError> {
-    let text = request.text_body()?;
-    graphersal_session::queries::check_integer_literals(&text)
-        .map_err(|err| HttpError::coded(codes::INVALID_PARAMETER, err.to_string()))?;
-    let body: Value = serde_json::from_str(&text).map_err(|err| {
-        HttpError::coded(codes::MALFORMED_JSON, format!("malformed JSON body: {err}"))
+/// The URI naming a run in a problem document (`instance`): `<mount>/api/v1/runs/<client>/<run_id>`
+/// for a request that names its client (`X-Graphersal-Client`) and its run (`run_id`); `None`
+/// otherwise (an anonymous request's run id names no run another request can reach).
+fn run_instance(context: &Context, run_id: Option<u64>) -> Option<String> {
+    let id = run_id?;
+    let client = CLIENT.with(|c| {
+        let client = c.borrow();
+        (client.anonymous.is_none() && !client.name.is_empty()).then(|| client.name.clone())
     })?;
-    if !body.is_object() {
-        return Err(HttpError::bad_request("the body must be a JSON object"));
-    }
-    Ok(body)
+    let mount = context.mount_path.as_deref().unwrap_or("");
+    Some(format!("{mount}/api/v1/runs/{client}/{id}"))
 }
 
-/// `POST /api/v1/query` `{name, params?, runId?}`: one run of the saved query `name` with the
-/// named arguments `params` (an object; absent or `null`: none), answered `{ok, results |
-/// error, mutated, changes, counters, commit_seq}` (`Session::run_saved_query`). In allow-list mode only a selected
-/// saved query runs (anything else is `403`), under the context's policy; otherwise any saved
-/// query, under the playground's authorizer. No parameter is bound by the server.
+/// The HTTP answer of a query run (`graphersal_session::ApiAnswer`): `200` with the envelope
+/// (the request's `run_id` echoed), or the failure's problem document with its status and its
+/// `instance` naming the run ([`run_instance`]).
+fn query_response(context: &Context, answer: ApiAnswer, run_id: Option<u64>) -> Response {
+    let mut answer = answer.with_run_id(run_id);
+    if let Some(instance) = run_instance(context, run_id) {
+        answer = answer.with_instance(instance);
+    }
+    match answer.problem() {
+        Some(problem) => Response::problem(problem),
+        // The session wrote the answer's JSON text once (rows included): sent as it is.
+        None => Response::text(200, answer.into_body()),
+    }
+}
+
+/// `POST /api/v1/query` `{name, params?, options?, run_id?}` (`SavedQueryRequest`; an unknown
+/// key is `400` `0004`): one run of the saved query `name` with the named arguments `params`
+/// (an object; absent or `null`: none), answered `200` `{results, columns?, mutated, changes,
+/// counters, commit_seq, run_id?, profile?}` or the failure's problem document with its status
+/// (`Session::run_saved_query_text`). In allow-list mode only a selected saved query runs
+/// (anything else is `403`), under the context's policy; otherwise any saved query, under the
+/// playground's authorizer. No parameter is bound by the server.
 fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Response, HttpError> {
-    let body = query_body(request)?;
-    let name = body
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| {
-            HttpError::bad_request("expected {\"name\": \"<saved query>\", \"params\": {...}}")
-        })?
-        .to_string();
-    let params = match body.get("params") {
-        None => Value::Null,
-        Some(params @ (Value::Null | Value::Object(_))) => params.clone(),
-        Some(_) => {
-            return Err(HttpError::bad_request(
-                "\"params\" is a JSON object (parameter name -> value)",
-            ));
-        }
-    };
-    let run_id = run_id_of(&body)?;
+    let SavedQueryRequest {
+        name,
+        params,
+        options,
+        run_id,
+        ..
+    } = SavedQueryRequest::from_json_text(&request.text_body()?)?;
     // The call text names the run for the run observer (and refuses a value no Rhai literal
     // holds before anything is queued).
-    let script = graphersal_session::queries::query_call_text(&name, &params)
-        .map_err(|err| HttpError::bad_request(err.to_string()))?;
+    let script = graphersal_session::queries::query_call_text(&name, &params)?;
     let allow_list = context.allow_list.clone();
     // A request marked read-only (`Request::mark_read_only`) runs it under the reading
     // authorizer (with the allow-list policy, that policy without its writes).
@@ -972,77 +976,55 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
             Some(allow) => authorizer_for(true, Some(&allow.policy)),
             None => authorizer_for(true, None),
         };
-        let input = Arc::new((name, params, allow_list));
+        let input = Arc::new((name, params, options, allow_list));
         let read_input = input.clone();
         let read_cancel = cancel.clone();
         context.call_reading(
             move |s| {
-                let (name, params, allow_list) = &*read_input;
+                let (name, params, options, allow_list) = &*read_input;
                 if let Err(err) = offered(s, allow_list, name) {
                     return Some(Err(err));
                 }
-                s.run_saved_query_text_reading(name, params, reading, &read_cancel)
+                s.run_saved_query_text_reading(name, params, options, reading, &read_cancel)
                     .map(Ok)
             },
             move |s| {
-                let (name, params, allow_list) = &*input;
+                let (name, params, options, allow_list) = &*input;
                 offered(s, allow_list, name)?;
-                Ok(s.run_saved_query_text(name, params, authorizer, &cancel))
+                Ok(s.run_saved_query_text(name, params, options, authorizer, &cancel))
             },
         )??
     } else {
-        context.call(move |s| -> Result<String, HttpError> {
+        context.call(move |s| -> Result<ApiAnswer, HttpError> {
             offered(s, &allow_list, &name)?;
-            Ok(s.run_saved_query_text(&name, &params, authorizer, &cancel))
+            Ok(s.run_saved_query_text(&name, &params, &options, authorizer, &cancel))
         })??
     };
-    // The session wrote the answer's JSON text once (rows included): sent as it is.
-    Ok(Response::text(200, with_run_id(answer, run_id)))
+    Ok(query_response(context, answer, run_id))
 }
 
-/// `POST /api/v1/gql` `{query, params?, options?, runId?}`: one run of the GQL query `query` with
-/// the parameters `params` (an object, `$name` reads the entry `name`; absent or `null`: none),
-/// answered like `POST /api/v1/query`: `{ok, results | error, mutated, changes, counters, commit_seq}` with status 200
-/// for a failing query, plus `profile` when `options.profile` is set (`Session::run_gql`).
-/// `options` are those of `POST /api/ui/execute` (only `profile`, `profile_types` and `spelling`
-/// matter here). ONE unit like `POST /api/ui/execute`, under the playground's authorizer (a request
-/// the host marked read-only: the reading one); a run of its own kind (`gql`) in the run
-/// registry, named by its call text `g.gql("..", #{..})` (`gql_call_text`). It runs on the
-/// session's client path (`Session::run_gql_text`): the query runs as that call text would (as
-/// the playground's GQL tabs and the MCP `gql` tool run it: same units, presets, typing of the
-/// parameters), without parsing any Rhai text, and the answer is written once, rows included.
+/// `POST /api/v1/gql` `{query, params?, options?, run_id?}` (`QueryRequest`; an unknown key, also
+/// in `options`, is `400` `0004`): one run of the GQL query `query` with the parameters `params`
+/// (an object, `$name` reads the entry `name`; absent or `null`: none), answered like `POST
+/// /api/v1/query`, with `columns` (the `RETURN` names). `options` are the `QueryOptions`
+/// (`profile`, `profile_types`, `spelling`, `limit`, `timeout_ms`). ONE unit like `POST
+/// /api/ui/execute`, under the playground's authorizer (a request the host marked read-only: the
+/// reading one); a run of its own kind (`gql`) in the run registry, named by its call text
+/// `g.gql("..", #{..})` (`gql_call_text`). It runs on the session's client path
+/// (`Session::run_gql_text`): the query runs as that call text would (as the playground's GQL
+/// tabs and the MCP `gql` tool run it: same units, presets, typing of the parameters), without
+/// parsing any Rhai text, and the answer is written once, rows included.
 fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, HttpError> {
-    let body = query_body(request)?;
-    let query = body
-        .get("query")
-        .and_then(Value::as_str)
-        .filter(|query| !query.trim().is_empty())
-        .ok_or_else(|| {
-            HttpError::bad_request(
-                "expected {\"query\": \"<GQL query>\", \"params\": {...}, \"options\": {...}}",
-            )
-        })?
-        .to_string();
-    let params = match body.get("params") {
-        None => Value::Null,
-        Some(params @ (Value::Null | Value::Object(_))) => params.clone(),
-        Some(_) => {
-            return Err(HttpError::bad_request(
-                "\"params\" is a JSON object (parameter name -> value)",
-            ));
-        }
-    };
-    let options: RunOptions = match body.get("options") {
-        None | Some(Value::Null) => RunOptions::default(),
-        Some(options) => serde_json::from_value(options.clone()).map_err(|err| {
-            HttpError::coded(codes::INVALID_OPTION, format!("invalid options: {err}"))
-        })?,
-    };
-    let run_id = run_id_of(&body)?;
+    let QueryRequest {
+        query,
+        params,
+        options,
+        run_id,
+        ..
+    } = QueryRequest::from_json_text(&request.text_body()?)?;
     // The call text names the run for the run observer (and refuses a parameter no Rhai
     // literal holds before anything is queued).
-    let script = graphersal_session::queries::gql_call_text(&query, &params)
-        .map_err(|err| HttpError::bad_request(err.to_string()))?;
+    let script = graphersal_session::queries::gql_call_text(&query, &params)?;
     let cancel = CancelToken::new();
     let _run = context.register_run(
         run_id.map(|id| id.to_string()).as_deref(),
@@ -1072,48 +1054,27 @@ fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, Ht
     } else {
         context.call(move |s| s.run_gql_text(&query, &params, &options, authorizer, &cancel))?
     };
-    // The session wrote the answer's JSON text once (rows included): sent as it is.
-    Ok(Response::text(200, with_run_id(answer, run_id)))
+    Ok(query_response(context, answer, run_id))
 }
 
-/// `POST /api/v1/gremlin` `{query, params?, options?, runId?}`: one run of the Gremlin text
-/// `query` (a script of the Rhai DSL) with the parameters `params` (an object: each entry is a
-/// script variable of its name, all of them the map `params`; absent or `null`: none), answered
-/// like `POST /api/v1/gql`: `{ok, results | error, mutated, changes, counters, commit_seq}` with status 200 for a failing
-/// query, plus `profile` when `options.profile` is set. A value is never spliced into the text,
-/// and the text is parsed once per session thread (`Session::run_gremlin_text`: the client path,
-/// the answer written once, rows included). Same access as `POST /api/v1/gql`: ONE unit under the
-/// playground's authorizer (a request the host marked read-only: the reading one), not offered
-/// in allow-list mode (`ALLOW_LISTED`); a run of kind `query` in the run registry, named by the
-/// text itself (the parameters are not part of it).
+/// `POST /api/v1/gremlin` `{query, params?, options?, run_id?}` (`QueryRequest`, as `POST
+/// /api/v1/gql`): one run of the Gremlin text `query` (a script of the Rhai DSL) with the
+/// parameters `params` (an object: each entry is a script variable of its name, all of them the
+/// map `params`; absent or `null`: none), answered like `POST /api/v1/query`. A value is never
+/// spliced into the text, and the text is parsed once per session thread
+/// (`Session::run_gremlin_text`: the client path, the answer written once, rows included). Same
+/// access as `POST /api/v1/gql`: ONE unit under the playground's authorizer (a request the host
+/// marked read-only: the reading one), not offered in allow-list mode (`ALLOW_LISTED`); a run of
+/// kind `query` in the run registry, named by the text itself (the parameters are not part of
+/// it).
 fn run_gremlin(context: &Arc<Context>, request: &mut Request) -> Result<Response, HttpError> {
-    let body = query_body(request)?;
-    let query = body
-        .get("query")
-        .and_then(Value::as_str)
-        .filter(|query| !query.trim().is_empty())
-        .ok_or_else(|| {
-            HttpError::bad_request(
-                "expected {\"query\": \"<Gremlin text>\", \"params\": {...}, \"options\": {...}}",
-            )
-        })?
-        .to_string();
-    let params = match body.get("params") {
-        None => Value::Null,
-        Some(params @ (Value::Null | Value::Object(_))) => params.clone(),
-        Some(_) => {
-            return Err(HttpError::bad_request(
-                "\"params\" is a JSON object (parameter name -> value)",
-            ));
-        }
-    };
-    let options: RunOptions = match body.get("options") {
-        None | Some(Value::Null) => RunOptions::default(),
-        Some(options) => serde_json::from_value(options.clone()).map_err(|err| {
-            HttpError::coded(codes::INVALID_OPTION, format!("invalid options: {err}"))
-        })?,
-    };
-    let run_id = run_id_of(&body)?;
+    let QueryRequest {
+        query,
+        params,
+        options,
+        run_id,
+        ..
+    } = QueryRequest::from_json_text(&request.text_body()?)?;
     let cancel = CancelToken::new();
     let _run = context.register_run(
         run_id.map(|id| id.to_string()).as_deref(),
@@ -1125,8 +1086,7 @@ fn run_gremlin(context: &Arc<Context>, request: &mut Request) -> Result<Response
     let authorizer = authorizer_for(request.is_read_only(), None);
     let answer = context
         .call(move |s| s.run_gremlin_text(&query, &params, &options, authorizer, &cancel))?;
-    // The session wrote the answer's JSON text once (rows included): sent as it is.
-    Ok(Response::text(200, with_run_id(answer, run_id)))
+    Ok(query_response(context, answer, run_id))
 }
 
 /// One of the three OpenAPI descriptions of this HTTP API (beside the crate's manifest):
@@ -1423,12 +1383,13 @@ fn text_save(mut saved: Value) -> (Vec<u8>, Value) {
     (text, saved)
 }
 
-/// The largest run id: 2^53 - 1, the largest integer every JSON reader keeps exactly.
-const MAX_RUN_ID: u64 = (1 << 53) - 1;
+// The largest run id: 2^53 - 1, the largest integer every JSON reader keeps exactly.
+use graphersal_session::envelope::MAX_RUN_ID;
 
-/// The client's own id of a run (`runId` or `run_id` of `POST /api/ui/execute`, the query
-/// endpoints and `/api/v1/cancel`): an integer from 0 to 2^53 - 1 (a client's increasing
-/// sequence), or absent. A string or any other number is `1041`.
+/// The client's own id of a run (`runId` or `run_id` of `POST /api/ui/execute` and
+/// `/api/v1/cancel`; the query endpoints read `run_id` only, `graphersal_session::QueryRequest`):
+/// an integer from 0 to 2^53 - 1 (a client's increasing sequence), or absent. A string or any
+/// other number is `1041`.
 fn run_id_of(body: &Value) -> Result<Option<u64>, HttpError> {
     let found = body.get("runId").or_else(|| body.get("run_id"));
     match found {

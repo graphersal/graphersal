@@ -50,6 +50,7 @@ pub mod compression;
 pub mod create;
 pub mod display;
 pub mod edit;
+pub mod envelope;
 pub mod error;
 pub mod filter;
 pub mod indexes;
@@ -81,6 +82,7 @@ pub(crate) fn skip_on_ci(what: &str) -> bool {
     on_ci
 }
 
+pub use envelope::{ApiAnswer, QueryOptions, QueryRequest, SavedQueryRequest};
 pub use error::SessionError;
 pub use session::{
     Precondition, RunOptions, Session, SessionPresets, SessionTemplate, authorizer_for,

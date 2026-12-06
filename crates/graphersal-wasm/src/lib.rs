@@ -982,26 +982,41 @@ impl Playground {
     }
 
     /// The profile API's `query(name, params)`: one run of the saved query `name` with the
-    /// named arguments `params` (JSON text of an object, values in the typed encoding; an
-    /// integer literal beyond the `i64` range is refused), under the playground's authorizer:
-    /// `{ok, results, mutated, changes}` or `{ok: false, error, mutated, changes}`, the results
-    /// in the typed value encoding (`graphersal_session::Session::run_saved_query_text`, the
-    /// dev server's `POST /api/v1/query`).
+    /// named arguments `params` (JSON text of an object, values in the typed encoding), under
+    /// the playground's authorizer, answered with the body of the dev server's `POST
+    /// /api/v1/query` (`graphersal_session::Session::run_saved_query_text`): `{results, columns?,
+    /// mutated, changes, counters, commit_seq}` (results in the typed value encoding), or the
+    /// problem document of the failure, which carries its HTTP `status` (an integer literal
+    /// beyond the `i64` range `1004`, malformed JSON `0002`, an unknown query `1010`, ...).
     #[wasm_bindgen(js_name = runSavedQuery)]
     pub fn run_saved_query(&mut self, name: &str, params: &str) -> Result<String, JsError> {
-        let params: Value = if params.trim().is_empty() {
-            Value::Null
-        } else {
-            graphersal_session::queries::check_integer_literals(params)
-                .map_err(|e| JsError::new(&e.to_string()))?;
-            body_json(params)?
-        };
-        Ok(self.session.run_saved_query_text(
-            name,
-            &params,
-            graphersal_session::playground_authorizer(),
-            &graphersal::exec::CancelToken::new(),
-        ))
+        let mut request = graphersal_session::SavedQueryRequest::new(name);
+        if !params.trim().is_empty() {
+            let parsed = graphersal_session::queries::check_integer_literals(params)
+                .map_err(graphersal_session::problem::Problem::from)
+                .and_then(|()| {
+                    serde_json::from_str::<Value>(params).map_err(|err| {
+                        graphersal_session::problem::Problem::new(
+                            graphersal_session::problem::codes::MALFORMED_JSON,
+                            format!("malformed JSON arguments: {err}"),
+                        )
+                    })
+                });
+            match parsed {
+                Ok(params) => request.params = params,
+                Err(problem) => return Ok(problem.to_json_text()),
+            }
+        }
+        Ok(self
+            .session
+            .run_saved_query_text(
+                &request.name,
+                &request.params,
+                &request.options,
+                graphersal_session::playground_authorizer(),
+                &graphersal::exec::CancelToken::new(),
+            )
+            .into_body())
     }
 
     /// "Catalog ▸ Save catalog": the whole catalog (saved queries, compression rules, every
@@ -1138,14 +1153,14 @@ mod tests {
         let rolled = json(p.rollback(r#"{"target": {"commit": 0}}"#).unwrap());
         let entry = rolled["rollback"]["attic"].as_str().unwrap().to_string();
         let page = json(p.attic_changes(&entry, 0, 0).unwrap());
-        assert_eq!(page["commitCount"], 1);
+        assert_eq!(page["commit_count"], 1);
         assert_eq!(page["limit"], 100);
         json(p.attic_restore(&entry).unwrap());
         assert_eq!(json(p.verify_store().unwrap())["verify"]["ok"], true);
         // In memory compaction is a prune: the advice is about prune only.
         let advice = json(p.compaction_advice().unwrap());
         assert_eq!(advice["compaction"]["compactable"], false);
-        assert_eq!(advice["compaction"]["garbageBytes"], 0);
+        assert_eq!(advice["compaction"]["garbage_bytes"], 0);
         // m1 is at commit 1, the oldest snapshot at 0 stays (the last two stay): nothing to ask.
         let compacted = json(p.compact_store(false).unwrap());
         assert_eq!(compacted["compact"]["compacted"], false);
@@ -1497,5 +1512,45 @@ mod tests {
             }
         }
         assert!(tables > 10, "the row tables were read ({tables})");
+    }
+
+    /// `runSavedQuery` answers the body of the dev server's `POST /api/v1/query`: the envelope
+    /// of a success (no `ok`), the problem document of a failure carrying its status (API v1 fix
+    /// D).
+    #[test]
+    fn run_saved_query_answers_the_envelope_or_a_problem_with_its_status() {
+        let json = |text: String| -> Value { serde_json::from_str(&text).expect("JSON") };
+        let mut p = Playground::new();
+        p.load_sample("modern").unwrap();
+        let defined = json(
+            p.define_query(
+                r#"{"name": "older", "language": "gql",
+                    "params": [{"name": "min", "schema": {"type": "integer"}, "default": 30}],
+                    "body": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name ORDER BY name"}"#,
+            )
+            .unwrap(),
+        );
+        assert_eq!(defined["ok"], true, "{defined}");
+        let answer = json(p.run_saved_query("older", r#"{"min": 31}"#).unwrap());
+        assert_eq!(
+            answer["results"],
+            serde_json::json!([{"name": "josh"}, {"name": "peter"}])
+        );
+        assert_eq!(answer["columns"], serde_json::json!(["name"]));
+        assert_eq!(answer["mutated"], false);
+        assert!(answer.get("ok").is_none(), "{answer}");
+        assert!(answer.get("status").is_none(), "{answer}");
+        for (name, params, status, code) in [
+            ("nope", "{}", 404, 1010),
+            ("older", r#"{"min": "x"}"#, 400, 1007),
+            ("older", r#"{"min": 9223372036854775808}"#, 400, 1004),
+            ("older", "{", 400, 2),
+            ("older", "[1]", 400, 1004),
+        ] {
+            let problem = json(p.run_saved_query(name, params).unwrap());
+            assert_eq!(problem["status"], status, "{name} {params}: {problem}");
+            assert_eq!(problem["code"], code, "{name} {params}: {problem}");
+            assert!(problem["detail"].is_string(), "{problem}");
+        }
     }
 }

@@ -8,6 +8,7 @@
 
 use crate::error::SessionError;
 use std::io::{BufRead, Cursor, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use graphersal::auth::{AccessPolicy, ActionKind, Authorizer, ResourceKind};
@@ -268,6 +269,10 @@ pub struct Session {
     presets: SessionPresets,
     /// When the running [`Self::execute`] started, for the script budget.
     pub(crate) started: Arc<Mutex<Option<web_time::Instant>>>,
+    /// The script budget of the running run in milliseconds when it is below the presets' (a
+    /// query request's `options.timeout_ms`, `crate::envelope::QueryOptions`); `0`: the
+    /// presets'.
+    pub(crate) run_budget: Arc<AtomicU64>,
     /// What the last load skipped (a GraphSON import report), shown in `info().warnings`.
     pub(crate) warnings: Vec<String>,
     /// Cancels the running [`Self::execute`] ([`Self::cancel_token`]).
@@ -355,12 +360,14 @@ impl Default for Session {
 
 /// The Rhai engine of a session under `presets`: their limits and preset options (as ceilings
 /// when [`SessionPresets::ceilings`]), the playground authorizer, and the progress callback that
-/// stops a run on the token in `token` or past the presets' script budget measured from the
-/// start in `clock`.
+/// stops a run on the token in `token` or past the script budget measured from the start in
+/// `clock`: the run's own in `run_budget` when one is set (never above the presets'), else the
+/// presets'.
 fn build_engine(
     presets: &SessionPresets,
     token: Arc<Mutex<CancelToken>>,
     clock: Arc<Mutex<Option<web_time::Instant>>>,
+    run_budget: Arc<AtomicU64>,
 ) -> rhai::Engine {
     let mut engine = if presets.ceilings {
         graphersal::script::engine_with_ceilings(
@@ -391,7 +398,11 @@ fn build_engine(
         {
             return Some(coded_dynamic(CANCELLED_DIAGNOSTIC, ErrorCode::CANCELLED));
         }
-        let limit = budget?;
+        let own = match run_budget.load(Ordering::Relaxed) {
+            0 => None,
+            ms => Some(std::time::Duration::from_millis(ms)),
+        };
+        let limit = own.or(budget)?;
         let start = (*clock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner))?;
@@ -544,7 +555,13 @@ impl Session {
         // budget; traversals check the token and their own evaluationTimeout themselves.
         let run_cancel = Arc::new(Mutex::new(cancel.clone()));
         let started: Arc<Mutex<Option<web_time::Instant>>> = Arc::new(Mutex::new(None));
-        let engine = build_engine(&presets, run_cancel.clone(), started.clone());
+        let run_budget = Arc::new(AtomicU64::new(0));
+        let engine = build_engine(
+            &presets,
+            run_cancel.clone(),
+            started.clone(),
+            run_budget.clone(),
+        );
         Self {
             graph,
             factory,
@@ -553,6 +570,7 @@ impl Session {
             engine,
             presets,
             started,
+            run_budget,
             warnings,
             cancel,
             run_cancel,
@@ -1488,7 +1506,12 @@ impl Session {
     ///
     /// Fails when the presets cannot be applied (reserved; it does not fail today).
     pub fn set_presets(&mut self, presets: SessionPresets) -> Result<(), SessionError> {
-        self.engine = build_engine(&presets, self.run_cancel.clone(), self.started.clone());
+        self.engine = build_engine(
+            &presets,
+            self.run_cancel.clone(),
+            self.started.clone(),
+            self.run_budget.clone(),
+        );
         self.presets = presets;
         Ok(())
     }
@@ -1504,6 +1527,8 @@ impl Session {
             .started
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(started);
+        // A run of the playground has the presets' budget.
+        self.run_budget.store(0, Ordering::Relaxed);
         let render = options.render_options();
         let mut scope_options = self.presets.option_slice();
         scope_options.extend(render_scope_options(&render));

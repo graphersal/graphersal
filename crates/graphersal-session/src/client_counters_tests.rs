@@ -3,7 +3,7 @@
 //! (the commit sequence number after a committed write), on the session and on a reader.
 
 use super::*;
-use crate::{RunOptions, Session, SessionPresets};
+use crate::{QueryOptions, RunOptions, Session, SessionPresets};
 use graphersal::exec::CancelToken;
 use std::sync::Arc;
 
@@ -34,13 +34,17 @@ fn gql(s: &mut Session, query: &str) -> Value {
 }
 
 fn gremlin(s: &mut Session, query: &str) -> Value {
-    answer_value(&s.run_gremlin_text(
+    legacy_answer(gremlin_answer(s, query))
+}
+
+fn gremlin_answer(s: &mut Session, query: &str) -> crate::ApiAnswer {
+    s.run_gremlin_text(
         query,
         &Value::Null,
-        &RunOptions::default(),
+        &QueryOptions::default(),
         playground(),
         &CancelToken::new(),
-    ))
+    )
 }
 
 /// `{vertices_created, vertices_deleted, edges_created, edges_deleted, properties_set,
@@ -100,24 +104,29 @@ fn writes_answer_their_counters_and_commit_seq_reads_zero_and_null() {
 }
 
 #[test]
-fn a_failed_run_answers_null_counters_and_commit_seq() {
+fn a_failed_run_answers_a_problem_without_commit_fields() {
     let mut s = modern();
-    let failed = gremlin(&mut s, "g.add_v(\"x\").iterate(); throw \"no\";");
-    assert_eq!(failed["ok"], false, "{failed}");
-    assert_eq!(failed["counters"], Value::Null, "{failed}");
-    assert_eq!(failed["commit_seq"], Value::Null, "{failed}");
-    assert_eq!(failed["mutated"], false, "{failed}");
-    // A refusal before the run (parameters that are not an object) carries both as null too.
-    let refused = s.run_gql(
+    let failed = gremlin_answer(&mut s, "g.add_v(\"x\").iterate(); throw \"no\";");
+    assert_eq!(failed.status(), 422, "{failed:?}");
+    let body = failed.to_value();
+    for key in ["counters", "commit_seq", "mutated", "changes", "results"] {
+        assert!(body.get(key).is_none(), "{key}: {body}");
+    }
+    let left = gql(&mut s, "MATCH (n:x) RETURN count(n) AS c");
+    assert_eq!(
+        left["results"][0]["c"], 0,
+        "the write was rolled back: {left}"
+    );
+    // A refusal before the run (parameters that are not an object): a problem too.
+    let refused = s.run_gql_text(
         "MATCH (n) RETURN n",
         &json!([1]),
-        &RunOptions::default(),
+        &QueryOptions::default(),
         playground(),
         &CancelToken::new(),
     );
-    assert_eq!(refused["ok"], false, "{refused}");
-    assert_eq!(refused["counters"], Value::Null, "{refused}");
-    assert_eq!(refused["commit_seq"], Value::Null, "{refused}");
+    assert_eq!(refused.status(), 400, "{refused:?}");
+    assert!(refused.to_value().get("counters").is_none(), "{refused:?}");
 }
 
 #[test]
@@ -129,21 +138,21 @@ fn a_reader_answers_zero_counters_and_no_commit_seq_like_the_session() {
         .session()
         .expect("a reader session");
     let query = "MATCH (p:person) RETURN p.name AS name ORDER BY name";
-    let options = RunOptions::default();
+    let options = QueryOptions::default();
     let cancel = CancelToken::new();
-    let on_session =
-        answer_value(&s.run_gql_text(query, &Value::Null, &options, playground(), &cancel));
-    let on_reader = answer_value(
-        &reader
-            .run_gql_text_reading(
-                query,
-                &Value::Null,
-                &options,
-                crate::authorizer_for(true, None),
-                &cancel,
-            )
-            .expect("a read runs on a reader"),
-    );
+    let on_session = s
+        .run_gql_text(query, &Value::Null, &options, playground(), &cancel)
+        .to_value();
+    let on_reader = (&reader
+        .run_gql_text_reading(
+            query,
+            &Value::Null,
+            &options,
+            crate::authorizer_for(true, None),
+            &cancel,
+        )
+        .expect("a read runs on a reader"))
+        .to_value();
     assert_eq!(on_reader, on_session);
     assert_eq!(on_reader["counters"], counters(0, 0, 0, 0, 0, 0));
     assert_eq!(on_reader["commit_seq"], Value::Null);

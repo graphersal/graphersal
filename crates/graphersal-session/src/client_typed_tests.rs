@@ -5,7 +5,7 @@
 //! paths refused; `check_integer_literals` refuses an integer literal beyond the int64 range.
 
 use super::*;
-use crate::{RunOptions, Session, SessionPresets};
+use crate::{QueryOptions, RunOptions, Session, SessionPresets};
 use graphersal::exec::CancelToken;
 
 fn modern() -> Session {
@@ -25,10 +25,10 @@ fn gql(s: &mut Session, query: &str, params: Value) -> Value {
 }
 
 fn gremlin(s: &mut Session, query: &str, params: Value) -> Value {
-    answer_value(&s.run_gremlin_text(
+    legacy_answer(s.run_gremlin_text(
         query,
         &params,
-        &RunOptions::default(),
+        &QueryOptions::default(),
         crate::playground_authorizer(),
         &CancelToken::new(),
     ))

@@ -378,7 +378,22 @@ pub struct Problem {
     instance: Option<String>,
     help: Option<String>,
     details: Option<Value>,
+    /// Extension members beyond `help` and `details` (RFC 9457 section 3.2), in the order added.
+    extensions: Vec<(String, Value)>,
 }
+
+/// The members a problem writes itself: an extension of one of these names is not written.
+const PROBLEM_MEMBERS: [&str; 9] = [
+    "type",
+    "title",
+    "status",
+    "detail",
+    "instance",
+    "code",
+    "retryable",
+    "help",
+    "details",
+];
 
 impl Problem {
     /// A problem of `code` with `detail`, what this occurrence says.
@@ -389,6 +404,7 @@ impl Problem {
             instance: None,
             help: None,
             details: None,
+            extensions: Vec::new(),
         }
     }
 
@@ -453,6 +469,30 @@ impl Problem {
         self
     }
 
+    /// The problem with one more extension member `name` (RFC 9457 section 3.2) written after
+    /// `details`: the partial `profile` of a failed query run, what a run that failed still
+    /// committed. A member of the same name replaces the earlier one; the names the problem
+    /// writes itself (`type`, `title`, `status`, `detail`, `instance`, `code`, `retryable`,
+    /// `help`, `details`) are never written as extensions.
+    pub fn with_extension(mut self, name: &str, value: Value) -> Self {
+        if PROBLEM_MEMBERS.contains(&name) {
+            return self;
+        }
+        match self.extensions.iter_mut().find(|(key, _)| key == name) {
+            Some(entry) => entry.1 = value,
+            None => self.extensions.push((name.to_string(), value)),
+        }
+        self
+    }
+
+    /// The extension member `name` ([`Self::with_extension`]), if any.
+    pub fn extension(&self, name: &str) -> Option<&Value> {
+        self.extensions
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value)
+    }
+
     /// The field errors of a refused definition (`details.errors`: `[{field, message}]`, the
     /// form of `queries/define`, `jobs/define`, `indexes/create`, `compression/define`): a
     /// problem of `code` whose `detail` joins the messages.
@@ -510,7 +550,7 @@ impl Problem {
     }
 
     /// The JSON text: `{type, title, status, detail, instance?, code, retryable, help?,
-    /// details?}` in this order.
+    /// details?}` in this order, then the extension members ([`Self::with_extension`]).
     pub fn to_json_text(&self) -> String {
         let string = |text: &str| Value::String(text.to_string()).to_string();
         let mut out = String::with_capacity(160 + self.detail.len());
@@ -536,6 +576,12 @@ impl Problem {
         if let Some(details) = &self.details {
             out.push_str(",\"details\":");
             out.push_str(&details.to_string());
+        }
+        for (name, value) in &self.extensions {
+            out.push(',');
+            out.push_str(&string(name));
+            out.push(':');
+            out.push_str(&value.to_string());
         }
         out.push('}');
         out

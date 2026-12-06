@@ -36,7 +36,8 @@ fn playground() -> Arc<dyn Authorizer> {
     crate::playground_authorizer()
 }
 
-/// The client path's answer as a JSON value, its results plain value JSON (`untyped_answer`).
+/// The client path's answer in the legacy test form (`legacy_answer`), its results plain value
+/// JSON (`untyped_answer`).
 fn gremlin(
     s: &mut Session,
     query: &str,
@@ -45,9 +46,13 @@ fn gremlin(
     authorizer: Arc<dyn Authorizer>,
     cancel: &CancelToken,
 ) -> Value {
-    untyped_answer(answer_value(
-        &s.run_gremlin_text(query, params, options, authorizer, cancel),
-    ))
+    untyped_answer(legacy_answer(s.run_gremlin_text(
+        query,
+        params,
+        &query_options_of(options),
+        authorizer,
+        cancel,
+    )))
 }
 
 /// The oracle: `let name = <literal>;` per parameter and `let params = #{..};` before the text,
@@ -569,10 +574,8 @@ fn the_authorizer_decides_and_a_reading_request_refuses_writes() {
         let denied = same(&modern, query, params, &options, &reading);
         assert_eq!(denied["ok"], false, "{query}: {denied}");
         assert_eq!(denied["mutated"], false, "{query}: {denied}");
-        assert!(
-            denied["error"].to_string().contains("Permission denied"),
-            "{query}: {denied}"
-        );
+        // The class of the refusal: 2004 permission_denied (title "Permission denied").
+        assert_eq!(denied["error"]["code"], 2004, "{query}: {denied}");
     }
     let read = same(
         &modern,
@@ -1063,10 +1066,11 @@ fn timing_of_the_gremlin_texts_against_gql() {
         ),
     ] {
         let params = json!({"id": 4242});
+        let query = query_options_of(&options);
         let gql_answer = s.run_gql(gql, &params, &options, playground(), &cancel);
         let gql_us = time(&mut || {
-            let text = s.run_gql_text(gql, &params, &options, playground(), &cancel);
-            std::hint::black_box(text.into_bytes());
+            let text = s.run_gql_text(gql, &params, &query, playground(), &cancel);
+            std::hint::black_box(text.into_body().into_bytes());
         });
         // What a Gremlin client had before: `POST /api/ui/execute` with the value spliced into
         // the text (the playground's answer, parsed on every call).
@@ -1093,8 +1097,8 @@ fn timing_of_the_gremlin_texts_against_gql() {
                 "{text}: {answer} vs {gql_answer}"
             );
             let us = time(&mut || {
-                let text = s.run_gremlin_text(text, &params, &options, playground(), &cancel);
-                std::hint::black_box(text.into_bytes());
+                let text = s.run_gremlin_text(text, &params, &query, playground(), &cancel);
+                std::hint::black_box(text.into_body().into_bytes());
             });
             line.push_str(&format!(", /api/v1/gremlin `{text}` {us:.1} µs"));
         }

@@ -46,6 +46,8 @@ use serde_json::{Map, Value, json};
 
 use crate::Session;
 pub use crate::client::check_integer_literals;
+use crate::envelope::{ApiAnswer, QueryOptions};
+use crate::problem::Problem;
 
 /// The catalog of the session's graph as the saved-query analysis looks queries up
 /// ([`CatalogLookup::query`]): a failing read is kept for [`CatalogLookup::finish`], never taken
@@ -836,43 +838,36 @@ impl Session {
     }
 
     /// Runs the saved query `name` with the named arguments `params` (a JSON object as
-    /// [`query_call_text`] takes it; `null`: none) under `authorizer`, stopped by `cancel`: the
-    /// call behind the playground profile API's `query(name, params)`, `POST /api/v1/query` of the
-    /// dev server and the WebAssembly engine's `runSavedQuery`. One run like
+    /// [`query_call_text`] takes it; `null`: none) under `authorizer` with `options`, stopped by
+    /// `cancel`: `POST /api/v1/query` of the dev server and the WebAssembly engine's
+    /// `runSavedQuery` (behind the playground profile API's `query(name, params)`). One run like
     /// [`Self::execute_with_cancel`] (a unit, journaled, in the change feed), without the
-    /// display and the drawn subgraph. Answers `{ok: true, results, mutated, changes, counters, commit_seq}`
-    /// (`results`: every result as JSON, never cut; `changes`: `{data, schema, definitions}`)
-    /// or `{ok: false, error: {message, help?, ...}, mutated, changes, counters, commit_seq}` (the error JSON of a
-    /// run: an unknown query, a parameter the schema refuses, a write the authorizer denies).
-    pub fn run_saved_query(
-        &mut self,
-        name: &str,
-        params: &Value,
-        authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
-        cancel: &graphersal::exec::CancelToken,
-    ) -> Value {
-        answer_value(&self.run_saved_query_text(name, params, authorizer, cancel))
-    }
-
-    /// [`Self::run_saved_query`] answered as JSON text, the body `POST /api/v1/query` sends: the
-    /// client path (`client.rs`) for a query of any language. The arguments become values
-    /// directly (typed as [`query_call_text`] types them), the query is called by name (its
-    /// definition read once, by the call) and the answer is written once, rows included, with
-    /// no Rhai text and no playground response. Same values as the call text's answer.
+    /// display and the drawn subgraph, on the client path (`client.rs`) for a query of any
+    /// language: the arguments become values directly (typed as [`query_call_text`] types them),
+    /// the query is called by name (its definition read once, by the call) and the answer is
+    /// written once, rows included, with no Rhai text and no playground response.
+    ///
+    /// The answer ([`ApiAnswer`], `crate::envelope`): `200` with `{results, columns?, mutated,
+    /// changes, counters, commit_seq, profile?}` (`results`: every result in the typed value
+    /// encoding, never cut, at most `options.limit`; `columns` for a query written in GQL;
+    /// `changes`: `{data, schema, definitions}`), or the problem document of the failure with
+    /// its status (an unknown query `404`, a parameter the schema refuses, a write the
+    /// authorizer denies `403`, ...; `profile` as an extension when asked).
     pub fn run_saved_query_text(
         &mut self,
         name: &str,
         params: &Value,
+        options: &QueryOptions,
         authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
         cancel: &graphersal::exec::CancelToken,
-    ) -> String {
+    ) -> ApiAnswer {
         let args = match crate::client::json_params(params, SAVED_QUERY_ARGUMENTS) {
             Ok(args) => args,
-            Err(err) => return api_failure(err.to_string(), err.code()).to_string(),
+            Err(err) => return ApiAnswer::failed(Problem::from(&err)),
         };
         self.run_client(
             crate::client::ClientCall::Saved { name, args },
-            &crate::RunOptions::default(),
+            options,
             authorizer,
             cancel,
             || format!("the saved query \"{name}\" failed"),
@@ -896,17 +891,18 @@ impl Session {
         &mut self,
         name: &str,
         params: &Value,
+        options: &QueryOptions,
         authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
         cancel: &graphersal::exec::CancelToken,
-    ) -> Option<String> {
+    ) -> Option<ApiAnswer> {
         let args = match crate::client::json_params(params, SAVED_QUERY_ARGUMENTS) {
             Ok(args) => args,
-            Err(err) => return Some(api_failure(err.to_string(), err.code()).to_string()),
+            Err(err) => return Some(ApiAnswer::failed(Problem::from(&err))),
         };
         self.run_client_on(
             crate::client::Lane::Reader,
             crate::client::ClientCall::Saved { name, args },
-            &crate::RunOptions::default(),
+            options,
             authorizer,
             cancel,
             || format!("the saved query \"{name}\" failed"),
@@ -924,13 +920,13 @@ impl Session {
         &mut self,
         query: &str,
         params: &Value,
-        options: &crate::RunOptions,
+        options: &QueryOptions,
         authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
         cancel: &graphersal::exec::CancelToken,
-    ) -> Option<String> {
+    ) -> Option<ApiAnswer> {
         let params = match crate::client::json_params(params, GQL_PARAMETERS) {
             Ok(params) => params,
-            Err(err) => return Some(api_failure(err.to_string(), err.code()).to_string()),
+            Err(err) => return Some(ApiAnswer::failed(Problem::from(&err))),
         };
         self.run_client_on(
             crate::client::Lane::Reader,
@@ -943,49 +939,32 @@ impl Session {
     }
 
     /// Runs the GQL query `query` with the parameters `params` (a JSON object, `$name` in the
-    /// query reads the entry `name`; `null` or `{}`: none) under `authorizer`, stopped by
-    /// `cancel`: the call behind `POST /api/v1/gql` of the dev server. The query runs as
+    /// query reads the entry `name`; `null` or `{}`: none) under `authorizer` with `options`,
+    /// stopped by `cancel`: `POST /api/v1/gql` of the dev server. The query runs as
     /// [`gql_call_text`] writes it (`g.gql("..", #{..})`, the parameters typed from JSON exactly
     /// as the playground's GQL tabs and the MCP `gql` tool type them: an integer stays an
     /// integer, a float a float, an object a map), as ONE run like
     /// [`Self::execute_with_cancel`]: a write (`INSERT`, `SET`, `DELETE`, ...) commits when the
     /// run succeeds and is rolled back completely when it fails; journaled, in the change feed,
-    /// without the display and the drawn subgraph.
+    /// without the display and the drawn subgraph. On the client path (`client.rs`): no Rhai
+    /// text is parsed and the answer is written once, the rows straight from the execution.
     ///
-    /// Of `options` only `profile`, `profile_types` and `spelling` matter (the display limits
-    /// do not: every result is answered). Answers `{ok: true, results, mutated, changes, counters, commit_seq}` or
-    /// `{ok: false, error: {message, help?, ...}, mutated, changes, counters, commit_seq}` like
-    /// [`Self::run_saved_query`] (a syntax error, a parameter the query reads but `params`
-    /// lacks, a write the authorizer denies); with `options.profile` both also carry `profile`
-    /// (the traversal metrics, `execution.profile` of [`Self::execute`]; on a failure the
-    /// partial metrics or `null`).
-    pub fn run_gql(
-        &mut self,
-        query: &str,
-        params: &Value,
-        options: &crate::RunOptions,
-        authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
-        cancel: &graphersal::exec::CancelToken,
-    ) -> Value {
-        answer_value(&self.run_gql_text(query, params, options, authorizer, cancel))
-    }
-
-    /// [`Self::run_gql`] answered as JSON text, the body `POST /api/v1/gql` sends: the client
-    /// path (`client.rs`). The parameters become values directly, typed as [`gql_call_text`]
-    /// types them, and the query runs as that call text would, with no Rhai text parsed; the
-    /// answer is written once, the rows straight from the execution, without the display, the
-    /// graph info or the drawn subgraph. Same values as the call text's answer.
+    /// The answer is that of [`Self::run_saved_query_text`] (a syntax error `400`, a parameter
+    /// the query reads but `params` lacks `400`, a write the authorizer denies `403`, ...), with
+    /// `columns` (the `RETURN` names, `[]` for a write without one); with `options.profile` both
+    /// a success and a failure carry `profile` (the traversal metrics, `execution.profile` of
+    /// [`Self::execute`]; on a failure the partial metrics or `null`).
     pub fn run_gql_text(
         &mut self,
         query: &str,
         params: &Value,
-        options: &crate::RunOptions,
+        options: &QueryOptions,
         authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
         cancel: &graphersal::exec::CancelToken,
-    ) -> String {
+    ) -> ApiAnswer {
         let params = match crate::client::json_params(params, GQL_PARAMETERS) {
             Ok(params) => params,
-            Err(err) => return api_failure(err.to_string(), err.code()).to_string(),
+            Err(err) => return ApiAnswer::failed(Problem::from(&err)),
         };
         self.run_client(
             crate::client::ClientCall::Gql { query, params },
@@ -997,10 +976,10 @@ impl Session {
     }
 
     /// Runs the Gremlin text `query` (a script of the Rhai DSL, as `POST /api/ui/execute` takes it)
-    /// with the parameters `params` (a JSON object; `null` or `{}`: none) under `authorizer`,
-    /// stopped by `cancel`, answered as JSON text: the body `POST /api/v1/gremlin` sends. Each
+    /// with the parameters `params` (a JSON object; `null` or `{}`: none) under `authorizer`
+    /// with `options`, stopped by `cancel`: `POST /api/v1/gremlin`. Each
     /// parameter is a script variable of its name, and all of them the map `params`, typed from
-    /// JSON as [`Self::run_gql`] types its parameters (an integer that fits an `i64` stays an
+    /// JSON as [`Self::run_gql_text`] types its parameters (an integer that fits an `i64` stays an
     /// integer, any other number is a float, a string stays a string, an array is a list, an
     /// object a map); a value is never spliced into the text. A name must be an identifier and
     /// not a global of the DSL (`g`, `P`, `params`, ...). The text is parsed once per thread:
@@ -1009,24 +988,21 @@ impl Session {
     ///
     /// ONE run like [`Self::execute_with_cancel`] on the client path (`client.rs`): every write of
     /// the text commits when the run succeeds and is rolled back completely when it fails;
-    /// journaled, in the change feed. The answer is that of [`Self::run_gql`], `{ok: true,
-    /// results, mutated, changes, counters, commit_seq}` or `{ok: false, error: {message, help?, ...}, mutated,
-    /// changes, counters, commit_seq}`, plus `profile` with `options.profile`: a text whose value is a traversal not run
-    /// yet (`g.V().has("name", who).values("age")`) runs it, its rows written once straight from
-    /// the execution (and profiled when asked); a value the text computed (`.to_list()`, a map,
-    /// a number) is written as it is (`profile` null). Of `options` only `profile`,
-    /// `profile_types` and `spelling` matter.
+    /// journaled, in the change feed. The answer is that of [`Self::run_saved_query_text`]: a
+    /// text whose value is a traversal not run yet (`g.V().has("name", who).values("age")`) runs
+    /// it, its rows written once straight from the execution (and profiled when asked); a value
+    /// the text computed (`.to_list()`, a map, a number) is written as it is (`profile` null).
     pub fn run_gremlin_text(
         &mut self,
         query: &str,
         params: &Value,
-        options: &crate::RunOptions,
+        options: &QueryOptions,
         authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
         cancel: &graphersal::exec::CancelToken,
-    ) -> String {
+    ) -> ApiAnswer {
         let params = match crate::client::json_params(params, GREMLIN_PARAMETERS) {
             Ok(params) => params,
-            Err(err) => return api_failure(err.to_string(), err.code()).to_string(),
+            Err(err) => return ApiAnswer::failed(Problem::from(&err)),
         };
         self.run_client(
             crate::client::ClientCall::Script {
@@ -1038,6 +1014,45 @@ impl Session {
             cancel,
             || "the Gremlin query failed".to_string(),
         )
+    }
+
+    /// [`Self::run_saved_query_text`] with default options, its answer in the legacy test form
+    /// ([`legacy_answer`]): what the tests written before the one answer envelope compare.
+    #[cfg(test)]
+    pub(crate) fn run_saved_query(
+        &mut self,
+        name: &str,
+        params: &Value,
+        authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
+        cancel: &graphersal::exec::CancelToken,
+    ) -> Value {
+        legacy_answer(self.run_saved_query_text(
+            name,
+            params,
+            &QueryOptions::default(),
+            authorizer,
+            cancel,
+        ))
+    }
+
+    /// [`Self::run_gql_text`] with the query options of `options` ([`query_options_of`]), its
+    /// answer in the legacy test form ([`legacy_answer`]).
+    #[cfg(test)]
+    pub(crate) fn run_gql(
+        &mut self,
+        query: &str,
+        params: &Value,
+        options: &crate::RunOptions,
+        authorizer: std::sync::Arc<dyn graphersal::auth::Authorizer>,
+        cancel: &graphersal::exec::CancelToken,
+    ) -> Value {
+        legacy_answer(self.run_gql_text(
+            query,
+            params,
+            &query_options_of(options),
+            authorizer,
+            cancel,
+        ))
     }
 
     /// One run of `script` for an API caller, the path [`Self::run_saved_query`] and
@@ -1199,24 +1214,78 @@ impl Session {
     }
 }
 
-/// The JSON answer of an API run's text ([`Session::run_gql_text`],
-/// [`Session::run_saved_query_text`]).
-fn answer_value(text: &str) -> Value {
-    serde_json::from_str(text).unwrap_or_else(|err| {
-        api_failure(
-            format!("malformed engine answer: {err}"),
-            graphersal::error::ErrorCode::INTERNAL_ERROR,
-        )
-    })
-}
-
-/// The answer of an API run ([`Session::run_saved_query`], [`Session::run_gql`]) refused before
-/// it ran: `{ok: false, error: {message, diagnostic}, mutated: false, changes, counters: null,
-/// commit_seq: null}` with nothing changed.
+/// The answer of an API run ([`Session::run_for_api`], the oracle of the differential tests)
+/// refused before it ran: the legacy test form `{ok: false, error: {message, code}, mutated:
+/// false, changes, counters: null, commit_seq: null}` with nothing changed.
+#[cfg(test)]
 fn api_failure(message: String, code: graphersal::error::ErrorCode) -> Value {
-    json!({"ok": false, "error": {"message": message, "code": code.get(), "diagnostic": message},
+    json!({"ok": false, "error": {"message": message, "code": code.get()},
            "mutated": false, "changes": {"data": false, "schema": false, "definitions": false},
            "counters": null, "commit_seq": null})
+}
+
+/// The query options of the playground's run options `options` (`profile`, `profile_types`,
+/// `spelling`; the display keys have no place in a query request).
+#[cfg(test)]
+pub(crate) fn query_options_of(options: &crate::RunOptions) -> QueryOptions {
+    QueryOptions::new()
+        .with_profile(options.profile)
+        .with_profile_types(options.profile_types.clone())
+        .with_spelling(options.spelling)
+}
+
+/// An [`ApiAnswer`] in the legacy test form the tests written before the one answer envelope
+/// compare: a success `{ok: true, results, mutated, changes, counters, commit_seq, profile?}`
+/// (its `columns` and `run_id` left out), a failure `{ok: false, error: {message, code, help?,
+/// step_id?, step_path?, position?}, mutated, changes, counters: null, commit_seq, profile?}`
+/// from its problem document (`detail` as `message`, the `details` members in the error; the
+/// status is checked to be the code's).
+#[cfg(test)]
+pub(crate) fn legacy_answer(answer: ApiAnswer) -> Value {
+    let status = answer.status();
+    let body = answer.to_value();
+    let Value::Object(mut map) = body else {
+        panic!("an answer is an object: {body}");
+    };
+    if status == 200 {
+        assert!(
+            map.contains_key("results"),
+            "a success has results: {map:?}"
+        );
+        map.remove("columns");
+        map.remove("run_id");
+        let mut out = serde_json::Map::new();
+        out.insert("ok".into(), Value::Bool(true));
+        out.extend(map);
+        return Value::Object(out);
+    }
+    let code = map["code"].as_u64().expect("a problem has a code");
+    let entry = crate::problem::ProblemCode::of(u16::try_from(code).expect("a code"))
+        .expect("a code of the table");
+    assert_eq!(status, entry.status(), "the status of code {code}");
+    assert_eq!(map["status"], json!(status), "{map:?}");
+    let mut error = serde_json::Map::new();
+    error.insert("message".into(), map["detail"].clone());
+    error.insert("code".into(), json!(code));
+    if let Some(help) = map.get("help") {
+        error.insert("help".into(), help.clone());
+    }
+    if let Some(Value::Object(details)) = map.get("details") {
+        error.extend(details.clone());
+    }
+    let mut out = json!({
+        "ok": false,
+        "error": Value::Object(error),
+        "mutated": map.get("mutated").cloned().unwrap_or(json!(false)),
+        "changes": map.get("changes").cloned()
+            .unwrap_or(json!({"data": false, "schema": false, "definitions": false})),
+        "counters": null,
+        "commit_seq": map.get("commit_seq").cloned().unwrap_or(Value::Null),
+    });
+    if let Some(profile) = map.remove("profile") {
+        out["profile"] = profile;
+    }
+    out
 }
 
 /// The saved queries of `g` in `folder` and below it (segment-wise like `g.queries(folder)`;
@@ -1395,12 +1464,16 @@ pub(crate) fn carry_catalog<S: GraphStorage>(
 /// text through `run_for_api`, the oracle of the differential tests) has no counterpart for;
 /// asserts first that they agree with the answer: `commit_seq` is a number exactly when the run
 /// `mutated`, `counters` is an object of six counts (all zero when nothing was committed) or
-/// `null`, and `null` on a failure.
+/// `null`, and `null` on a failure. An error's `diagnostic` (the full rendered text of the
+/// former path's error map) is taken out too: a problem document carries `detail` and `help`.
 #[cfg(test)]
 fn without_commit_fields(mut value: Value) -> Value {
     let Some(map) = value.as_object_mut() else {
         return value;
     };
+    if let Some(error) = map.get_mut("error").and_then(Value::as_object_mut) {
+        error.remove("diagnostic");
+    }
     let mutated = map.get("mutated").and_then(Value::as_bool);
     let ok = map.get("ok").and_then(Value::as_bool);
     if let Some(seq) = map.remove("commit_seq") {
@@ -1459,6 +1532,10 @@ mod client_counters_tests;
 #[cfg(test)]
 #[path = "client_typed_tests.rs"]
 mod client_typed_tests;
+
+#[cfg(test)]
+#[path = "client_envelope_tests.rs"]
+mod client_envelope_tests;
 
 #[cfg(test)]
 mod tests {

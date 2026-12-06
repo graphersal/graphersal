@@ -92,6 +92,22 @@ fn answer(response: &Response) -> Value {
     serde_json::from_str(&text).expect("a JSON answer")
 }
 
+/// The problem document of a failed run, checked for its status and media type.
+fn problem(response: &Response, status: u16) -> Value {
+    let text = String::from_utf8_lossy(response.body()).into_owned();
+    assert_eq!(response.status(), status, "{text}");
+    let content_type = response
+        .headers()
+        .iter()
+        .find(|(key, _)| key == "Content-Type")
+        .map(|(_, value)| value.as_str());
+    assert_eq!(content_type, Some("application/problem+json"), "{text}");
+    let problem: Value = serde_json::from_str(&text).expect("a JSON answer");
+    assert_eq!(problem["status"], status, "{problem}");
+    assert!(problem.get("ok").is_none(), "{problem}");
+    problem
+}
+
 fn unchanged() -> Value {
     json!({"data": false, "schema": false, "definitions": false})
 }
@@ -125,7 +141,6 @@ fn every_json_parameter_type_comes_back_as_it_was_sent() {
         "/api/v1/gql",
         &json!({"query": query, "params": params.clone()}),
     ));
-    assert_eq!(got["ok"], true, "{got}");
     let row = &got["results"][0];
     for key in [
         "yes", "no", "int", "float", "whole", "text", "list", "empty", "map", "nested",
@@ -153,7 +168,6 @@ fn rows_carry_elements_paths_and_maps() {
         &json!({"query": "MATCH p = (a:person {name: 'marko'})-[e:knows]->(b) \
                           RETURN a, e, p, {who: b.name} AS m ORDER BY b.name"}),
     ));
-    assert_eq!(got["ok"], true, "{got}");
     let rows = got["results"].as_array().expect("rows");
     assert_eq!(rows.len(), 2, "{got}");
     // Elements and paths in the typed encoding.
@@ -189,18 +203,25 @@ fn rows_carry_elements_paths_and_maps() {
 }
 
 #[test]
-fn errors_are_answered_in_band_with_status_200() {
+fn errors_are_answered_with_the_status_of_their_code() {
     let context = builder().build();
-    for body in [
-        json!({"query": "MATCH (p RETURN p"}),
-        json!({"query": "RETURN $x AS x", "params": {}}),
-        json!({"query": "MATCH (p:person) RETURN p.name / 0 AS x", "options": {"profile": true}}),
+    for (body, status) in [
+        (json!({"query": "MATCH (p RETURN p"}), 400),
+        (json!({"query": "RETURN $x AS x", "params": {}}), 400),
+        (
+            json!({"query": "MATCH (p:person) RETURN p.name / 0 AS x", "options": {"profile": true}}),
+            422,
+        ),
     ] {
-        let got = answer(&post(&context, "/api/v1/gql", &body));
-        assert_eq!(got["ok"], false, "{body}: {got}");
-        assert!(got["error"]["message"].is_string(), "{got}");
-        assert_eq!(got["mutated"], false, "{got}");
-        assert_eq!(got["changes"], unchanged(), "{got}");
+        let got = problem(&post(&context, "/api/v1/gql", &body), status);
+        assert!(got["detail"].is_string(), "{got}");
+        assert!(got["code"].is_u64(), "{got}");
+        assert!(got.get("mutated").is_none(), "{got}");
+        assert_eq!(
+            got.get("profile").is_some(),
+            body["options"]["profile"] == true,
+            "the partial profile when asked: {got}"
+        );
     }
     // Parameters that are no object are a 400 before anything runs.
     let refused = post(
@@ -219,7 +240,6 @@ fn a_saved_gql_query_takes_its_arguments_by_name_and_writes() {
         "/api/v1/query",
         &json!({"name": "older", "params": {"min": 30}}),
     ));
-    assert_eq!(read["ok"], true, "{read}");
     let names: Vec<&Value> = read["results"]
         .as_array()
         .expect("rows")
@@ -230,12 +250,16 @@ fn a_saved_gql_query_takes_its_arguments_by_name_and_writes() {
     // The default fills an omitted parameter; a wrong type is the call's error.
     let defaulted = answer(&post(&context, "/api/v1/query", &json!({"name": "older"})));
     assert_eq!(defaulted["results"], read["results"], "{defaulted}");
-    let wrong = answer(&post(
+    let wrong = post(
         &context,
         "/api/v1/query",
         &json!({"name": "older", "params": {"min": "thirty"}}),
-    ));
-    assert_eq!(wrong["ok"], false, "{wrong}");
+    );
+    let wrong = problem(&wrong, wrong.status());
+    assert!(
+        wrong["status"].as_u64().is_some_and(|s| s >= 400),
+        "{wrong}"
+    );
     // A writing query commits and says what it changed.
     let added = answer(&post(
         &context,
@@ -245,7 +269,7 @@ fn a_saved_gql_query_takes_its_arguments_by_name_and_writes() {
     assert!(added["commit_seq"].is_u64(), "{added}");
     assert_eq!(
         added,
-        json!({"ok": true, "results": [{"name": "Rome"}], "mutated": true,
+        json!({"results": [{"name": "Rome"}], "mutated": true,
                "changes": {"data": true, "schema": false, "definitions": false},
                "counters": one_vertex_created(), "commit_seq": added["commit_seq"]})
     );
@@ -253,7 +277,7 @@ fn a_saved_gql_query_takes_its_arguments_by_name_and_writes() {
     let names = answer(&post(&context, "/api/v1/query", &json!({"name": "names"})));
     assert_eq!(
         names,
-        json!({"ok": true, "results": ["josh", "marko", "peter", "vadas"], "mutated": false,
+        json!({"results": ["josh", "marko", "peter", "vadas"], "mutated": false,
                "changes": unchanged(), "counters": zero_counters(), "commit_seq": null})
     );
 }
@@ -270,30 +294,33 @@ fn the_allow_list_mode_keeps_its_rules_for_a_saved_gql_query() {
         "/api/v1/query",
         &json!({"name": "older", "params": {"min": 30}}),
     ));
-    assert_eq!(read["ok"], true, "{read}");
+    assert!(read["results"].is_array(), "{read}");
     let added = answer(&post(
         &context,
         "/api/v1/query",
         &json!({"name": "add", "params": {"name": "Oslo"}}),
     ));
-    assert_eq!(added["ok"], true, "{added}");
+    assert_eq!(added["mutated"], true, "{added}");
     // Not selected: 403, whatever its language.
     let refused = post(&context, "/api/v1/query", &json!({"name": "names"}));
     assert_eq!(refused.status(), 403);
     // `POST /api/v1/gql` is not offered in the allow-list mode.
     let refused = post(&context, "/api/v1/gql", &json!({"query": "RETURN 1 AS x"}));
     assert_eq!(refused.status(), 403);
-    // A policy without creating data denies the writing query, in band.
+    // A policy without creating data denies the writing query: 403.
     let reading = builder()
         .api_allow_list(selection, AccessPolicy::read_only())
         .build();
-    let denied = answer(&post(
-        &reading,
-        "/api/v1/query",
-        &json!({"name": "add", "params": {"name": "Oslo"}}),
-    ));
-    assert_eq!(denied["ok"], false, "{denied}");
-    assert_eq!(denied["mutated"], false, "{denied}");
+    let denied = problem(
+        &post(
+            &reading,
+            "/api/v1/query",
+            &json!({"name": "add", "params": {"name": "Oslo"}}),
+        ),
+        403,
+    );
+    assert_eq!(denied["code"], 2004, "{denied}");
+    assert!(denied.get("mutated").is_none(), "{denied}");
     // A request the host marked read-only reads, its writes denied.
     let body = json!({"name": "add", "params": {"name": "Bern"}}).to_string();
     let mut marked = Request::new(Method::Post, "/api/v1/query", Cursor::new(body.as_bytes()))
@@ -302,8 +329,8 @@ fn the_allow_list_mode_keeps_its_rules_for_a_saved_gql_query() {
         .with_body_length(Some(body.len()));
     marked.mark_read_only();
     let full = builder().build();
-    let denied = answer(&handle(&full, marked));
-    assert_eq!(denied["ok"], false, "{denied}");
+    let denied = problem(&handle(&full, marked), 403);
+    assert_eq!(denied["code"], 2004, "{denied}");
 }
 
 /// A raw JSON text posted to `url`.
@@ -344,7 +371,6 @@ fn an_integer_literal_beyond_int64_is_a_400_on_every_query_endpoint() {
         r#"{"query": "RETURN $x AS x, $y AS y", "params": {"x": 1e20,
             "y": {"@type": "g:Int64", "@value": "-9223372036854775808"}}}"#,
     ));
-    assert_eq!(got["ok"], true, "{got}");
     assert_eq!(got["results"][0]["x"], json!(1e20), "{got}");
     assert_eq!(
         got["results"][0]["y"],
@@ -366,7 +392,6 @@ fn typed_parameters_come_back_in_the_same_encoding() {
         "/api/v1/gql",
         &json!({"query": "RETURN $id AS id, $day AS day, $obj AS obj", "params": params}),
     ));
-    assert_eq!(got["ok"], true, "{got}");
     for key in ["id", "day", "obj"] {
         assert_eq!(got["results"][0][key], params[key], "{key}: {got}");
     }

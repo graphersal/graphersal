@@ -13,9 +13,11 @@
 //! compiled scripts ([`ScriptGraphTraversalSource::eval_from_host`]). Each is ONE run like
 //! [`Session::execute_with_cancel`]: the same whole-run
 //! unit, commit and rollback, cancellation, workload channel and automatic checkpoint. A saved
-//! query's definition is read once, by the call itself. The answer `{ok, results | error,
-//! mutated, changes, counters, commit_seq}` (plus `profile` when asked) is written as JSON text once: the rows of a
-//! returned traversal straight from the execution's values (the engine's value codec), a value a
+//! query's definition is read once, by the call itself. The answer is an [`ApiAnswer`] (the
+//! envelope of [`crate::envelope`]): `200` with `{results, columns?, mutated, changes, counters,
+//! commit_seq, run_id?, profile?}`, written as JSON text once, or the failure's problem document
+//! with its status (the partial `profile` as an extension when asked). The rows of a
+//! returned traversal are written straight from the execution's values (the engine's value codec), a value a
 //! Rhai body computed straight from the script value
 //! ([`graphersal::script::write_script_results_json_with`]), with no display, no graph info, no
 //! subgraph and no copy of the results. Results are written in the typed value encoding
@@ -28,7 +30,7 @@ use std::sync::Arc;
 use graphersal::auth::Authorizer;
 use graphersal::changes::RollbackReason;
 use graphersal::error::ErrorCode;
-use graphersal::exec::CancelToken;
+use graphersal::exec::{CancelToken, RenderOptions};
 use graphersal::prelude::*;
 use graphersal::profile::TraversalMetrics;
 use graphersal::script::rhai::{Dynamic, EvalAltResult};
@@ -40,7 +42,9 @@ use graphersal::storage::{AnyGraph, MutationCounts};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::envelope::{ApiAnswer, QueryOptions};
 use crate::error::SessionError;
+use crate::problem::{Problem, ProblemCode, codes};
 use crate::session::{CANCELLED_DIAGNOSTIC, RunUnitGuard, error_of_diagnostic, script_error};
 use crate::{RunOptions, Session};
 
@@ -248,6 +252,11 @@ impl Changes {
         out.push_str(flag(self.definitions));
         out.push('}');
     }
+
+    fn to_value(self) -> Value {
+        serde_json::json!({"data": self.data, "schema": self.schema,
+                           "definitions": self.definitions})
+    }
 }
 
 /// `{"vertices_created": .., ...}` of an answer: the committed unit's mutation counts
@@ -288,34 +297,33 @@ struct Committed {
 
 /// What the call answered before the run closed its unit.
 enum Outcome {
-    /// `body` holds `{"ok":true,"results":[..]` (the rows written once); the profile's JSON.
+    /// `body` holds `{"results":[..]` (the rows written once); the profile's JSON.
     Ok {
         body: String,
         profile: Option<String>,
         /// The `RETURN` column names of a GQL query ([`ScriptExecution::columns`]); `None` for
-        /// any other run. Not in the answer text yet (stage D adds `columns` to it).
+        /// any other run (no `columns` in the answer).
         columns: Option<Vec<String>>,
     },
-    /// The error object's JSON text and the (partial) profile's.
+    /// The failure and the (partial) profile's JSON.
     Failed {
-        error: String,
+        problem: Box<Problem>,
         profile: Option<String>,
     },
 }
 
 impl Outcome {
+    /// The failure of an error map (`{message, code, help?, step_id?, step_path?, position?,
+    /// diagnostic}`: an execution's, a script's).
     fn failed(error: &Value) -> Self {
         Outcome::Failed {
-            error: error.to_string(),
+            problem: Box::new(problem_of_error(error)),
             profile: None,
         }
     }
 
     /// The `RETURN` column names of a GQL query's outcome, `None` for any other run or a failure.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "read by stage D's answer envelope")
-    )]
+    #[cfg(test)]
     fn columns(&self) -> Option<&[String]> {
         match self {
             Outcome::Ok { columns, .. } => columns.as_deref(),
@@ -326,56 +334,153 @@ impl Outcome {
     fn failed_with(diagnostic: &str, code: ErrorCode) -> Self {
         Self::failed(&error_of_diagnostic(diagnostic, code))
     }
+
+    /// The outcome of `count` results under `limit` (`options.limit`): `None` within it, else
+    /// the failure `6005` (with the run's `profile`).
+    fn too_many(count: usize, limit: Option<u64>, profile: Option<String>) -> Option<Self> {
+        let limit = limit?;
+        let count = u64::try_from(count).unwrap_or(u64::MAX);
+        (count > limit).then(|| Outcome::Failed {
+            problem: Box::new(
+                Problem::new(
+                    codes::RESULT_TOO_LARGE,
+                    format!("the run answered {count} results, more than options.limit ({limit})"),
+                )
+                .with_help(
+                    "Narrow the query (a filter, `LIMIT n` in GQL, `.limit(n)` in Gremlin) or \
+                     raise options.limit; nothing of the run was kept (a write was rolled back).",
+                )
+                .with_detail_field("limit", Value::from(limit))
+                .with_detail_field("count", Value::from(count)),
+            ),
+            profile,
+        })
+    }
 }
 
-/// The answer text: the envelope around the outcome. `profile`: whether the answer carries
-/// one (`options.profile`).
-fn answer_text(out: Outcome, committed: Committed, profile: bool) -> String {
-    let (mut text, profile_json) = match out {
-        Outcome::Ok { body, profile, .. } => (body, profile),
-        Outcome::Failed { error, profile } => {
-            let mut text = String::with_capacity(error.len() + 96);
-            text.push_str("{\"ok\":false,\"error\":");
-            text.push_str(&error);
-            (text, profile)
+/// The problem of an error map (`Outcome::failed`): its code (else `3000` operation_failed),
+/// `message` as `detail`, `help`, and the failing step (`step_id`, `step_path`) and the script
+/// position (`position`) as `details`.
+fn problem_of_error(error: &Value) -> Problem {
+    let code = error
+        .get("code")
+        .and_then(Value::as_u64)
+        .and_then(|code| u16::try_from(code).ok())
+        .map(|code| ProblemCode::of_engine(ErrorCode::new(code)))
+        .unwrap_or(codes::OPERATION_FAILED);
+    let detail = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or(code.title());
+    let mut problem = Problem::new(code, detail);
+    if let Some(help) = error.get("help").and_then(Value::as_str) {
+        problem = problem.with_help(help);
+    }
+    for key in ["step_id", "step_path", "position"] {
+        if let Some(value) = error.get(key) {
+            problem = problem.with_detail_field(key, value.clone());
         }
-    };
-    text.push_str(",\"mutated\":");
-    text.push_str(if committed.mutated { "true" } else { "false" });
-    text.push_str(",\"changes\":");
-    committed.changes.write(&mut text);
-    text.push_str(",\"counters\":");
-    write_counters(committed.counters, &mut text);
-    text.push_str(",\"commit_seq\":");
-    match committed.commit_seq {
-        Some(seq) => text.push_str(&seq.to_string()),
-        None => text.push_str("null"),
     }
-    if profile {
-        text.push_str(",\"profile\":");
-        text.push_str(profile_json.as_deref().unwrap_or("null"));
+    problem
+}
+
+/// The answer: the envelope around the outcome. `profile`: whether the answer carries one
+/// (`options.profile`).
+fn answer_of(out: Outcome, committed: Committed, profile: bool) -> ApiAnswer {
+    match out {
+        Outcome::Ok {
+            body: mut text,
+            profile: profile_json,
+            columns,
+        } => {
+            if let Some(columns) = columns {
+                text.push_str(",\"columns\":");
+                text.push_str(&Value::from(columns).to_string());
+            }
+            text.push_str(",\"mutated\":");
+            text.push_str(if committed.mutated { "true" } else { "false" });
+            text.push_str(",\"changes\":");
+            committed.changes.write(&mut text);
+            text.push_str(",\"counters\":");
+            write_counters(committed.counters, &mut text);
+            text.push_str(",\"commit_seq\":");
+            match committed.commit_seq {
+                Some(seq) => text.push_str(&seq.to_string()),
+                None => text.push_str("null"),
+            }
+            let profile = profile.then(|| profile_json.unwrap_or_else(|| "null".to_string()));
+            ApiAnswer::ok(text, profile)
+        }
+        Outcome::Failed {
+            problem,
+            profile: profile_json,
+        } => {
+            let mut problem = *problem;
+            // Rare: a run without a whole-run unit (`read_only_runs`) that committed before it
+            // failed, or a commit whose position could not be read after it: what it kept.
+            if committed.mutated {
+                problem = problem
+                    .with_extension("mutated", Value::Bool(true))
+                    .with_extension("changes", committed.changes.to_value())
+                    .with_extension(
+                        "commit_seq",
+                        committed.commit_seq.map_or(Value::Null, Value::from),
+                    );
+            }
+            if profile {
+                let partial = profile_json
+                    .and_then(|text| serde_json::from_str(&text).ok())
+                    .unwrap_or(Value::Null);
+                problem = problem.with_extension("profile", partial);
+            }
+            ApiAnswer::failed(problem)
+        }
     }
-    text.push('}');
-    text
+}
+
+/// The render options of a query run: one row and item displayed (nothing here renders), the
+/// spelling of the profile and the errors.
+fn render_of(options: &QueryOptions) -> RenderOptions {
+    RenderOptions::new()
+        .with_max_rows(1)
+        .with_max_items(1)
+        .with_spelling(options.spelling)
+}
+
+/// The playground's run options of a query run (for the classification of a value only the
+/// playground knows, `Session::classify`).
+fn run_options_of(options: &QueryOptions) -> RunOptions {
+    RunOptions {
+        profile: options.profile,
+        profile_types: options.profile_types.clone(),
+        max_rows: Some(1),
+        max_items: Some(1),
+        spelling: options.spelling,
+        ..RunOptions::default()
+    }
+}
+
+/// The smaller of a request's budget and a preset's (`None`: no preset).
+fn capped(request: u64, preset: Option<u64>) -> u64 {
+    preset.map_or(request, |preset| request.min(preset))
 }
 
 impl Session {
     /// One run of `call` on the client path (module docs), stopped by `cancel`, answered as
-    /// the JSON text of `{ok, results | error, mutated, changes, counters, commit_seq}` (plus `profile` with
-    /// `options.profile`); `failed` names a failure the engine answers no error object for.
+    /// an [`ApiAnswer`]; `failed` names a failure the engine answers no error object for.
     pub(crate) fn run_client(
         &mut self,
         call: ClientCall<'_>,
-        options: &RunOptions,
+        options: &QueryOptions,
         authorizer: Arc<dyn Authorizer>,
         cancel: &CancelToken,
         failed: impl FnOnce() -> String,
-    ) -> String {
+    ) -> ApiAnswer {
         let profile = options.profile;
         match self.run_client_on(Lane::Session, call, options, authorizer, cancel, failed) {
             Some(answer) => answer,
             // Not reached: only a reader hands a call back.
-            None => answer_text(
+            None => answer_of(
                 Outcome::failed_with("the call was not run", ErrorCode::INTERNAL_ERROR),
                 Committed::default(),
                 profile,
@@ -389,18 +494,18 @@ impl Session {
         &mut self,
         lane: Lane,
         call: ClientCall<'_>,
-        options: &RunOptions,
+        options: &QueryOptions,
         authorizer: Arc<dyn Authorizer>,
         cancel: &CancelToken,
         failed: impl FnOnce() -> String,
-    ) -> Option<String> {
+    ) -> Option<ApiAnswer> {
         // A reader never runs a script text: whether it writes is not decided here.
         if lane == Lane::Reader && matches!(call, ClientCall::Script { .. }) {
             return None;
         }
         // Like `execute_with_cancel`: a call cancelled while it waited runs nothing.
         if cancel.is_cancelled() {
-            return Some(answer_text(
+            return Some(answer_of(
                 Outcome::failed_with(CANCELLED_DIAGNOSTIC, ErrorCode::CANCELLED),
                 Committed::default(),
                 options.profile,
@@ -421,6 +526,9 @@ impl Session {
             .run_cancel
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = previous;
+        // The next run has the presets' script budget unless it sets its own.
+        self.run_budget
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         if lane == Lane::Session {
             self.run_due_checkpoint();
         }
@@ -431,28 +539,41 @@ impl Session {
         &mut self,
         lane: Lane,
         call: ClientCall<'_>,
-        options: &RunOptions,
+        options: &QueryOptions,
         authorizer: Arc<dyn Authorizer>,
         failed: impl FnOnce() -> String,
-    ) -> Option<String> {
+    ) -> Option<ApiAnswer> {
         let started = web_time::Instant::now();
         *self
             .started
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(started);
-        // The options of an API run's scope (`run_for_api`): one row and item displayed, which
-        // nothing here renders; the spelling of the profile and the errors.
-        let render = RunOptions {
-            max_rows: Some(1),
-            max_items: Some(1),
-            no_limit: false,
-            ..options.clone()
-        }
-        .render_options();
+        // `options.timeout_ms`: the script budget of this run, never above the presets' (`0`:
+        // the presets').
+        let budget = options
+            .timeout_ms
+            .map_or(0, |ms| capped(ms, self.presets().script_timeout_ms));
+        self.run_budget
+            .store(budget, std::sync::atomic::Ordering::Relaxed);
+        // The options of an API run's scope: one row and item displayed, which nothing here
+        // renders; the spelling of the profile and the errors.
+        let render = render_of(options);
         let any: Arc<dyn AnyGraph> = self.graph.clone();
         // The served graph's embedding models are those of `embed(text)` too.
         graphersal::script::set_engine_graph(&mut self.engine, any.clone());
         let mut scope_options = self.presets().option_slice();
+        // `options.timeout_ms`: the traversals' `evaluationTimeout`, never above the preset's.
+        if let Some(ms) = options.timeout_ms {
+            let preset = scope_options
+                .iter()
+                .find(|(key, _)| *key == "evaluationTimeout")
+                .and_then(|(_, value)| value.as_i64())
+                .and_then(|ms| u64::try_from(ms).ok())
+                .filter(|ms| *ms > 0);
+            let ms = i64::try_from(capped(ms, preset)).unwrap_or(i64::MAX);
+            scope_options.retain(|(key, _)| *key != "evaluationTimeout");
+            scope_options.push(("evaluationTimeout", ElementProperty::from(ms)));
+        }
         scope_options.extend(render_scope_options(&render));
         let g = ScriptGraphTraversalSource::host_source(
             any,
@@ -464,7 +585,7 @@ impl Session {
         let refused = |err: GraphError| {
             let code = err.code();
             let diagnostic = format_diagnostic(&TraverserError::from(err));
-            Some(answer_text(
+            Some(answer_of(
                 Outcome::failed_with(&diagnostic, code),
                 Committed::default(),
                 options.profile,
@@ -619,7 +740,7 @@ impl Session {
             out = Outcome::failed_with(&format_diagnostic(&TraverserError::from(err)), code);
             committed.counters = None;
         }
-        Some(answer_text(out, committed, options.profile))
+        Some(answer_of(out, committed, options.profile))
     }
 
     /// The outcome of the value a call answered, as the playground classifies the value of a
@@ -634,8 +755,8 @@ impl Session {
         &self,
         lane: Lane,
         value: Dynamic,
-        options: &RunOptions,
-        render: &graphersal::exec::RenderOptions,
+        options: &QueryOptions,
+        render: &RenderOptions,
         failed: impl FnOnce() -> String,
     ) -> Option<Outcome> {
         let graph_value = value
@@ -664,15 +785,26 @@ impl Session {
                     Lane::Session => traversal.execute_dynamic(Dynamic::from_map(opts)),
                     Lane::Reader => traversal.execute_dynamic_reading(Dynamic::from_map(opts))?,
                 };
-                return Some(execution_outcome(exec, failed));
+                return Some(execution_outcome(exec, options.limit, failed));
             }
             Err(value) => value,
         };
         let value = match value.try_cast_result::<ScriptExecution>() {
-            Ok(exec) => return Some(execution_outcome(exec, failed)),
+            Ok(exec) => return Some(execution_outcome(exec, options.limit, failed)),
             Err(value) => value,
         };
-        let mut body = String::from("{\"ok\":true,\"results\":");
+        // A value the script computed: no results, a list's items, else the one value.
+        let count = if value.is_unit() {
+            0
+        } else {
+            value
+                .read_lock::<graphersal::script::rhai::Array>()
+                .map_or(1, |items| items.len())
+        };
+        if let Some(out) = Outcome::too_many(count, options.limit, None) {
+            return Some(out);
+        }
+        let mut body = String::from("{\"results\":");
         Some(
             match write_script_results_json_with(
                 &value,
@@ -699,13 +831,16 @@ impl Session {
         &self,
         value: Dynamic,
         graph_value: bool,
-        options: &RunOptions,
-        render: &graphersal::exec::RenderOptions,
+        options: &QueryOptions,
+        render: &RenderOptions,
         failed: impl FnOnce() -> String,
     ) -> Outcome {
-        let classified = self.classify(value, None, options, render);
+        let classified = self.classify(value, None, &run_options_of(options), render);
         if graph_value && classified.is_ok() {
-            let mut body = String::from("{\"ok\":true,\"results\":[");
+            if let Some(out) = Outcome::too_many(classified.results().len(), options.limit, None) {
+                return out;
+            }
+            let mut body = String::from("{\"results\":[");
             for (index, listing) in classified.results().iter().enumerate() {
                 if index > 0 {
                     body.push(',');
@@ -745,7 +880,11 @@ impl Session {
                 Some(results @ Value::Array(_)) => results,
                 _ => Value::Array(Vec::new()),
             };
-            let mut body = String::from("{\"ok\":true,\"results\":");
+            let count = results.as_array().map_or(0, Vec::len);
+            if let Some(out) = Outcome::too_many(count, options.limit, profile.clone()) {
+                return out;
+            }
+            let mut body = String::from("{\"results\":");
             body.push_str(&results.to_string());
             Outcome::Ok {
                 body,
@@ -753,31 +892,43 @@ impl Session {
                 columns: None,
             }
         } else {
-            let error = match execution.get("error") {
-                Some(error) if error.is_object() => error.to_string(),
-                _ => serde_json::json!({
-                    "message": failed(),
-                    "code": ErrorCode::OPERATION_FAILED.get(),
-                })
-                .to_string(),
+            let problem = match execution.get("error") {
+                Some(error) if error.is_object() => problem_of_error(error),
+                _ => Problem::new(codes::OPERATION_FAILED, failed()),
             };
-            Outcome::Failed { error, profile }
+            Outcome::Failed {
+                problem: Box::new(problem),
+                profile,
+            }
         }
     }
 }
 
-/// The outcome of an execution: its rows written once into the answer's start, or its error
-/// with the partial profile.
-fn execution_outcome(mut exec: ScriptExecution, failed: impl FnOnce() -> String) -> Outcome {
+/// The outcome of an execution: its rows written once into the answer's start (when there are
+/// no more than `limit`, `options.limit`), or its error with the partial profile.
+fn execution_outcome(
+    mut exec: ScriptExecution,
+    limit: Option<u64>,
+    failed: impl FnOnce() -> String,
+) -> Outcome {
     let profile = exec.profile_json();
     if !exec.is_ok() {
-        let error = exec.error_json().unwrap_or_else(|| {
-            serde_json::json!({ "message": failed(), "code": ErrorCode::OPERATION_FAILED.get() })
-                .to_string()
-        });
-        return Outcome::Failed { error, profile };
+        let problem = match exec
+            .error_json()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        {
+            Some(error) => problem_of_error(&error),
+            None => Problem::new(codes::OPERATION_FAILED, failed()),
+        };
+        return Outcome::Failed {
+            problem: Box::new(problem),
+            profile,
+        };
     }
-    let mut body = String::from("{\"ok\":true,\"results\":");
+    if let Some(out) = Outcome::too_many(exec.result_count(), limit, profile.clone()) {
+        return out;
+    }
+    let mut body = String::from("{\"results\":");
     let columns = exec
         .columns()
         .map(|columns| columns.iter().map(|c| c.to_string()).collect());
@@ -886,7 +1037,7 @@ mod columns_tests {
             .gql_from_host(&engine, query, vec![])
             .expect("a GQL call")
             .execute();
-        execution_outcome(exec, || "failed".to_string())
+        execution_outcome(exec, None, || "failed".to_string())
     }
 
     #[test]

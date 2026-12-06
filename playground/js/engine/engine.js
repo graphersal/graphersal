@@ -680,8 +680,10 @@ export class Engine {
 
   /**
    * One run of the saved query `name` with the named arguments `params` (the profile API's
-   * `query`; the dev server's `POST /api/query`): `{ok: true, results, mutated, changes}` or
-   * `{ok: false, error: {message, help?}, mutated, changes}`. Results are never cut.
+   * `query`; the dev server's `POST /api/v1/query`): the one answer envelope `{results,
+   * columns?, mutated, changes, counters, commit_seq}` (results in the typed value encoding,
+   * never cut). A failure rejects with an Error carrying `status` and `problem` (the RFC 9457
+   * problem document: `detail`, `help`, `code`; `queryAnswer`).
    */
   async runSavedQuery(name, params) { throw notImplemented('runSavedQuery'); }
 
@@ -893,6 +895,29 @@ export class Engine {
    * @returns {Promise<{restored:string|null, cancelled?:boolean}>}
    */
   async stop(runId) { throw notImplemented('stop'); }
+}
+
+/**
+ * Whether `body` is a problem document of the HTTP API (RFC 9457, `application/problem+json`):
+ * an object with a numeric `status` and `code` and a text `detail`.
+ */
+export function isProblemDocument(body) {
+  return !!body && typeof body === 'object' && !Array.isArray(body)
+    && typeof body.status === 'number' && typeof body.code === 'number' && typeof body.detail === 'string';
+}
+
+/**
+ * The answer of a query endpoint body (`POST /api/v1/query`, `/gql`, `/gremlin`; the
+ * WebAssembly engine's `runSavedQuery`, which answers the same body): the envelope as it is; a
+ * problem document is thrown as an Error whose message is its `detail` (and `help` on the next
+ * line), with `status` and `problem`, as the dev server's refusals reject.
+ */
+export function queryAnswer(body) {
+  if (!isProblemDocument(body)) return body;
+  const err = new Error(body.help ? `${body.detail}\n${body.help}` : body.detail);
+  err.status = body.status;
+  err.problem = body;
+  throw err;
 }
 
 /** Why the AI Chat is not available in the WebAssembly playground (decision 6 of the AI Chat). */

@@ -1217,7 +1217,7 @@ The server then answers only `GET /api/info` (with `apiMode: "allow-list"`), `GE
 and `POST /api/v1/query` for the saved queries the selection names (folders with their subfolders,
 names, excluded names: `graphersal_session::queries::SavedQuerySelection`), each run under the
 access policy (`graphersal::auth::AccessPolicy`: a write the policy does not allow is refused by
-the engine before the query runs, as an answer with `ok: false`). Every other `/api/` endpoint
+the engine before the query runs, answered `403` with the problem `permission_denied`). Every other `/api/` endpoint
 (the host's own extra routes too) and `/mcp` answer `403` "`<METHOD> <path>` is not offered by
 this server: it answers only GET /api/info, GET /api/v1/changes and POST /api/v1/query (allow-list
 mode)"; a saved query outside the selection, or one that does not exist, answers `403` "the
@@ -1240,9 +1240,9 @@ workspace (which reads the whole graph) is shown as an error.
 | `DELETE /api/ui/ai/conversations/<id>` | drops the conversation (history, pending call, running query) |
 | `GET /api/v1/graph` | `graphInfo()`; on a layer (`--layer`, `--layer-store`) it carries `layer: {base, base_ref: {graph_id, commit_seq, committed_at (RFC 3339 UTC)} \| null, added: {vertices, edges}, modified: {..}, removed: {..}, own_bytes, shared_bytes}` (counts from the layer's own bookkeeping, no diff walk), absent on any other graph |
 | `POST /api/ui/execute` `{script, options}` (UI endpoint: the playground's run call) | `execute(script, options)` |
-| `POST /api/v1/query` `{name, params?, runId?}` | `runSavedQuery(name, params)`, the profile API's `query`: one run of the saved query `name` with the named arguments `params` (the caller passes every parameter; the server binds none), without the display: `{ok: true, results, mutated, changes}` (every result, never cut) or `{ok: false, error: {message, help?}, mutated, changes}` (an unknown query, a parameter its schema refuses, a denied write; status 200). A malformed call is a 400 |
-| `POST /api/v1/gql` `{query, params?, options?, runId?}` | for GQL users: one run of the GQL query `query` with the parameter values `params` (an object, `$name` reads the entry `name`; typed from JSON like a GQL tab's Parameters field: an integer stays an integer, an object a map), no Rhai string around it. ONE unit like `POST /api/v1/execute` (a write commits on success, a failure rolls everything back), answered like `POST /api/v1/query`: `{ok: true, results, mutated, changes}` (one JSON object per row, every row, never cut) or `{ok: false, error: {message, help?}, mutated, changes}` (a syntax error, a missing parameter, a denied write, a write while the server is read-only; status 200); `options` are those of `POST /api/v1/execute`, where `{"profile": true}` (with `profile_types`, `spelling`) adds `profile`, the traversal metrics. A malformed call is a 400; refused in allow-list mode (403); a run of kind `gql` in the run administration. Example: `curl -s -X POST localhost:8080/api/v1/gql -H 'Content-Type: application/json' -d '{"query": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name", "params": {"min": 30}}'` answers `{"ok":true,"results":[{"name":"josh"},{"name":"peter"}],"mutated":false,"changes":{...}}` |
-| `POST /api/v1/gremlin` `{query, params?, options?, runId?}` | for Gremlin clients: one run of the Gremlin text `query` (a script, as `POST /api/v1/execute` takes it) with the parameter values `params` (an object: each entry is a script variable of its name, all of them the map `params`; typed from JSON like the parameters of `POST /api/v1/gql`), never spliced into the text; the text is parsed once per server thread, so send a fixed text and vary `params` ([Gremlin with parameters](#gremlin-with-parameters)). ONE unit like `POST /api/v1/execute`, answered like `POST /api/v1/gql`: `{ok: true, results, mutated, changes}` or `{ok: false, error: {message, help?, position?}, mutated, changes}` (status 200); `options.profile` adds `profile` for a text whose value is a traversal. A malformed call is a 400; refused in allow-list mode (403); a run of kind `query` in the run administration, its text without the parameters |
+| `POST /api/v1/query` `{name, params?, options?, run_id?}` | `runSavedQuery(name, params)`, the profile API's `query`: one run of the saved query `name` with the named arguments `params` (the caller passes every parameter; the server binds none), without the display, answered with the [one query envelope](#the-query-endpoints-one-request-one-answer): `200` `{results, columns?, mutated, changes, counters, commit_seq, run_id?, profile?}` (every result, never cut; `columns` for a query written in GQL) or the problem document of the failure with its status (an unknown query `404`, a parameter its schema refuses `400`, a denied write `403`) |
+| `POST /api/v1/gql` `{query, params?, options?, run_id?}` | for GQL users: one run of the GQL query `query` with the parameter values `params` (an object, `$name` reads the entry `name`; in the [typed value encoding](#the-query-endpoints-one-request-one-answer): an integer stays an integer, an object a map), no Rhai string around it. ONE unit like `POST /api/ui/execute` (a write commits on success, a failure rolls everything back), answered with the one query envelope: `200` `{results, columns, mutated, changes, counters, commit_seq, run_id?, profile?}` (one JSON object per row, every row, never cut; `columns` the `RETURN` names in order, `[]` for a write without `RETURN`) or the failure's problem document (a syntax error `400`, a missing parameter `400`, a denied write `403`, a write while the server is read-only `409`, a failing expression `422`). Refused in allow-list mode (403); a run of kind `gql` in the run administration. Example: `curl -s -X POST localhost:8080/api/v1/gql -H 'Content-Type: application/json' -d '{"query": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name", "params": {"min": 30}}'` answers `{"results":[{"name":"josh"},{"name":"peter"}],"columns":["name"],"mutated":false,"changes":{...},"counters":{...},"commit_seq":null}` |
+| `POST /api/v1/gremlin` `{query, params?, options?, run_id?}` | for Gremlin clients: one run of the Gremlin text `query` (a script, as `POST /api/ui/execute` takes it) with the parameter values `params` (an object: each entry is a script variable of its name, all of them the map `params`; typed like the parameters of `POST /api/v1/gql`), never spliced into the text; the text is parsed once per server thread, so send a fixed text and vary `params` ([Gremlin with parameters](#gremlin-with-parameters)). ONE unit like `POST /api/ui/execute`, answered with the one query envelope (no `columns`) or the failure's problem document (a script error carries `details.position`); `options.profile` adds `profile` for a text whose value is a traversal. Refused in allow-list mode (403); a run of kind `query` in the run administration, its text without the parameters |
 | `POST /api/v1/cancel` | `stop(runId)`: cancels the client's run `runId` (body `{"runId": 7}`, the integer given to `POST /api/v1/execute`; a string is `1041`), or without a body every run of the client; the `X-Graphersal-Client` header is required here (`400`/`1041` without it) (queries, layout slices); never another client's, and under a host that attaches identities never another identity's with the same page id: `{cancelled}` |
 | `GET /api/v1/admin/runs` | with `--admin-runs` (EXPERIMENTAL; [Run administration](#run-administration)): every client's queued and running runs `{runs: [{id, client, alias, kind, state, cancelled, startedAtMs, durationMs, text, identity, mount}], textHeadChars}`; the header `X-Graphersal-Admin-Token` with `--admin-runs-token`; `404` without the flag |
 | `POST /api/v1/admin/runs/cancel` `{id}` | with `--admin-runs`: cancels the run `id` whatever its client: `{cancelled}` |
@@ -1316,6 +1316,61 @@ catalog (a saved query or a compression rule defined, replaced or dropped, a pro
 created or dropped) is a commit like any other: the change feed records it, and on a Store it is journaled. A `recompress` changes no data
 and commits nothing. Any other path is a static file of the UI (`--ui-dir` first, then the embedded copy).
 
+### The query endpoints: one request, one answer
+
+`POST /api/v1/gql`, `POST /api/v1/gremlin` and `POST /api/v1/query` (and the WebAssembly
+engine's `runSavedQuery`, which answers the same body) take one request and give one answer.
+
+**Request.** `{query, params?, options?, run_id?}` (`/gql`, `/gremlin`) or `{name, params?,
+options?, run_id?}` (`/query`). Every key is snake_case. `params` is an object of values in the
+typed value encoding (plain JSON values, `{"@type": "g:UUID", "@value": ".."}`, `gx:LocalDate`,
+`g:Int64` beyond 2^53, ...; an integer literal beyond the int64 range is `400`, never a float).
+`run_id` is the client's integer id of the run (0 to 2^53-1, [run identity](#run-identity-and-disconnects)).
+An **unknown key**, at the top or in `options`, is `400` with code `0004` (`unknown_field`) and
+`details.field` naming it (`runId`, `options.max_rows`): a field a later version adds is never
+silently ignored. `options` (every key optional):
+
+| Option | Meaning |
+|---|---|
+| `profile` | `true`: the answer carries `profile`, the traversal metrics (on a failure the partial metrics, as an extension of the problem) |
+| `profile_types` | extra metric sections, e.g. `["memory"]` (with `profile`) |
+| `spelling` | `"snake"` (default) or `"camel"`: step names in the profile and the error texts |
+| `limit` | the most results the answer may hold: a run that answers more fails with `422` `result_too_large` (`6005`, `details: {limit, count}`) instead of sending them, and a write is rolled back |
+| `timeout_ms` | the run's time budget (at least `1`): its traversals' `evaluationTimeout` and the budget of the script code between them become the smaller of this and the server's presets (`--timeout`, `evaluationTimeout`); a request never raises a preset. Past it the run fails with `422` `timeout` (`6002`) and is rolled back |
+
+The display options of `POST /api/ui/execute` (`max_rows`, `max_items`, `no_limit`, `offset`,
+`subgraph_*`) have no place here: the results are never cut.
+
+**Answer.** `200` with
+
+```json
+{"results": [..], "columns": ["name"], "mutated": false,
+ "changes": {"data": false, "schema": false, "definitions": false},
+ "counters": {"vertices_created": 0, "vertices_deleted": 0, "edges_created": 0,
+              "edges_deleted": 0, "properties_set": 0, "labels_changed": 0},
+ "commit_seq": null, "run_id": 7, "profile": {..}}
+```
+
+`results` in the typed value encoding; `columns` only for a GQL query (the `RETURN` names, known
+before it runs, so an empty result keeps them; a GQL saved query that writes answers without
+them for now); `mutated` whether the run committed; `changes` what it changed (data, schema,
+catalog: what a client's caches must reload); `counters` the committed unit's mutation counts
+(zero for a read, `null` when not known); `commit_seq` the commit sequence number after a
+committed write (`null` otherwise); `run_id` the request's, when it named one; `profile` with
+`options.profile`. There is no `ok`: the status says it.
+
+**Failure.** The HTTP status of the error's code and its RFC 9457 problem document
+(`application/problem+json`, [HTTP API Errors](../http/errors.md)): validation `400` (a syntax
+error `1001`, a missing parameter `1005`), an unknown saved query `404` (`1010`), a denied write
+`403` (`2004`), a failing query `422` (a type error `3001`, an arithmetic error `3007`, a script
+error `3010`), a cancelled run `409` (`6001`), a timeout or a limit `422` (`6002`, `6004`,
+`6005`), a read-only server `409` (`7003`). `instance` names the run
+(`<mount>/api/v1/runs/<client>/<run_id>`) when the request sent `X-Graphersal-Client` and a
+`run_id`; `details` holds the failing step (`step_id`, `step_path`) or the script position
+(`position: {line, column}`); `profile` the partial metrics when asked for. A failed run kept
+nothing (its unit was rolled back); in the rare case it did (a host running without whole-run
+units) the problem says so with `mutated`, `changes` and `commit_seq`.
+
 ### Gremlin with parameters
 
 `POST /api/v1/gremlin` is the endpoint for a client that sends Gremlin: a fixed text and its values,
@@ -1327,16 +1382,16 @@ form of up to 256 texts of up to 16 KiB). Against `graphersal --server` (the `mo
 ```bash
 curl -s -X POST localhost:8080/api/v1/gremlin -H 'Content-Type: application/json' \
   -d '{"query": "g.V().has(\"person\", \"name\", who).values(\"age\")", "params": {"who": "marko"}}'
-# {"ok":true,"results":[29],"mutated":false,"changes":{"data":false,"schema":false,"definitions":false}}
+# {"results":[29],"mutated":false,"changes":{"data":false,"schema":false,"definitions":false},"counters":{...},"commit_seq":null}
 
 curl -s -X POST localhost:8080/api/v1/gremlin -H 'Content-Type: application/json' \
   -d '{"query": "[who, g.V().has(\"name\", who).count().next()]", "params": {"who": "\"); g.V().drop(); //"}}'
-# {"ok":true,"results":["\"); g.V().drop(); //",0],"mutated":false,...}: the value stayed data
+# {"results":["\"); g.V().drop(); //",0],"mutated":false,...}: the value stayed data
 ```
 
 - **Names**: a parameter name is an identifier (ASCII letters, digits and `_`, not starting with a
-  digit) and no global of the DSL (`g`, `__`, `P`, `T`, `params`, ...); anything else fails the run
-  with an answer `ok: false`.
+  digit) and no global of the DSL (`g`, `__`, `P`, `T`, `params`, ...); anything else is refused
+  with `400` (`1004`).
 - **Types** as for `POST /api/v1/gql`: an integer stays an integer (`type_of(x)` is `i64`), a number
   with a fraction is a float, a string stays a string even when it looks like a date or a UUID, an
   array is a list, an object a map. The script limits of the server (`--max-string-size`,
@@ -1350,11 +1405,11 @@ curl -s -X POST localhost:8080/api/v1/gremlin -H 'Content-Type: application/json
   `POST /api/ui/execute`; `changes` says what was written.
 - **Access** as for `POST /api/v1/gql`: the playground's authorizer, the reading one on a request
   the host marked read-only, not offered in allow-list mode; `POST /api/v1/cancel` with the
-  request's `runId` stops it.
+  request's `run_id` (as `runId`, the cancel body's key) stops it.
 
 ## Run identity and disconnects
 
-`X-Graphersal-Client` is optional (1 to 64 characters of letters, digits, `-` and `_`; anything else is `400`). A request without it (curl) is anonymous: its runs cannot be cancelled by id, and nothing else is lost. A library sends one UUID-like header per instance and an increasing integer `runId` (0 to 2^53-1; a string is `400`/`1041`) per client; the answer of a run echoes it as `run_id`. A second in-flight run of the same client with the same `runId` is `409` (`7009`). `POST /api/v1/cancel` needs the header; without a `runId` it cancels every run of that client.
+`X-Graphersal-Client` is optional (1 to 64 characters of letters, digits, `-` and `_`; anything else is `400`). A request without it (curl) is anonymous: its runs cannot be cancelled by id, and nothing else is lost. A library sends one UUID-like header per instance and an increasing integer run id (0 to 2^53-1; a string is `400`/`1041`) per client: `run_id` in the body of the query endpoints, `runId` in those of `POST /api/ui/execute` and `POST /api/v1/cancel`; the answer of a run echoes it as `run_id`, and a failed run's problem names it in `instance`. A second in-flight run of the same client with the same `runId` is `409` (`7009`). `POST /api/v1/cancel` needs the header; without a `runId` it cancels every run of that client.
 
 A host that sees its client leave (graphersal-server on hyper) sets a `graphersal_serve::Disconnect` on the request (`Request::with_disconnect`) and fires `Disconnect::signal`: every run of that request, queued or running, is cancelled and rolls back (`6001`). The dev server (tiny_http) cannot see a disconnect and does not use it.
 

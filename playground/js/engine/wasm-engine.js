@@ -18,7 +18,7 @@
 // lost on page reload, and on Stop (the new worker starts a new store from the restore point).
 
 import { catalogTotal } from '../compression.js';
-import { Engine, AI_CHAT_UNAVAILABLE } from './engine.js';
+import { Engine, AI_CHAT_UNAVAILABLE, queryAnswer } from './engine.js';
 
 /**
  * The graph file format of a file name: `'graphson'` for `.json`, `.jsonl` and `.graphson`,
@@ -447,7 +447,8 @@ export class WasmEngine extends Engine {
   }
 
   async runSavedQuery(name, params) {
-    const res = await this.call('runSavedQuery', name, plain(params || {}));
+    // The body of the dev server's `POST /api/v1/query`: a problem document rejects as there.
+    const res = queryAnswer(await this.call('runSavedQuery', name, plain(params || {})));
     // A committed change moves the graph's counts: keep the cached GraphInfo current.
     if (res && res.mutated) this.graph = await this.call('info');
     return res;
