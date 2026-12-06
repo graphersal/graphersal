@@ -1482,6 +1482,19 @@ fn cancel_run_id(request: &mut Request) -> Result<Option<u64>, HttpError> {
     if !body.is_object() {
         return Err(HttpError::bad_request("the body must be a JSON object"));
     }
+    // Unknown keys are refused: an old client's `runId` must not turn into "cancel every run".
+    if let Some(unknown) = body
+        .as_object()
+        .and_then(|map| map.keys().find(|key| key.as_str() != "run_id"))
+    {
+        return Err(crate::Problem::new(
+            codes::UNKNOWN_FIELD,
+            format!("unknown field \"{unknown}\": the body takes only run_id"),
+        )
+        .with_help("Every key of the HTTP API is snake_case: send {\"run_id\": 7}.")
+        .with_detail_field("field", Value::String(unknown.clone()))
+        .into());
+    }
     run_id_of(&body)
 }
 

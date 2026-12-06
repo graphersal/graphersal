@@ -49,13 +49,13 @@ fn an_empty_result_keeps_its_column_names() {
 
 #[test]
 fn aliases_and_return_order_are_kept() {
-    let mut exec = gql("MATCH (p:person) RETURN p.age AS b, p.name AS a, p.name");
+    let exec = gql("MATCH (p:person) RETURN p.age AS b, p.name AS a, p.name");
     assert_eq!(names(&exec), strings(&["b", "a", "p.name"]));
 }
 
 #[test]
 fn an_aggregate_column_has_the_engines_own_name() {
-    let mut exec = gql("MATCH (p:person) RETURN p.name AS who, count(*)");
+    let exec = gql("MATCH (p:person) RETURN p.name AS who, count(*)");
     assert_eq!(names(&exec), strings(&["who", "count(*)"]));
 }
 
@@ -76,7 +76,7 @@ fn a_union_has_the_columns_of_its_first_operand() {
 #[test]
 fn a_gql_saved_query_has_its_columns() {
     let h = host();
-    eval_value(
+    let _ = eval_value(
         h.graph.clone(),
         r#"g.define_query(#{name: "ages", language: "gql", params: #{min: "integer"},
             body: "MATCH (p:person) WHERE p.age > $min RETURN p.name AS who, p.age AS years"})"#,

@@ -1172,3 +1172,41 @@ fn the_change_feed_names_no_client_for_an_anonymous_change() {
     assert!(recent[0]["commit_seq"].is_u64(), "{feed}");
     assert!(feed.get("commitSeq").is_none() && feed.get("readOnly").is_none());
 }
+
+#[test]
+fn cancel_refuses_an_unknown_body_key_and_cancels_nothing() {
+    const ENDLESS: &str = "g.inject(1).repeat(__.identity()).times(100000000).count().next()";
+    let runs = Arc::new(Runs::default());
+    let context = context_with(runs.clone(), None);
+    let body = json!({ "script": ENDLESS, "run_id": 1 }).to_string();
+    let running = {
+        let context = context.clone();
+        std::thread::spawn(move || {
+            handle(
+                &context,
+                json_request("/api/ui/execute", body.as_bytes())
+                    .with_header("X-Graphersal-Client", "tab-a"),
+            )
+        })
+    };
+    wait_for_runs(&runs, 1);
+    // An old client's camelCase key is a 400 (0004), never "cancel every run of the client".
+    let old = handle(
+        &context,
+        json_request("/api/v1/cancel", br#"{"runId": 1}"#)
+            .with_header("X-Graphersal-Client", "tab-a"),
+    );
+    assert_eq!(old.status(), 400);
+    let problem = body_json(&old);
+    assert_eq!(problem["code"], 4, "{problem}");
+    assert_eq!(problem["details"]["field"], "runId", "{problem}");
+    assert_eq!(runs.list().unwrap().len(), 1, "the run is still there");
+    // Now stop it properly.
+    let own = handle(
+        &context,
+        json_request("/api/v1/cancel", br#"{"run_id": 1}"#)
+            .with_header("X-Graphersal-Client", "tab-a"),
+    );
+    assert_eq!(body_json(&own)["cancelled"], true);
+    running.join().unwrap();
+}
