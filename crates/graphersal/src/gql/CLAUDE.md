@@ -249,3 +249,5 @@ Files appear as their stage lands; this table is the target layout.
   two or more hops (triangles: only with self-loops).
 - **Merge points:** the lowering places its own `lazy_barrier()` between hops; never change
   `LazyBarrierRule` or another global rule for GQL (it would move existing Gremlin plans).
+
+Result columns (API v1 fix D1): `Lowered::result_columns` holds the `RETURN` names of the query's last block (`bound.body.last().first.columns`, aliases applied, empty for a write or `FINISH`; shared by templates); `emit` hands them to `GraphTraversalSource::gql_columns`, dropped by `push_step` / `adopt_lowered` like `workload_key`; `ast_convert_to_gts` keeps them only for a traversal that is `gql()` and nothing after it; `run_terminal` copies them to `ExecutedItems::columns`, read as `ScriptExecution::columns() -> Option<&[CompactString]>` (`None` for Gremlin/Rhai). Tests `tests/all/gql_columns_tests.rs`.

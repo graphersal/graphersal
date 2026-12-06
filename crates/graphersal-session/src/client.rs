@@ -256,6 +256,9 @@ enum Outcome {
     Ok {
         body: String,
         profile: Option<String>,
+        /// The `RETURN` column names of a GQL query ([`ScriptExecution::columns`]); `None` for
+        /// any other run. Not in the answer text yet (stage D adds `columns` to it).
+        columns: Option<Vec<String>>,
     },
     /// The error object's JSON text and the (partial) profile's.
     Failed {
@@ -272,6 +275,18 @@ impl Outcome {
         }
     }
 
+    /// The `RETURN` column names of a GQL query's outcome, `None` for any other run or a failure.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "read by stage D's answer envelope")
+    )]
+    fn columns(&self) -> Option<&[String]> {
+        match self {
+            Outcome::Ok { columns, .. } => columns.as_deref(),
+            Outcome::Failed { .. } => None,
+        }
+    }
+
     fn failed_with(diagnostic: &str, code: ErrorCode) -> Self {
         Self::failed(&error_of_diagnostic(diagnostic, code))
     }
@@ -281,7 +296,7 @@ impl Outcome {
 /// one (`options.profile`).
 fn answer_text(out: Outcome, mutated: bool, changes: Changes, profile: bool) -> String {
     let (mut text, profile_json) = match out {
-        Outcome::Ok { body, profile } => (body, profile),
+        Outcome::Ok { body, profile, .. } => (body, profile),
         Outcome::Failed { error, profile } => {
             let mut text = String::with_capacity(error.len() + 96);
             text.push_str("{\"ok\":false,\"error\":");
@@ -588,6 +603,7 @@ impl Session {
                 Ok(()) => Outcome::Ok {
                     body,
                     profile: None,
+                    columns: None,
                 },
                 Err(err) => Outcome::failed_with(&format_diagnostic(&err), err.code()),
             },
@@ -628,6 +644,7 @@ impl Session {
             return Outcome::Ok {
                 body,
                 profile: None,
+                columns: None,
             };
         }
         let mut execution: Value = match serde_json::from_str(classified.execution()) {
@@ -650,7 +667,11 @@ impl Session {
             };
             let mut body = String::from("{\"ok\":true,\"results\":");
             body.push_str(&results.to_string());
-            Outcome::Ok { body, profile }
+            Outcome::Ok {
+                body,
+                profile,
+                columns: None,
+            }
         } else {
             let error = match execution.get("error") {
                 Some(error) if error.is_object() => error.to_string(),
@@ -677,8 +698,15 @@ fn execution_outcome(mut exec: ScriptExecution, failed: impl FnOnce() -> String)
         return Outcome::Failed { error, profile };
     }
     let mut body = String::from("{\"ok\":true,\"results\":");
+    let columns = exec
+        .columns()
+        .map(|columns| columns.iter().map(|c| c.to_string()).collect());
     match exec.write_results_json_with(&mut body, ValueEncoding::Typed) {
-        Ok(()) => Outcome::Ok { body, profile },
+        Ok(()) => Outcome::Ok {
+            body,
+            profile,
+            columns,
+        },
         // The values the execution reported cannot be written: the run's answer is that error,
         // never an empty result list.
         Err(err) => Outcome::failed_with(&err.to_string(), err.code()),
@@ -760,5 +788,33 @@ pub(crate) fn untyped(value: Value) -> Value {
             Value::Object(map.into_iter().map(|(k, v)| (k, untyped(v))).collect())
         }
         other => other,
+    }
+}
+
+#[cfg(test)]
+mod columns_tests {
+    use super::*;
+    use graphersal::GraphSource;
+    use graphersal::auth::AllowAll;
+    use graphersal::script::engine_with_options;
+
+    fn outcome(query: &str) -> Outcome {
+        let graph = Arc::new(GraphSource::tinkerpop_modern());
+        let engine = engine_with_options(&Default::default(), Arc::new(AllowAll), &[]);
+        let mut g = ScriptGraphTraversalSource::host_source(graph, &[], Arc::new(AllowAll), false);
+        let exec = g
+            .gql_from_host(&engine, query, vec![])
+            .expect("a GQL call")
+            .execute();
+        execution_outcome(exec, || "failed".to_string())
+    }
+
+    #[test]
+    fn the_outcome_of_a_gql_query_carries_its_return_columns() {
+        let out = outcome("MATCH (p:person) WHERE p.age > 1000 RETURN p.name AS who, p.age");
+        assert_eq!(
+            out.columns().map(<[String]>::to_vec),
+            Some(vec!["who".to_string(), "p.age".to_string()])
+        );
     }
 }

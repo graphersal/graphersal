@@ -106,6 +106,7 @@ mod gql_aggregate_tests;
 mod gql_cache_tests;
 mod gql_call_tests;
 mod gql_chain_tests;
+mod gql_columns_tests;
 mod gql_compat_forms_tests;
 mod gql_composite_tests;
 mod gql_count_pushdown_tests;

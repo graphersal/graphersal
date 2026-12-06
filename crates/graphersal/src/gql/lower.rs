@@ -347,7 +347,9 @@ impl<'g, S: GraphStorage + 'g> GraphTraversalSource<'g, S> {
         })();
         match lowered {
             Ok((lowered, key)) => {
+                let columns = Arc::clone(&lowered.result_columns);
                 let mut source = lowered.emit(self);
+                source.gql_columns = Some(columns);
                 // The plan is the template's: its query-statistics key is kept with it.
                 source.workload_key = key;
                 source
@@ -887,6 +889,9 @@ struct Lowered<S: GraphStorage> {
     /// The optimizer's general `lazy_barrier` rule may still place its pass-through
     /// `lazy_barrier()` between adjacent vertex steps, as in a Gremlin write.
     writes: bool,
+    /// The names of the `RETURN` columns of the query's last block, in order (empty for a query
+    /// that ends in a write or `FINISH`).
+    result_columns: Arc<[CompactString]>,
 }
 
 /// How a path variable is read (`Binding::Path`, plan mechanism 6).
@@ -2821,6 +2826,14 @@ impl<'q> Lowering<'q> {
             paths: paths.into(),
             created_paths: created_paths.into(),
             writes: bound.writes(),
+            result_columns: bound
+                .body
+                .last()
+                .first
+                .columns
+                .iter()
+                .map(|c| CompactString::new(&c.name))
+                .collect(),
         })
     }
 

@@ -111,6 +111,8 @@ pub struct ScriptExecution {
     options: HashMap<CompactString, ElementProperty>,
     /// Who a graph value among the results belongs to (the host or the script).
     origin: super::access::GraphOrigin,
+    /// The `RETURN` column names of a GQL query ([`Self::columns`]).
+    columns: Option<std::sync::Arc<[CompactString]>>,
 }
 
 impl ScriptExecution {
@@ -129,7 +131,24 @@ impl ScriptExecution {
             changes: crate::graph::UnitChanges::NONE,
             options,
             origin,
+            columns: None,
         }
+    }
+
+    /// Records the `RETURN` columns of the GQL query that ran.
+    pub(crate) fn with_columns(mut self, columns: Option<std::sync::Arc<[CompactString]>>) -> Self {
+        self.columns = columns;
+        self
+    }
+
+    /// The column names of a GQL query's `RETURN`, in order, aliases applied (the alias, else
+    /// the expression as written): known before the query runs, so an empty result keeps them
+    /// and a failed run does too once the query was lowered. `Some(&[])` for a GQL write
+    /// without `RETURN`; `None` for an execution that is not a plain GQL query (Gremlin, Rhai,
+    /// a GQL traversal continued with further steps, or a query that failed before it was
+    /// lowered).
+    pub fn columns(&self) -> Option<&[CompactString]> {
+        self.columns.as_deref()
     }
 
     /// Records whether and what the run changed (see [`crate::Execution::mutated`] and
