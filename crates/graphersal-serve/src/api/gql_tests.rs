@@ -93,6 +93,12 @@ fn unchanged() -> Value {
     json!({"data": false, "schema": false, "definitions": false})
 }
 
+/// The `counters` of an answer that committed nothing.
+fn zero_counters() -> Value {
+    json!({"vertices_created": 0, "vertices_deleted": 0, "edges_created": 0,
+           "edges_deleted": 0, "properties_set": 0, "labels_changed": 0})
+}
+
 #[test]
 fn a_read_with_parameters_answers_every_row_as_json() {
     let context = context();
@@ -110,6 +116,8 @@ fn a_read_with_parameters_answers_every_row_as_json() {
             "results": [{"name": "josh"}, {"name": "peter"}],
             "mutated": false,
             "changes": unchanged(),
+            "counters": zero_counters(),
+            "commit_seq": null,
         })
     );
     // Without parameters (absent or null) and with a string parameter.

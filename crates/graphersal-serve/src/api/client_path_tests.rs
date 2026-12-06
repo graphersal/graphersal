@@ -96,6 +96,18 @@ fn unchanged() -> Value {
     json!({"data": false, "schema": false, "definitions": false})
 }
 
+/// The `counters` of an answer that committed nothing.
+fn zero_counters() -> Value {
+    json!({"vertices_created": 0, "vertices_deleted": 0, "edges_created": 0,
+           "edges_deleted": 0, "properties_set": 0, "labels_changed": 0})
+}
+
+/// The `counters` of an answer that created one vertex.
+fn one_vertex_created() -> Value {
+    json!({"vertices_created": 1, "vertices_deleted": 0, "edges_created": 0,
+           "edges_deleted": 0, "properties_set": 0, "labels_changed": 0})
+}
+
 #[test]
 fn every_json_parameter_type_comes_back_as_it_was_sent() {
     let context = builder().build();
@@ -230,17 +242,19 @@ fn a_saved_gql_query_takes_its_arguments_by_name_and_writes() {
         "/api/v1/query",
         &json!({"name": "add", "params": {"name": "Rome"}}),
     ));
+    assert!(added["commit_seq"].is_u64(), "{added}");
     assert_eq!(
         added,
         json!({"ok": true, "results": [{"name": "Rome"}], "mutated": true,
-               "changes": {"data": true, "schema": false, "definitions": false}})
+               "changes": {"data": true, "schema": false, "definitions": false},
+               "counters": one_vertex_created(), "commit_seq": added["commit_seq"]})
     );
     // A query in Rhai still answers in the same shape.
     let names = answer(&post(&context, "/api/v1/query", &json!({"name": "names"})));
     assert_eq!(
         names,
         json!({"ok": true, "results": ["josh", "marko", "peter", "vadas"], "mutated": false,
-               "changes": unchanged()})
+               "changes": unchanged(), "counters": zero_counters(), "commit_seq": null})
     );
 }
 

@@ -37,7 +37,8 @@ fn via_call_text(
 
 /// `value` without what may differ between the paths and runs: the call text's `position` of
 /// an error, the timings of a profile (a body returning `profile()`).
-fn normalized(mut value: Value) -> Value {
+/// The answer's `counters` and `commit_seq` are checked and taken out (`without_commit_fields`).
+fn normalized(value: Value) -> Value {
     fn strip(value: &mut Value) {
         match value {
             Value::Object(map) => {
@@ -50,6 +51,7 @@ fn normalized(mut value: Value) -> Value {
             _ => {}
         }
     }
+    let mut value = super::without_commit_fields(value);
     if let Some(error) = value.get_mut("error").and_then(Value::as_object_mut) {
         error.remove("position");
     }

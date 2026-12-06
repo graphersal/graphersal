@@ -11,8 +11,8 @@ use web_time::Instant;
 use crate::error::GraphError;
 use crate::graph::workload::{SeriesKey, SeriesKind, WorkloadLevel, WorkloadStats};
 use crate::graph::{
-    ChangeSet, CommitMetadata, GraphStorage, RollbackReason, StorageIdentity, TraversalGraph,
-    UnitChanges, UnitMark,
+    ChangeSet, CommitMetadata, GraphStorage, MutationCounts, RollbackReason, StorageIdentity,
+    TraversalGraph, UnitChanges, UnitMark,
 };
 
 /// A shareable, lock-protected graph: a [`GraphStorage`] `S` behind a read-write lock.
@@ -1536,6 +1536,29 @@ impl<S: GraphStorage> Graph<S> {
             Some(stored) => guard.unit_changes(stored)?,
             None => UnitChanges::NONE,
         })
+    }
+
+    /// How many data mutations the open unit `mark` (a level the current thread holds) holds
+    /// that are still in effect ([`GraphStorage::unit_mutation_counts`]; `None`: the storage
+    /// does not count; a level that has not written: [`MutationCounts::NONE`]). Asked right
+    /// before [`Self::commit_unit`], it gives a write answer its counters. Fails like
+    /// [`Self::unit_changes`].
+    pub fn unit_mutation_counts(
+        &self,
+        mark: UnitMark,
+    ) -> Result<Option<MutationCounts>, GraphError> {
+        if !self.holds_unit() {
+            return Err(GraphError::UnitNotHeld {
+                operation: "count what a unit changed",
+            });
+        }
+        let guard = self.read_checked()?;
+        let level = usize::try_from(mark.raw()).unwrap_or(usize::MAX);
+        let stored = self.unit.state.lock().marks.get(level).copied();
+        match stored {
+            Some(stored) => guard.unit_mutation_counts(stored),
+            None => Ok(Some(MutationCounts::NONE)),
+        }
     }
 
     /// The raw lock, for the held-unit protocol.

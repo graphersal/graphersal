@@ -14,7 +14,7 @@
 //! [`Session::execute_with_cancel`]: the same whole-run
 //! unit, commit and rollback, cancellation, workload channel and automatic checkpoint. A saved
 //! query's definition is read once, by the call itself. The answer `{ok, results | error,
-//! mutated, changes}` (plus `profile` when asked) is written as JSON text once: the rows of a
+//! mutated, changes, counters, commit_seq}` (plus `profile` when asked) is written as JSON text once: the rows of a
 //! returned traversal straight from the execution's values (the engine's value codec), a value a
 //! Rhai body computed straight from the script value
 //! ([`graphersal::script::write_script_results_json_with`]), with no display, no graph info, no
@@ -36,7 +36,7 @@ use graphersal::script::{
     RenderedText, ScriptExecution, ScriptGraphTraversalSource, TypedValue, ValueEncoding,
     render_scope_options, schema_of_value, write_script_results_json_with,
 };
-use graphersal::storage::AnyGraph;
+use graphersal::storage::{AnyGraph, MutationCounts};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -250,6 +250,42 @@ impl Changes {
     }
 }
 
+/// `{"vertices_created": .., ...}` of an answer: the committed unit's mutation counts
+/// ([`MutationCounts`]), `null` when they are not known (the storage does not count, a failed
+/// run, a run without a whole-run unit that changed the graph).
+fn write_counters(counters: Option<MutationCounts>, out: &mut String) {
+    use std::fmt::Write as _;
+    let Some(c) = counters else {
+        out.push_str("null");
+        return;
+    };
+    // Writing into a `String` cannot fail.
+    let _ = write!(
+        out,
+        "{{\"vertices_created\":{},\"vertices_deleted\":{},\"edges_created\":{},\
+         \"edges_deleted\":{},\"properties_set\":{},\"labels_changed\":{}}}",
+        c.vertices_created,
+        c.vertices_deleted,
+        c.edges_created,
+        c.edges_deleted,
+        c.properties_set,
+        c.labels_changed
+    );
+}
+
+/// What the run committed, for the answer's envelope: `mutated`, `changes`, `counters`,
+/// `commit_seq`.
+#[derive(Default, Clone, Copy)]
+struct Committed {
+    /// The commit position moved (`mutated`).
+    mutated: bool,
+    changes: Changes,
+    /// `None`: not known (`null`).
+    counters: Option<MutationCounts>,
+    /// The commit sequence number after a committed write; `None` otherwise (`null`).
+    commit_seq: Option<u64>,
+}
+
 /// What the call answered before the run closed its unit.
 enum Outcome {
     /// `body` holds `{"ok":true,"results":[..]` (the rows written once); the profile's JSON.
@@ -294,7 +330,7 @@ impl Outcome {
 
 /// The answer text: the envelope around the outcome. `profile`: whether the answer carries
 /// one (`options.profile`).
-fn answer_text(out: Outcome, mutated: bool, changes: Changes, profile: bool) -> String {
+fn answer_text(out: Outcome, committed: Committed, profile: bool) -> String {
     let (mut text, profile_json) = match out {
         Outcome::Ok { body, profile, .. } => (body, profile),
         Outcome::Failed { error, profile } => {
@@ -305,9 +341,16 @@ fn answer_text(out: Outcome, mutated: bool, changes: Changes, profile: bool) -> 
         }
     };
     text.push_str(",\"mutated\":");
-    text.push_str(if mutated { "true" } else { "false" });
+    text.push_str(if committed.mutated { "true" } else { "false" });
     text.push_str(",\"changes\":");
-    changes.write(&mut text);
+    committed.changes.write(&mut text);
+    text.push_str(",\"counters\":");
+    write_counters(committed.counters, &mut text);
+    text.push_str(",\"commit_seq\":");
+    match committed.commit_seq {
+        Some(seq) => text.push_str(&seq.to_string()),
+        None => text.push_str("null"),
+    }
     if profile {
         text.push_str(",\"profile\":");
         text.push_str(profile_json.as_deref().unwrap_or("null"));
@@ -318,7 +361,7 @@ fn answer_text(out: Outcome, mutated: bool, changes: Changes, profile: bool) -> 
 
 impl Session {
     /// One run of `call` on the client path (module docs), stopped by `cancel`, answered as
-    /// the JSON text of `{ok, results | error, mutated, changes}` (plus `profile` with
+    /// the JSON text of `{ok, results | error, mutated, changes, counters, commit_seq}` (plus `profile` with
     /// `options.profile`); `failed` names a failure the engine answers no error object for.
     pub(crate) fn run_client(
         &mut self,
@@ -334,8 +377,7 @@ impl Session {
             // Not reached: only a reader hands a call back.
             None => answer_text(
                 Outcome::failed_with("the call was not run", ErrorCode::INTERNAL_ERROR),
-                false,
-                Changes::default(),
+                Committed::default(),
                 profile,
             ),
         }
@@ -360,8 +402,7 @@ impl Session {
         if cancel.is_cancelled() {
             return Some(answer_text(
                 Outcome::failed_with(CANCELLED_DIAGNOSTIC, ErrorCode::CANCELLED),
-                false,
-                Changes::default(),
+                Committed::default(),
                 options.profile,
             ));
         }
@@ -425,8 +466,7 @@ impl Session {
             let diagnostic = format_diagnostic(&TraverserError::from(err));
             Some(answer_text(
                 Outcome::failed_with(&diagnostic, code),
-                false,
-                Changes::default(),
+                Committed::default(),
                 options.profile,
             ))
         };
@@ -483,34 +523,55 @@ impl Session {
             )),
         };
         unwind_guard.disarm();
-        let mut changes = Changes::default();
+        let mut committed = Committed::default();
         // The first failed read after the run: it turns the answer into an error (`changes` and
         // `mutated` still say what was committed), never an empty part.
         let mut read_error: Option<GraphError> = None;
         let ok = matches!(out, Outcome::Ok { .. });
+        // Whether the run's unit committed (its counts are then the answer's counters).
+        let mut unit_counts: Option<Option<MutationCounts>> = None;
         match (ok, mark) {
-            (true, None) if !session => {}
-            (true, None) => {
-                // No run unit: every traversal was a unit of its own.
-                if self.graph.last_commit_seq().ok() != Some(seq_before) {
-                    changes.data = true;
-                }
-            }
+            (true, None) => {}
             (true, Some(mark)) => {
-                let committed = self.graph.run_changes(mark).and_then(|unit| {
-                    changes = Changes {
-                        data: unit.data,
-                        schema: unit.schema,
-                        definitions: unit.definitions,
-                    };
-                    self.graph.commit_run(mark)
+                // Read right before the commit: the counts come from the unit's undo log, which
+                // the commit empties.
+                let read = self.graph.run_changes(mark).and_then(|unit| {
+                    let counts = self.graph.run_counts(mark)?;
+                    Ok((unit, counts))
                 });
-                if let Err(err) = committed {
-                    // A failed commit rolled the unit back itself.
-                    changes = Changes::default();
-                    let code = err.code();
-                    out =
-                        Outcome::failed_with(&format_diagnostic(&TraverserError::from(err)), code);
+                match read {
+                    Ok((unit, counts)) => match self.graph.commit_run(mark) {
+                        Ok(()) => {
+                            committed.changes = Changes {
+                                data: unit.data,
+                                schema: unit.schema,
+                                definitions: unit.definitions,
+                            };
+                            unit_counts = Some(counts);
+                        }
+                        Err(err) => {
+                            // A failed commit rolled the unit back itself.
+                            let code = err.code();
+                            out = Outcome::failed_with(
+                                &format_diagnostic(&TraverserError::from(err)),
+                                code,
+                            );
+                        }
+                    },
+                    Err(err) => {
+                        // Nothing is committed: the unit is rolled back, the read is the error.
+                        if let Err(undone) = self.graph.rollback_run(
+                            mark,
+                            &RollbackReason::failed(&"the run's changes could not be read"),
+                        ) {
+                            read_error.get_or_insert(undone);
+                        }
+                        let code = err.code();
+                        out = Outcome::failed_with(
+                            &format_diagnostic(&TraverserError::from(err)),
+                            code,
+                        );
+                    }
                 }
             }
             (false, Some(mark)) => {
@@ -525,21 +586,40 @@ impl Session {
         }
         // A reader changed nothing (its call reads only); the position may have moved by
         // another thread's write.
-        let mutated = match session {
-            false => false,
+        let seq_after = match session {
+            false => None,
             true => match self.graph.last_commit_seq() {
-                Ok(seq) => seq > seq_before,
+                Ok(seq) => Some(seq),
                 Err(err) => {
                     read_error.get_or_insert(err);
-                    false
+                    None
                 }
             },
+        };
+        committed.mutated = seq_after.is_some_and(|seq| seq > seq_before);
+        if committed.mutated {
+            committed.commit_seq = seq_after;
+        }
+        let ok = matches!(out, Outcome::Ok { .. });
+        committed.counters = match (ok, mark, unit_counts) {
+            (false, _, _) => None,
+            (true, Some(_), counts) => counts.flatten(),
+            // A reader: the call reads only.
+            (true, None, _) if !session => Some(MutationCounts::NONE),
+            // No run unit: every traversal was a unit of its own; what they changed is not
+            // counted (only that the position moved).
+            (true, None, _) if committed.mutated => {
+                committed.changes.data = true;
+                None
+            }
+            (true, None, _) => Some(MutationCounts::NONE),
         };
         if let Some(err) = read_error {
             let code = err.code();
             out = Outcome::failed_with(&format_diagnostic(&TraverserError::from(err)), code);
+            committed.counters = None;
         }
-        Some(answer_text(out, mutated, changes, options.profile))
+        Some(answer_text(out, committed, options.profile))
     }
 
     /// The outcome of the value a call answered, as the playground classifies the value of a

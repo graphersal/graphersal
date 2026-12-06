@@ -629,6 +629,44 @@ impl TraversalGraph {
         changes
     }
 
+    /// The data mutations the open unit `mark` holds that are still in effect
+    /// ([`GraphStorage::unit_mutation_counts`](crate::graph::GraphStorage::unit_mutation_counts)):
+    /// one walk of the entries since `mark` (a rolled-back savepoint already cut its entries
+    /// off). A dropped vertex counts its cascaded edges; a completed stub counts nothing (its
+    /// `AddedVertex` counted the vertex); schema and catalog entries are not data mutations.
+    pub(crate) fn undo_mutation_counts(&self, mark: UnitMark) -> crate::graph::MutationCounts {
+        let mut counts = crate::graph::MutationCounts::NONE;
+        if self.undo.depth == 0 {
+            return counts;
+        }
+        let entries = self
+            .undo
+            .entries
+            .get(mark_position(mark)..)
+            .unwrap_or_default();
+        for entry in entries {
+            match entry {
+                UndoEntry::AddedVertex { .. } => counts.vertices_created += 1,
+                UndoEntry::AddedEdge { .. } => counts.edges_created += 1,
+                UndoEntry::DroppedVertex { edges, .. } => {
+                    counts.vertices_deleted += 1;
+                    counts.edges_deleted += edges.len() as u64;
+                }
+                UndoEntry::DroppedEdge(_) => counts.edges_deleted += 1,
+                UndoEntry::VertexProperty { .. } | UndoEntry::EdgeProperty { .. } => {
+                    counts.properties_set += 1;
+                }
+                UndoEntry::VertexLabels { .. } | UndoEntry::EdgeLabel { .. } => {
+                    counts.labels_changed += 1;
+                }
+                UndoEntry::CompletedStub { .. }
+                | UndoEntry::Schema(_)
+                | UndoEntry::Definition { .. } => {}
+            }
+        }
+        counts
+    }
+
     /// The start of the outermost open unit (`GraphStorage::unit_started_at`); `None` outside a
     /// unit.
     pub(crate) fn undo_unit_started_at(&self) -> Option<i128> {
