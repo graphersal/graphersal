@@ -33,6 +33,7 @@
 //!   `params.<parameter>`, or `general`, so an editor shows each next to its input.
 
 use crate::error::SessionError;
+use crate::session::Precondition;
 use graphersal::auth::{AccessRequestBuf, Resource};
 use graphersal::catalog::{
     Definition, DefinitionKind, GQL_QUERY_DIALECT, QueryDefinition, QueryParam,
@@ -536,6 +537,7 @@ impl Session {
         if full {
             entry["body"] = json!(query.source());
             entry["meta"] = json!(query.meta());
+            entry["revision"] = json!(query_revision(name, query));
         }
         Ok(entry)
     }
@@ -1101,6 +1103,64 @@ impl Session {
             shaped["profile"] = execution.get("profile").cloned().unwrap_or(Value::Null);
         }
         shaped
+    }
+
+    /// [`Self::define_query`] under a [`Precondition`] on the query the spec writes (its
+    /// `replaces` when it names one, else its `name`), checked in the same session job as the
+    /// write: `Match(rev)` needs that query to exist with revision `rev`, `NoneMatchAny` needs
+    /// it not to exist. A failed precondition is a [`SessionError::RevisionMismatch`] or
+    /// [`SessionError::AlreadyExists`]; a spec without a usable name is not checked (the
+    /// definition answers its own errors). A successful answer carries the new `revision` at
+    /// the top level.
+    pub fn define_query_if(
+        &mut self,
+        spec: &Value,
+        precondition: &Precondition,
+    ) -> Result<Value, SessionError> {
+        if !matches!(precondition, Precondition::None) {
+            let target = spec
+                .get("replaces")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| spec.get("name").and_then(Value::as_str))
+                .map(|s| s.trim().to_string());
+            if let Some(target) = target {
+                let current = self.query_revision_of(&target)?;
+                precondition.check(current.as_deref(), &target)?;
+            }
+        }
+        let mut answer = self.define_query(spec);
+        if answer.get("ok") == Some(&Value::Bool(true)) {
+            let revision = answer
+                .pointer("/query/revision")
+                .cloned()
+                .unwrap_or(Value::Null);
+            answer["revision"] = revision;
+        }
+        Ok(answer)
+    }
+
+    /// [`Self::drop_query`] under a [`Precondition`] on that query, checked in the same session
+    /// job as the write (see [`Self::define_query_if`]).
+    pub fn drop_query_if(
+        &mut self,
+        name: &str,
+        precondition: &Precondition,
+    ) -> Result<bool, SessionError> {
+        if !matches!(precondition, Precondition::None) {
+            let current = self.query_revision_of(name)?;
+            precondition.check(current.as_deref(), name)?;
+        }
+        self.drop_query(name)
+    }
+
+    /// The revision of the saved query `name` ([`Definition::revision`]), `None` when there is
+    /// none. Fails like [`Self::list_queries`].
+    pub fn query_revision_of(&self, name: &str) -> Result<Option<String>, SessionError> {
+        Ok(self
+            .graph
+            .query(name)?
+            .map(|query| query_revision(name, &query)))
     }
 
     /// Drops the saved query `name`: `true`, or `false` when there was none. One commit.
@@ -2138,4 +2198,9 @@ mod tests {
             store_query(self, definition, is_edit, replaces)
         }
     }
+}
+
+/// The revision of the saved query `name` with the definition `query`.
+fn query_revision(name: &str, query: &QueryDefinition) -> String {
+    Definition::query(name, query.clone()).revision()
 }

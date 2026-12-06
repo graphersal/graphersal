@@ -321,7 +321,7 @@ pub mod codes {
         INVALID_PROPERTY_VALUE = 5007, "invalid_property_value", "Invalid property value", 422, false;
         /// A commit hook vetoed the commit.
         COMMIT_REJECTED = 5008, "commit_rejected", "Commit rejected", 409, false;
-        /// `If-Match` names another revision than the current one (`details.current_revision`).
+        /// `If-Match` names another revision than the current one (`details.revision`, absent when the document does not exist).
         REVISION_MISMATCH = 5009, "revision_mismatch", "Revision mismatch", 412, false;
         /// `If-None-Match: *` and the document exists already.
         ALREADY_EXISTS = 5010, "already_exists", "Already exists", 412, false;
@@ -563,6 +563,15 @@ impl From<&SessionError> for Problem {
         match err {
             SessionError::Graph(err) => Problem::of_error(err.code(), &**err),
             SessionError::Persist(err) => Problem::of_error(err.code(), &**err),
+            SessionError::RevisionMismatch { current, text } => {
+                let problem = Problem::new(codes::REVISION_MISMATCH, text.clone());
+                match current {
+                    Some(revision) => {
+                        problem.with_details(serde_json::json!({ "revision": revision }))
+                    }
+                    None => problem,
+                }
+            }
             other => {
                 Problem::of_diagnostic(ProblemCode::of_engine(other.code()), &other.to_string())
             }
@@ -918,7 +927,7 @@ const MEANINGS: &[(u16, &str)] = &[
     (5008, "A commit hook vetoed the commit."),
     (
         5009,
-        "`If-Match` names another revision than the current one. `details.current_revision`.",
+        "`If-Match` names another revision than the current one. `details.revision`.",
     ),
     (5010, "`If-None-Match: *` and the document exists already."),
     (

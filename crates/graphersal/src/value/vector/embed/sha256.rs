@@ -90,6 +90,15 @@ impl Sha256 {
     }
 }
 
+/// A revision token: the first 32 hex characters of the SHA-256 of `bytes`.
+pub(crate) fn revision_of(bytes: &[u8]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(bytes);
+    let mut text = hex(&hash.finish());
+    text.truncate(32);
+    text
+}
+
 /// The lowercase hex text of `bytes`.
 pub(crate) fn hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";

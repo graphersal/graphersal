@@ -632,7 +632,7 @@
           "Schema"
         ],
         "summary": "Stored schema",
-        "description": "The stored schema (`null` without one).",
+        "description": "The stored schema (`null` without one). The answer carries `ETag: \"<revision>\"` (the revision of the stored schema, or of the empty schema when none is stored).",
         "operationId": "getApiV1SchemaStored",
         "responses": {
           "200": {
@@ -640,6 +640,11 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
               }
             }
           }
@@ -686,7 +691,7 @@
           "Catalog"
         ],
         "summary": "One saved query",
-        "description": "One saved query with its body, dialect and meta; `null` when there is none.",
+        "description": "One saved query with its body, dialect and meta; `null` when there is none. The answer carries `ETag: \"<revision>\"` and `revision`.",
         "operationId": "getApiV1QueriesGet",
         "parameters": [
           {
@@ -705,6 +710,11 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            },
+            "headers": {
+              "ETag": {
+                "$ref": "#/components/headers/ETag"
               }
             }
           },
@@ -1058,6 +1068,22 @@
               "$ref": "#/components/schemas/Error"
             }
           }
+        }
+      },
+      "E412Revision": {
+        "description": "The precondition failed: `If-Match` names another revision (code 5009, `details.revision` = the current revision, absent when the document does not exist) or `If-None-Match: *` and the query exists (code 5010). A problem document (`application/problem+json`).",
+        "content": {
+          "application/problem+json": {
+            "schema": {}
+          }
+        }
+      }
+    },
+    "headers": {
+      "ETag": {
+        "description": "The document's revision, a quoted token (`\"<32 hex>\"`): send it back as `If-Match` to write only when the document is unchanged.",
+        "schema": {
+          "type": "string"
         }
       }
     }
