@@ -1,8 +1,9 @@
 # Dev Server and MCP
 
 > **DEV mode, unstable, local only, temporary. Not for production.** The dev server is a way to try Graphersal "as a
-> small server" and watch how it behaves. Its HTTP API is internal to the playground and changes
-> without notice; it has no authentication and by default serves only the loopback (`127.0.0.1`,
+> small server" and watch how it behaves. Its public HTTP API (`/api/v1`) follows the
+> [compatibility policy](../compatibility.md#http-api), its UI endpoints (`/api/ui`) promise nothing;
+> it has no authentication and by default serves only the loopback (`127.0.0.1`,
 > and `[::1]` when the system has IPv6; inside a container `0.0.0.0`, see
 > [Listening address and Docker](#listening-address-and-docker)). Do not expose it to a network
 > you do not trust.
@@ -1244,7 +1245,7 @@ workspace (which reads the whole graph) is shown as an error.
 | `POST /api/v1/query` `{name, params?, options?, run_id?}` | `runSavedQuery(name, params)`, the profile API's `query`: one run of the saved query `name` with the named arguments `params` (the caller passes every parameter; the server binds none), without the display, answered with the [one query envelope](#the-query-endpoints-one-request-one-answer): `200` `{results, columns?, mutated, changes, counters, commit_seq, run_id?, profile?}` (every result, never cut; `columns` for a query written in GQL) or the problem document of the failure with its status (an unknown query `404`, a parameter its schema refuses `400`, a denied write `403`) |
 | `POST /api/v1/gql` `{query, params?, options?, run_id?}` | for GQL users: one run of the GQL query `query` with the parameter values `params` (an object, `$name` reads the entry `name`; in the [typed value encoding](#the-query-endpoints-one-request-one-answer): an integer stays an integer, an object a map), no Rhai string around it. ONE unit like `POST /api/ui/execute` (a write commits on success, a failure rolls everything back), answered with the one query envelope: `200` `{results, columns, mutated, changes, counters, commit_seq, run_id?, profile?}` (one JSON object per row, every row, never cut; `columns` the `RETURN` names in order, `[]` for a write without `RETURN`) or the failure's problem document (a syntax error `400`, a missing parameter `400`, a denied write `403`, a write while the server is read-only `409`, a failing expression `422`). Refused in allow-list mode (403); a run of kind `gql` in the run administration. Example: `curl -s -X POST localhost:8080/api/v1/gql -H 'Content-Type: application/json' -d '{"query": "MATCH (p:person) WHERE p.age > $min RETURN p.name AS name", "params": {"min": 30}}'` answers `{"results":[{"name":"josh"},{"name":"peter"}],"columns":["name"],"mutated":false,"changes":{...},"counters":{...},"commit_seq":null}` |
 | `POST /api/v1/gremlin` `{query, params?, options?, run_id?}` | for Gremlin clients: one run of the Gremlin text `query` (a script, as `POST /api/ui/execute` takes it) with the parameter values `params` (an object: each entry is a script variable of its name, all of them the map `params`; typed like the parameters of `POST /api/v1/gql`), never spliced into the text; the text is parsed once per server thread, so send a fixed text and vary `params` ([Gremlin with parameters](#gremlin-with-parameters)). ONE unit like `POST /api/ui/execute`, answered with the one query envelope (no `columns`) or the failure's problem document (a script error carries `details.position`); `options.profile` adds `profile` for a text whose value is a traversal. Refused in allow-list mode (403); a run of kind `query` in the run administration, its text without the parameters |
-| `POST /api/v1/cancel` | `stop(runId)`: cancels the client's run `run_id` (body `{"run_id": 7}`, the integer given to `POST /api/v1/execute`; a string is `1041`), or without a body every run of the client; the `X-Graphersal-Client` header is required here (`400`/`1041` without it) (queries, layout slices); never another client's, and under a host that attaches identities never another identity's with the same page id: `{cancelled}` |
+| `POST /api/v1/cancel` | `stop(run_id)`: cancels the client's run `run_id` (body `{"run_id": 7}`, the integer a query request sent as `run_id`; a string is `1041`, another key `0004`), or without a body every run of the client; the `X-Graphersal-Client` header is required here (`400`/`1041` without it) (queries, layout slices); never another client's, and under a host that attaches identities never another identity's with the same page id: `{cancelled}` |
 | `GET /api/v1/admin/runs` | with `--admin-runs` (EXPERIMENTAL; [Run administration](#run-administration)): every client's queued and running runs `{runs: [{id, client, run_id, kind, state, cancelled, started_at, duration_ms, text, identity, mount}], text_head_chars}`; the header `X-Graphersal-Admin-Token` with `--admin-runs-token`; `404` without the flag |
 | `POST /api/v1/admin/runs/cancel` `{id}` | with `--admin-runs`: cancels the run `id` whatever its client: `{cancelled}` |
 | `GET /api/ui/schema` | `schema()` (the schema views) |
@@ -1291,22 +1292,22 @@ workspace (which reads the whole graph) is shown as an error.
 | `POST /api/v1/store/attic/restore`, `/fork` (`{id, dir}`), `/remove` (`{id}`) | `atticRestore(id)`, `atticFork(id, dir)`, `atticRemove(id)` |
 | `GET /api/v1/queries?folder=` | `listQueries(folder)`: the saved queries `[{name, folder, description, params, status, error?, writes, effects, denied_writes}]` (an effect `{action, element, label, text}`) |
 | `GET /api/v1/queries/get?name=` | `getQuery(name)`: one with its `body`, `dialect`, `meta`; `null` when there is none |
-| `POST /api/v1/queries/define` `{name, folder?, description?, params?: [{name, schema, default?}], body, replaces?}` | `defineQuery(spec)`: `{ok: true, query}` or `{ok: false, errors: [{field, message, help?}]}` (always 200); `replaces` renames in the same commit |
+| `POST /api/v1/queries/define` `{name, folder?, description?, params?: [{name, schema, default?}], body, replaces?}` | `defineQuery(spec)`: `{ok: true, query, revision}`, or `400` with the problem's `details.errors: [{field, message, help?}]`; `replaces` renames in the same commit |
 | `POST /api/v1/queries/drop` `{name}`, `POST /api/v1/queries/move` `{name, folder}` | `dropQuery(name)`: `{dropped}`; `moveQuery(name, folder)`: the entry |
 | `POST /api/ui/queries/call-text` `{name, args}` | `queryCallText(name, args)`: `{text}`, the call `g.query("name", #{..})` with the arguments as Rhai literals |
 | `POST /api/ui/queries/preview` `{name, args}` | `previewQuery(name, args)`: the call run as a dry run and rolled back, `{ok: true, changes: {vertices_added, vertices_dropped, edges_added, edges_dropped, properties_set, properties_removed, labels_changed, other}}` or `{ok: false, error}`; the run form shows it before it runs a query that writes |
 | `GET /api/v1/catalog/export`, `POST /api/v1/catalog/load?replace=true` | `saveCatalog()`: the catalog file (`{"definitions": [..]}`: saved queries, compression rules, every kind); `loadCatalog(file)`: stores a catalog file in one commit (`replace=true`: drops what the file does not have; a compression rule compresses its values), `{loaded, graph}` |
 | `GET /api/v1/compression` | `listCompressions()`: the [compression rules](../users_guide/compressed_properties.md) `[{name, element, label, path, codec, min_bytes, dictionary, stats: {compressed_values, plain_bytes, stored_bytes, dictionary_bytes}}]` |
-| `POST /api/v1/compression/define` `{name, label, path, element?, codec?, min_bytes?, dictionary?, replaces?}` | `defineCompression(spec)`: `{ok: true, rule}` or `{ok: false, errors: [{field, message, help?}]}` (always 200); `replaces` renames in the same commit |
+| `POST /api/v1/compression/define` `{name, label, path, element?, codec?, min_bytes?, dictionary?, replaces?}` | `defineCompression(spec)`: `{ok: true, rule}`, or `400` with `details.errors: [{field, message, help?}]`; `replaces` renames in the same commit |
 | `POST /api/v1/compression/drop-many` `{names: [..]}` | `dropCompressions`: drops the rules in one commit, answers `{dropped}` (how many; a name not stored is skipped) |
 | `POST /api/v1/compression/drop` `{name}`, `POST /api/v1/compression/recompress` `{name}` | `dropCompression(name)`: `{dropped}`; `recompress(name)`: the rule's entry (422 when there is none) |
-| `POST /api/v1/compression/estimate` `{label, path, element?, codec?, min_bytes?, dictionary?}` | `estimateCompression(spec)`: `{ok: true, estimate}` or `{ok: false, errors: [{field, message, help?}]}` (always 200); [changes nothing](../users_guide/compressed_properties.md#estimating-the-gain) |
+| `POST /api/v1/compression/estimate` `{label, path, element?, codec?, min_bytes?, dictionary?}` | `estimateCompression(spec)`: `{ok: true, estimate}`, or `400` with `details.errors: [{field, message, help?}]`; [changes nothing](../users_guide/compressed_properties.md#estimating-the-gain) |
 | `GET /api/v1/indexes` | `listIndexes()`: the [property indexes](../users_guide/property_indexes.md) `[{name, element, label, key, type, transform, served, reason, stats: {entries, distinct_values, skipped, bytes} \| null}]` (`transform` is `null` or `"to_lower"`; `stats` is `null`, `served` false and `reason` a text when the storage keeps the definition but serves no index, or the index type or transform is unknown to this version; `reason` is `null` otherwise) |
-| `POST /api/v1/indexes/create` `{label, key, element?, name?, type?, transform?}` | `createIndex(spec)`: `{ok: true, index}` or `{ok: false, errors: [{field, message, help?}]}` (always 200; `field` is `name`, `element`, `label`, `key`, `type`, `transform` or `general`; an unknown `type` is an error of `type`, an unknown `transform` of `transform`, a key the schema declares as values the index cannot hold one of `key`); `name` defaults to `<label>_<key>` (`<label>_<key>_edge` for an edge index, then `_to_lower` with that transform), `type` to `memory-ordered`, `transform` to none (`"to_lower"`: case-insensitive search with `has(key, __.to_lower().is(..))`); an existing name is refused (drop it first) |
+| `POST /api/v1/indexes/create` `{label, key, element?, name?, type?, transform?}` | `createIndex(spec)`: `{ok: true, index}`, or `400` with `details.errors: [{field, message, help?}]` (`field` is `name`, `element`, `label`, `key`, `type`, `transform` or `general`; an unknown `type` is an error of `type`, an unknown `transform` of `transform`, a key the schema declares as values the index cannot hold one of `key`); `name` defaults to `<label>_<key>` (`<label>_<key>_edge` for an edge index, then `_to_lower` with that transform), `type` to `memory-ordered`, `transform` to none (`"to_lower"`: case-insensitive search with `has(key, __.to_lower().is(..))`); an existing name is refused (drop it first) |
 | `POST /api/v1/indexes/drop` `{name}` | `dropIndex(name)`: `{dropped}` |
-| `POST /api/v1/memory/report` (a spec `{sample_every?, max_elements?, limit?, max_rows?, max_labels?, scope?}`, `{}`: a full walk, at most 500 rows per list; `scope: "delta"`: a layer's own elements only) | `memoryReport(spec)`: the [memory report](../users_guide/memory_and_profiling.md), `{ok, report}` or `{ok: false, error}` |
-| `POST /api/v1/layer/diff` (a spec `{kinds?, labels?, limit?}` as `g.layer_diff(#{..})` takes it, `{}`: the whole diff) | `layerDiff(spec)`: what the [layer](../users_guide/layered_graphs.md) changed against its base, `{ok: true, diff: {added, removed, modified, truncated}}` (the form of `g.layer_diff()`) or `{ok: false, error}`; an empty diff on a graph without layers. The browser playground (no server) starts a layer over its loaded graph itself (`startLayer()`, `dropLayer()`) |
-| `POST /api/v1/layer/reset` (no body) | `resetLayer()`: discards every change of the served [layer](../users_guide/layered_graphs.md#discarding-a-layers-changes) (data, schema, catalog) in one commit, the layer stays: `{ok: true, reset: {added, modified, removed: {vertices, edges}, schema, definitions}, info}` or `{ok: false, error}` (not a layer); a writing route (refused on a read-only server) |
+| `POST /api/v1/memory/report` (a spec `{sample_every?, max_elements?, limit?, max_rows?, max_labels?, scope?}`, `{}`: a full walk, at most 500 rows per list; `scope: "delta"`: a layer's own elements only) | `memoryReport(spec)`: the [memory report](../users_guide/memory_and_profiling.md), `{ok, report}`, or a problem |
+| `POST /api/v1/layer/diff` (a spec `{kinds?, labels?, limit?}` as `g.layer_diff(#{..})` takes it, `{}`: the whole diff) | `layerDiff(spec)`: what the [layer](../users_guide/layered_graphs.md) changed against its base, `{ok: true, diff: {added, removed, modified, truncated}}` (the form of `g.layer_diff()`) or a problem; an empty diff on a graph without layers. The browser playground (no server) starts a layer over its loaded graph itself (`startLayer()`, `dropLayer()`) |
+| `POST /api/v1/layer/reset` (no body) | `resetLayer()`: discards every change of the served [layer](../users_guide/layered_graphs.md#discarding-a-layers-changes) (data, schema, catalog) in one commit, the layer stays: `{ok: true, reset: {added, modified, removed: {vertices, edges}, schema, definitions}, info}` or a problem (not a layer); a writing route (refused on a read-only server) |
 | `POST /api/v1/advise` (thresholds, `{}`: the defaults), `POST /api/v1/advise/apply` `{id, spec}` or `{ids, spec}` (several in one commit), `POST /api/v1/advise/dismiss` `{id, days?}`, `POST /api/v1/advise/restore` `{id}` | `advise(spec)`, `applyRecommendation(id, spec)`, `applyRecommendations(ids, spec)`, `dismissRecommendation(id, days)`, `restoreRecommendation(id)`: the [storage advisor](optimize.md) |
 | `GET /openapi.json`, `GET /openapi-admin.json`, `GET /openapi-ui.json` (also `GET /api/v1/openapi.json`, `GET /api/v1/openapi-admin.json`, `GET /api/ui/openapi.json`; the deprecated `GET /api/openapi.json`) | the three OpenAPI descriptions of this API (data access, database management, UI-internal), with this server's version |
 
@@ -1372,6 +1373,65 @@ error `3010`), a cancelled run `409` (`6001`), a timeout or a limit `422` (`6002
 nothing (its unit was rolled back); in the rare case it did (a host running without whole-run
 units) the problem says so with `mutated`, `changes` and `commit_seq`.
 
+### The typed value encoding
+
+The `results` of the query endpoints and their `params` use ONE encoding of values: plain JSON where
+JSON says what the value is, and a tagged object `{"@type": "<tag>", "@value": ..}` (the GraphSON
+form) where a plain value would lose its type. A client decodes by the tag and never guesses from
+the content: a string stays a string, even when it looks like a date or a UUID.
+
+| Value | JSON | Example |
+|---|---|---|
+| null, boolean, string | itself | `null`, `true`, `"marko"` |
+| integer within +-(2^53 - 1) | a number | `29` |
+| integer beyond that | `g:Int64`, the decimal text | `{"@type": "g:Int64", "@value": "9007199254740993"}` |
+| float | a number | `1.5` |
+| NaN, infinities | `g:Double` | `{"@type": "g:Double", "@value": "NaN"}` (`"Infinity"`, `"-Infinity"`) |
+| list | an array | `[1, 2]` |
+| map with string keys | an object | `{"a": 1}` |
+| map with other keys | `g:Map`, keys and values alternating | `{"@type": "g:Map", "@value": [1, "a", 2, "b"]}` |
+| map with a key `"@type"` of its own | `graphersal:Object` | `{"@type": "graphersal:Object", "@value": {"@type": "x"}}` |
+| UUID | `g:UUID` | `{"@type": "g:UUID", "@value": "6ba7b810-9dad-11d1-80b4-00c04fd430c8"}` |
+| temporal | `gx:LocalDate`, `gx:LocalDateTime`, `gx:OffsetDateTime`, `gx:ZonedDateTime`, `gx:LocalTime`, `gx:OffsetTime`, `gx:Duration`, `gx:Period`, `graphersal:Interval`, with the canonical text | `{"@type": "gx:LocalDate", "@value": "2024-03-02"}` |
+| vector | `graphersal:Vector`, exact | `{"@type": "graphersal:Vector", "@value": {"element": "f32", "data": [0.5, 1.0]}}` |
+| vertex | `g:Vertex` | `{"@type": "g:Vertex", "@value": {"id": "1", "label": "person", "labels": ["person"], "properties": {"name": "marko"}}}` |
+| edge | `g:Edge` | `{"@type": "g:Edge", "@value": {"id": "7", "label": "knows", "out_v": "1", "out_v_label": "person", "in_v": "2", "in_v_label": "person", "properties": {}}}` |
+| path | `g:Path`, with the step labels | `{"@type": "g:Path", "@value": {"labels": [["a"], []], "objects": [{..vertex..}, {..vertex..}]}}` |
+| subgraph | `graphersal:Graph` | `{"@type": "graphersal:Graph", "@value": {"vertices": [..], "edges": [..]}}` |
+
+`g:Set` is reserved. Parameters take the same tags, except that a vertex, an edge, a path and a
+subgraph are refused as parameters (pass an id), and that an integer beyond the int64 range is
+`400`, never a float. An unknown tag, or a tagged object with other keys beside `@type` and `@value`,
+is `400` as well. The encoding is the form of the HTTP query endpoints. The playground, the MCP
+tools, the REPL and `POST /api/ui/execute` keep the untyped display form
+([Displaying results](../users_guide/displaying_results.md#the-typed-encoding-of-the-http-api)).
+
+### Errors
+
+Every failure is an [RFC 9457 problem document](../http/errors.md) with a numeric `code`. What is
+promised: the `code`, its `title` and its HTTP `status` (a code never changes its meaning; a
+title or status changes only in a minor release, with a note), the keys of `details` named in
+the code's row, and `Retry-After` on a `503`. `detail` and `help` are free text that improves from
+release to release: show them, never parse them. A form endpoint (`queries/define`,
+`indexes/create`, ...) refuses with `400` and the field errors in `details.errors`.
+
+### Discovery
+
+`GET /api/info` (also `GET /api/v1/info`) answers without any other knowledge of the host: `api`
+(`graphersal-database/1`) says that this is a Graphersal host and which major version it speaks,
+`api_version` the revision of that surface, `engine_version` and `server: {name, version}` the
+versions (a host may hide them, then the keys are absent), `capabilities` what the database
+offers (a client tests for `typed_values`, `cancel`, `if_match`, `gql`, ... instead of comparing
+versions), `read_only` whether THIS request may not write and `database_read_only` the database's
+own mode. The full list of keys is in the table below.
+
+### Casing and time
+
+Every key of the public API, in requests and answers, is snake_case (the query endpoints and `cancel` refuse an unknown key, a
+camelCase one included, with `400`/`0004`); the playground's UI endpoints under `/api/ui/` are exempt. An
+instant is an RFC 3339 string in UTC (`started_at`, `committed_at`, `next_at`); a duration is an
+integer with its unit in the key (`duration_ms`, `total_us`).
+
 ### Gremlin with parameters
 
 `POST /api/v1/gremlin` is the endpoint for a client that sends Gremlin: a fixed text and its values,
@@ -1410,7 +1470,7 @@ curl -s -X POST localhost:8080/api/v1/gremlin -H 'Content-Type: application/json
 
 ## Run identity and disconnects
 
-`X-Graphersal-Client` is optional (1 to 64 characters of letters, digits, `-` and `_`; anything else is `400`). A request without it (curl) is anonymous: its runs cannot be cancelled by id, and nothing else is lost. A library sends one UUID-like header per instance and an increasing integer run id (0 to 2^53-1; a string is `400`/`1041`) per client: `run_id` in the body of the query endpoints, `runId` in those of `POST /api/ui/execute` and `POST /api/v1/cancel`; the answer of a run echoes it as `run_id`, and a failed run's problem names it in `instance`. A second in-flight run of the same client with the same `runId` is `409` (`7009`). `POST /api/v1/cancel` needs the header; without a `runId` it cancels every run of that client.
+`X-Graphersal-Client` is optional (1 to 64 characters of letters, digits, `-` and `_`; anything else is `400`). A request without it (curl) is anonymous: its runs cannot be cancelled by id, and nothing else is lost. A library sends one UUID-like header per instance and an increasing integer run id (0 to 2^53-1; a string is `400`/`1041`) per client: `run_id` in the body of the query endpoints and of `POST /api/v1/cancel` (`runId` is refused: `0004`); the answer of a run echoes it as `run_id`, and a failed run's problem names it in `instance`. A second in-flight run of the same client with the same `run_id` is `409` (`7009`). `POST /api/v1/cancel` needs the header; without a `run_id` it cancels every run of that client.
 
 A host that sees its client leave (graphersal-server on hyper) sets a `graphersal_serve::Disconnect` on the request (`Request::with_disconnect`) and fires `Disconnect::signal`: every run of that request, queued or running, is cancelled and rolls back (`6001`). The dev server (tiny_http) cannot see a disconnect and does not use it.
 
