@@ -830,7 +830,7 @@ fn allow_list_refusal(method: &Method, path: &str) -> String {
 
 /// `POST /api/query` `{name, params?, runId?}`: one run of the saved query `name` with the
 /// named arguments `params` (an object; absent or `null`: none), answered `{ok, results |
-/// error, mutated, changes}` (`Session::run_saved_query`). In allow-list mode only a selected
+/// error, mutated, changes, counters, commit_seq}` (`Session::run_saved_query`). In allow-list mode only a selected
 /// saved query runs (anything else is `403`), under the context's policy; otherwise any saved
 /// query, under the playground's authorizer. No parameter is bound by the server.
 fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Response, HttpError> {
@@ -929,7 +929,7 @@ fn run_saved_query(context: &Arc<Context>, request: &mut Request) -> Result<Resp
 
 /// `POST /api/gql` `{query, params?, options?, runId?}`: one run of the GQL query `query` with
 /// the parameters `params` (an object, `$name` reads the entry `name`; absent or `null`: none),
-/// answered like `POST /api/query`: `{ok, results | error, mutated, changes}` with status 200
+/// answered like `POST /api/query`: `{ok, results | error, mutated, changes, counters, commit_seq}` with status 200
 /// for a failing query, plus `profile` when `options.profile` is set (`Session::run_gql`).
 /// `options` are those of `POST /api/execute` (only `profile`, `profile_types` and `spelling`
 /// matter here). ONE unit like `POST /api/execute`, under the playground's authorizer (a request
@@ -1006,7 +1006,7 @@ fn run_gql(context: &Arc<Context>, request: &mut Request) -> Result<Response, Ht
 /// `POST /api/gremlin` `{query, params?, options?, runId?}`: one run of the Gremlin text
 /// `query` (a script of the Rhai DSL) with the parameters `params` (an object: each entry is a
 /// script variable of its name, all of them the map `params`; absent or `null`: none), answered
-/// like `POST /api/gql`: `{ok, results | error, mutated, changes}` with status 200 for a failing
+/// like `POST /api/gql`: `{ok, results | error, mutated, changes, counters, commit_seq}` with status 200 for a failing
 /// query, plus `profile` when `options.profile` is set. A value is never spliced into the text,
 /// and the text is parsed once per session thread (`Session::run_gremlin_text`: the client path,
 /// the answer written once, rows included). Same access as `POST /api/gql`: ONE unit under the

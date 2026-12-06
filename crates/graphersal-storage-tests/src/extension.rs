@@ -15,7 +15,7 @@ use graphersal::{
         ChangeSet, CommitHook, CommitMetadata, EdgeState, HookError, Mutation, RollbackReason,
         VertexState,
     },
-    storage::{GraphStorage, StorageCapabilities, Transactional},
+    storage::{GraphStorage, MutationCounts, StorageCapabilities, Transactional},
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::Ordering;
@@ -228,6 +228,128 @@ pub fn unit_changes_never_claims_an_undone_change<S: GraphStorage>(storage: &mut
         "a fresh savepoint has no changes"
     );
     storage.commit_unit(fresh).expect("commit");
+    storage.commit_unit(outer).expect("commit");
+    assert_consistent(storage);
+}
+
+/// `unit_mutation_counts` (optional: a storage answering `None` skips): the counts follow the
+/// writes of the open unit since its mark, one per operation (`MutationCounts`): properties given
+/// at creation are not counted, a property removal is, a vertex drop counts its cascaded edges,
+/// an element added and dropped in the unit counts both; a savepoint that was rolled back counts
+/// nothing; a nested mark counts only its own writes.
+pub fn unit_mutation_counts_follow_the_unit<S: GraphStorage>(storage: &mut S) {
+    if !storage.capabilities().unwrap().atomic {
+        return;
+    }
+    let (a, b, e) = populate(storage);
+    let outer = storage.begin_unit().unwrap();
+    let Some(fresh) = storage.unit_mutation_counts(outer).unwrap() else {
+        storage.commit_unit(outer).expect("commit");
+        return;
+    };
+    assert_eq!(fresh, MutationCounts::NONE, "a fresh unit counts nothing");
+    let _ = storage.vertex_count().unwrap();
+    assert!(
+        !storage.unit_mutation_counts(outer).unwrap().unwrap().any(),
+        "a read is not a mutation"
+    );
+
+    // Creations: their properties are part of the creation.
+    let c = vertex(
+        storage,
+        Some("c"),
+        &["x"],
+        props(&[("k", 1.into()), ("j", 2.into())]),
+    );
+    edge(
+        storage,
+        Some("ca"),
+        Some("to"),
+        c,
+        a,
+        props(&[("w", 1.into())]),
+    );
+    // Property writes and a removal of existing elements.
+    storage
+        .set_vertex_property(a, "name".into(), "ANN".into())
+        .expect("set");
+    storage.drop_vertex_property("age", b).expect("drop prop");
+    storage
+        .set_edge_property(e, "w".into(), 2.into())
+        .expect("set edge prop");
+    // Labels.
+    assert!(storage.add_vertex_label(a, "admin".into()).expect("label"));
+    let edge_relabelled = match storage.set_edge_label(e, "likes".into()) {
+        Ok(changed) => {
+            assert!(changed);
+            1
+        }
+        Err(GraphError::Unsupported { .. }) => 0,
+        Err(err) => panic!("set_edge_label: {err}"),
+    };
+    let mut expected = MutationCounts::default();
+    expected.vertices_created = 1;
+    expected.edges_created = 1;
+    expected.properties_set = 3;
+    expected.labels_changed = 1 + edge_relabelled;
+    assert_eq!(
+        storage.unit_mutation_counts(outer).unwrap(),
+        Some(expected),
+        "creations, property writes and a removal, label changes"
+    );
+
+    // A savepoint that is rolled back counts nothing.
+    let undone = storage.begin_unit().unwrap();
+    let d = vertex(storage, Some("d"), &[], props(&[]));
+    edge(storage, Some("da"), None, d, a, props(&[]));
+    storage
+        .set_vertex_property(b, "k".into(), 9.into())
+        .expect("set");
+    storage.drop_vertex(c).expect("drop");
+    assert!(
+        storage.unit_mutation_counts(undone).unwrap().unwrap().any(),
+        "a savepoint counts its own writes"
+    );
+    storage
+        .rollback_unit(undone, &RollbackReason::failed(&"contract"))
+        .unwrap();
+    assert_eq!(
+        storage.unit_mutation_counts(outer).unwrap(),
+        Some(expected),
+        "a rolled-back savepoint leaves no count behind"
+    );
+
+    // A kept savepoint: added and dropped in the unit counts both; the drop of a vertex counts
+    // the edges it cascaded.
+    let kept = storage.begin_unit().unwrap();
+    let f = vertex(storage, Some("f"), &[], props(&[]));
+    edge(storage, Some("fa"), None, f, a, props(&[]));
+    edge(storage, Some("bf"), None, b, f, props(&[]));
+    storage.drop_vertex(f).expect("drop");
+    let mut nested = MutationCounts::default();
+    nested.vertices_created = 1;
+    nested.vertices_deleted = 1;
+    nested.edges_created = 2;
+    nested.edges_deleted = 2;
+    assert_eq!(
+        storage.unit_mutation_counts(kept).unwrap(),
+        Some(nested),
+        "a nested mark counts only its own writes"
+    );
+    storage.commit_unit(kept).expect("commit");
+    // A dropped edge (`ca`) and a vertex dropped with the edge it still has (`ab`).
+    let ca = storage.get_edge_by_id("ca").unwrap().expect("edge ca");
+    storage.drop_edge(ca).expect("drop edge");
+    storage.drop_vertex(b).expect("drop b");
+    expected.vertices_created += 1;
+    expected.vertices_deleted += 2;
+    expected.edges_created += 2;
+    expected.edges_deleted += 2 + 1 + 1;
+    assert_eq!(
+        storage.unit_mutation_counts(outer).unwrap(),
+        Some(expected),
+        "the outer unit counts the kept savepoint and its own drops"
+    );
     storage.commit_unit(outer).expect("commit");
     assert_consistent(storage);
 }

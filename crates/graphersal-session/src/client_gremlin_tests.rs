@@ -26,6 +26,12 @@ fn modern() -> Session {
     session_with(SessionPresets::new())
 }
 
+/// The `counters` of an answer that committed nothing.
+fn zero_counters() -> Value {
+    json!({"vertices_created": 0, "vertices_deleted": 0, "edges_created": 0,
+           "edges_deleted": 0, "properties_set": 0, "labels_changed": 0})
+}
+
 fn playground() -> Arc<dyn Authorizer> {
     crate::playground_authorizer()
 }
@@ -81,7 +87,8 @@ fn via_let_statements(
 
 /// `value` without what may differ between the paths and runs: an error's `position`, the
 /// timings and memory figures of a profile.
-fn normalized(mut value: Value) -> Value {
+/// The answer's `counters` and `commit_seq` are checked and taken out (`without_commit_fields`).
+fn normalized(value: Value) -> Value {
     fn strip(value: &mut Value) {
         match value {
             Value::Object(map) => {
@@ -100,6 +107,7 @@ fn normalized(mut value: Value) -> Value {
             _ => {}
         }
     }
+    let mut value = super::without_commit_fields(value);
     if let Some(error) = value.get_mut("error").and_then(Value::as_object_mut) {
         error.remove("position");
         // The oracle's text is longer than the client's: a position named in a message
@@ -313,7 +321,8 @@ fn parameters_reach_traversals_and_their_rows_are_written_like_the_scripts() {
     assert_eq!(
         ages,
         json!({"ok": true, "results": [29], "mutated": false,
-               "changes": {"data": false, "schema": false, "definitions": false}})
+               "changes": {"data": false, "schema": false, "definitions": false},
+               "counters": zero_counters(), "commit_seq": null})
     );
 }
 
@@ -345,7 +354,8 @@ fn a_value_written_as_code_stays_data() {
         assert_eq!(
             answer,
             json!({"ok": true, "results": [attempt, 0, attempt], "mutated": false,
-                   "changes": {"data": false, "schema": false, "definitions": false}}),
+                   "changes": {"data": false, "schema": false, "definitions": false},
+                   "counters": zero_counters(), "commit_seq": null}),
             "{attempt}"
         );
         assert_eq!(graph_state(&mut s), before, "{attempt}");

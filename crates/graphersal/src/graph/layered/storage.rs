@@ -26,8 +26,9 @@ use crate::graph::topology::Direction;
 use crate::graph::write_rules::{self, PathRemoval};
 use crate::graph::{
     CompressionEstimate, CompressionEstimateRequest, CompressionStats, ExecutionPolicy,
-    GraphNodeType, GraphStatistics, GraphStorage, PropertyIndexInfo, PropertyIndexRange,
-    PropertyIndexTransform, StorageCapabilities, UniqueIndexDuplicates, UnitChanges, VertexHandle,
+    GraphNodeType, GraphStatistics, GraphStorage, MutationCounts, PropertyIndexInfo,
+    PropertyIndexRange, PropertyIndexTransform, StorageCapabilities, UniqueIndexDuplicates,
+    UnitChanges, VertexHandle,
 };
 use crate::value::{ElementProperty, JsonPath, PropertyMap};
 
@@ -659,6 +660,11 @@ impl GraphStorage for LayeredGraph {
 
     fn unit_changes(&self, mark: UnitMark) -> Result<UnitChanges, GraphError> {
         Ok(self.layer_unit_changes(mark))
+    }
+
+    /// One walk of the layer's undo log since `mark` (`units.rs`).
+    fn unit_mutation_counts(&self, mark: UnitMark) -> Result<Option<MutationCounts>, GraphError> {
+        Ok(Some(self.layer_mutation_counts(mark)))
     }
 
     /// The commit sequence number of the layer's last outermost unit that changed something.

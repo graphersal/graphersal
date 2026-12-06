@@ -116,6 +116,7 @@ macro_rules! conformance {
             rollback_restores_everything
             savepoint_rollback_keeps_the_outer_unit
             unit_changes_never_claims_an_undone_change
+            unit_mutation_counts_follow_the_unit
             commit_hooks_follow_the_capability
             applied_change_set_reproduces_the_unit
             change_set_builder_round_trip
@@ -180,6 +181,7 @@ macro_rules! conformance_core {
             rollback_restores_everything
             savepoint_rollback_keeps_the_outer_unit
             unit_changes_never_claims_an_undone_change
+            unit_mutation_counts_follow_the_unit
             commit_hooks_follow_the_capability
             applied_change_set_reproduces_the_unit
             change_set_builder_round_trip

@@ -11,7 +11,8 @@ use graphersal::storage::{
     ChangeSet, CommitHook, CommitMetadata, CompactString, Definition, DefinitionKind,
     ExecutionPolicy, GraphError, GraphNodeType, GraphSchema, GraphStatistics, GraphStorage,
     JsonPath, LayerDiff, LayerDiffRequest, LayerOrigin, LayerSummary, Mark, MemoryStats,
-    PropertyMap, PropertySchema, RollbackReason, StorageCapabilities, UnitChanges, UnitMark,
+    MutationCounts, PropertyMap, PropertySchema, RollbackReason, StorageCapabilities, UnitChanges,
+    UnitMark,
 };
 use graphersal_storage_tests::forwarding::{
     ForwardEdgeId as Fe, ForwardVertexId as Fv, Forwarding,
@@ -261,6 +262,9 @@ impl GraphStorage for NoCompression {
     }
     fn unit_changes(&self, mark: UnitMark) -> Result<UnitChanges, GraphError> {
         GraphStorage::unit_changes(&self.0, mark)
+    }
+    fn unit_mutation_counts(&self, mark: UnitMark) -> Result<Option<MutationCounts>, GraphError> {
+        GraphStorage::unit_mutation_counts(&self.0, mark)
     }
     fn set_unit_metadata(&mut self, metadata: CommitMetadata) -> Result<(), GraphError> {
         GraphStorage::set_unit_metadata(&mut self.0, metadata)

@@ -1488,6 +1488,24 @@ pub trait GraphStorage: Send + Sync {
         Ok(UnitChanges::NONE)
     }
 
+    /// How many data mutations the open unit `mark` holds that are still in effect
+    /// ([`MutationCounts`]: created and dropped vertices and edges, property writes, label
+    /// changes; a nested unit that was rolled back counts nothing). Asked right before the
+    /// unit commits, it gives a write answer its `counters` (the HTTP API of
+    /// `graphersal-serve`). A storage derives them from what it keeps for the rollback anyway
+    /// (`TraversalGraph` and `LayeredGraph` walk their undo log once), so a write pays nothing
+    /// for them.
+    ///
+    /// Optional: `Ok(None)` says the storage does not count; the answer then carries no
+    /// counters. Called without an open unit `mark`, an implementation answers
+    /// `Some(MutationCounts::NONE)`.
+    ///
+    /// Default: `Ok(None)`. `Err`: the storage cannot tell now (a backend error).
+    fn unit_mutation_counts(&self, mark: UnitMark) -> Result<Option<MutationCounts>, GraphError> {
+        let _ = mark;
+        Ok(None)
+    }
+
     /// Attaches [`CommitMetadata`] (a principal, free attributes) to the open unit, so that the
     /// [`ChangeSet`] of the outermost commit carries it to the
     /// [commit hooks](crate::graph::CommitHook).
@@ -1869,6 +1887,58 @@ impl UnitChanges {
             schema: self.schema || other.schema,
             definitions: self.definitions || other.definitions,
         }
+    }
+}
+
+/// How many data mutations an open unit holds that are still in effect
+/// ([`GraphStorage::unit_mutation_counts`]): what a write answer of the HTTP API reports as its
+/// `counters`.
+///
+/// The counts are counts of operations, not net deltas: a vertex created and dropped in the
+/// same unit counts once in `vertices_created` and once in `vertices_deleted`. A vertex drop
+/// counts its cascaded edges in `edges_deleted`. `properties_set` counts every write or removal
+/// of a top-level property after the element was created (properties given at creation are part
+/// of the creation and not counted; a write of a JSON path counts as a write of its top-level
+/// property). A nested unit that was rolled back (a savepoint) counts nothing. Schema and
+/// catalog changes are not data mutations.
+///
+/// A storage outside the crate builds one with [`MutationCounts::default`] and sets the fields.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct MutationCounts {
+    /// Vertices created.
+    pub vertices_created: u64,
+    /// Vertices dropped.
+    pub vertices_deleted: u64,
+    /// Edges created.
+    pub edges_created: u64,
+    /// Edges dropped, those a vertex drop cascaded included.
+    pub edges_deleted: u64,
+    /// Top-level property writes and removals of existing elements.
+    pub properties_set: u64,
+    /// Label changes: a vertex's label set or an edge's label replaced.
+    pub labels_changed: u64,
+}
+
+impl MutationCounts {
+    /// No mutation.
+    pub const NONE: MutationCounts = MutationCounts {
+        vertices_created: 0,
+        vertices_deleted: 0,
+        edges_created: 0,
+        edges_deleted: 0,
+        properties_set: 0,
+        labels_changed: 0,
+    };
+
+    /// Whether any count is above zero.
+    pub const fn any(&self) -> bool {
+        self.vertices_created != 0
+            || self.vertices_deleted != 0
+            || self.edges_created != 0
+            || self.edges_deleted != 0
+            || self.properties_set != 0
+            || self.labels_changed != 0
     }
 }
 
@@ -3726,6 +3796,11 @@ impl GraphStorage for TraversalGraph {
         Ok(self.undo_unit_changes(mark))
     }
 
+    /// One walk of the undo log since `mark` (`graph/undo.rs`).
+    fn unit_mutation_counts(&self, mark: UnitMark) -> Result<Option<MutationCounts>, GraphError> {
+        Ok(Some(self.undo_mutation_counts(mark)))
+    }
+
     /// The undo log's metadata: while only the outermost unit is open the given metadata takes
     /// precedence over what nested units left; inside a nested unit it adds what is missing.
     fn set_unit_metadata(&mut self, metadata: CommitMetadata) -> Result<(), GraphError> {
@@ -4896,6 +4971,11 @@ impl<G: GraphStorage> GraphStorage for Box<G> {
     }
 
     #[inline]
+    fn unit_mutation_counts(&self, mark: UnitMark) -> Result<Option<MutationCounts>, GraphError> {
+        (**self).unit_mutation_counts(mark)
+    }
+
+    #[inline]
     fn set_unit_metadata(&mut self, metadata: CommitMetadata) -> Result<(), GraphError> {
         (**self).set_unit_metadata(metadata)
     }
@@ -5465,6 +5545,11 @@ impl<G: GraphStorage> GraphStorage for &mut G {
     #[inline]
     fn unit_changes(&self, mark: UnitMark) -> Result<UnitChanges, GraphError> {
         (**self).unit_changes(mark)
+    }
+
+    #[inline]
+    fn unit_mutation_counts(&self, mark: UnitMark) -> Result<Option<MutationCounts>, GraphError> {
+        (**self).unit_mutation_counts(mark)
     }
 
     #[inline]
@@ -6191,6 +6276,11 @@ impl GraphStorage for Arc<TraversalGraph> {
     #[inline]
     fn unit_changes(&self, mark: UnitMark) -> Result<UnitChanges, GraphError> {
         GraphStorage::unit_changes(self.as_ref(), mark)
+    }
+
+    #[inline]
+    fn unit_mutation_counts(&self, mark: UnitMark) -> Result<Option<MutationCounts>, GraphError> {
+        GraphStorage::unit_mutation_counts(self.as_ref(), mark)
     }
 
     #[inline]

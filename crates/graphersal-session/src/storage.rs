@@ -42,8 +42,8 @@ use graphersal::persist::{
 };
 use graphersal::prelude::{ElementProperty, GraphSchema, PropertyMap};
 use graphersal::storage::{
-    AnyGraph, ElementKind, Graph, GraphError, GraphStorage, PersistentStorage, TraversalGraph,
-    UnitChanges, UnitMark,
+    AnyGraph, ElementKind, Graph, GraphError, GraphStorage, MutationCounts, PersistentStorage,
+    TraversalGraph, UnitChanges, UnitMark,
 };
 use serde_json::Value;
 
@@ -266,6 +266,10 @@ pub trait SessionGraph: AnyGraph {
 
     /// What the run's unit changed so far ([`GraphStorage::unit_changes`]).
     fn run_changes(&self, mark: UnitMark) -> Result<UnitChanges, GraphError>;
+
+    /// How many data mutations the run's unit holds so far
+    /// ([`GraphStorage::unit_mutation_counts`]; `None`: the storage does not count).
+    fn run_counts(&self, mark: UnitMark) -> Result<Option<MutationCounts>, GraphError>;
 
     /// Commits the run's unit ([`GraphStorage::commit_unit`]).
     fn commit_run(&self, mark: UnitMark) -> Result<(), GraphError>;
@@ -568,6 +572,11 @@ where
     fn run_changes(&self, mark: UnitMark) -> Result<UnitChanges, GraphError> {
         // `UnitNotHeld` when called on another thread than `begin_run`: the caller's error.
         Graph::unit_changes(self, mark)
+    }
+
+    fn run_counts(&self, mark: UnitMark) -> Result<Option<MutationCounts>, GraphError> {
+        // `UnitNotHeld` when called on another thread than `begin_run`: the caller's error.
+        Graph::unit_mutation_counts(self, mark)
     }
 
     fn commit_run(&self, mark: UnitMark) -> Result<(), GraphError> {
