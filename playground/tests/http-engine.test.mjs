@@ -618,3 +618,23 @@ test('a problem document rejects with its detail and help; in-band calls resolve
     return true;
   });
 });
+
+test('in-band endpoints: a public success answer without ok reads as {ok: true}, a problem as {ok: false}', async () => {
+  // The wire shapes of 0.12.0: no `ok` member on a success, a problem document with its status on a failure.
+  const { fetch } = fakeFetch({
+    'POST /api/v1/queries/define': [200, { query: { name: 'q' }, revision: 'r1' }],
+    'POST /api/v1/advise/restore': [200, {}],
+    'POST /api/v1/memory/report': [200, { report: { total_bytes: 1 } }],
+    'POST /api/v1/compression/define': [400, { type: 'about:blank', title: 'Invalid definition', status: 400, code: 1000,
+      detail: 'the rule is not valid', details: { errors: [{ field: 'codec', message: 'unknown' }] } }],
+  });
+  const engine = new HttpEngine(INFO, { base: BASE, fetch });
+  assert.deepEqual(await engine.defineQuery({ name: 'q' }), { ok: true, query: { name: 'q' }, revision: 'r1' });
+  assert.deepEqual(await engine.restoreRecommendation('x'), { ok: true });
+  const memory = await engine.memoryReport({});
+  assert.equal(memory.ok, true);
+  assert.equal(memory.report.total_bytes, 1);
+  const refused = await engine.defineCompression({ name: 'c' });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.errors[0].field, 'codec');
+});

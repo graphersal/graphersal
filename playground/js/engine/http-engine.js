@@ -388,11 +388,17 @@ export class HttpEngine extends Engine {
    * One request of an endpoint whose WebAssembly twin answers its failures in-band (`{ok:
    * false, error | errors}`): the server answers them as problem documents with their status,
    * resolved here to that in-band form (`errors` from the problem's `details.errors`, `code`
-   * kept), so the panels read both engines alike. Other failures reject like `request`.
+   * kept), and a success (no `ok` member on the wire) to `{ok: true, ...}`, so the panels read both
+   * engines alike. Other failures reject like `request`.
    */
   async requestInBand(method, path, body, own = {}) {
     try {
-      return await this.request(method, path, body, own);
+      // A public answer has no `ok` member (0.12.0: a failure is a problem document); the panels
+      // read the in-band form of the WebAssembly twin, so a success gets `ok: true` back here.
+      const answer = await this.request(method, path, body, own);
+      return answer && typeof answer === 'object' && !Array.isArray(answer) && !('ok' in answer)
+        ? { ok: true, ...answer }
+        : answer;
     } catch (err) {
       if (!err || !err.problem || err.status === 401) throw err;
       return inBandOf(err.problem);
