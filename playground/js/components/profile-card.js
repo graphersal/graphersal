@@ -1,4 +1,4 @@
-// The card of `api.card(label, row, options)` (js/profile-api.js, EXPERIMENTAL): one row shown
+// The card of `api.card(label, row, options)` (js/profile-api.js, not covered by the compatibility policy): one row shown
 // by the profile's card template for its label. What it shows is computed by the pure model
 // js/profile-cards.js (`cardModel`); this component only renders it: every value as a text node,
 // the Markdown body and `format: "markdown"` fields through the safe renderer

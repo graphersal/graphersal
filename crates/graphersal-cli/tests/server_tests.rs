@@ -7429,7 +7429,7 @@ fn several_recommendations_are_applied_at_once_over_http_and_mcp() {
 }
 
 /// The OpenAPI descriptions (`openapi.json`, `openapi-admin.json`: public; `openapi-ui.json`:
-/// UI-internal, EXPERIMENTAL) are answered with the binary's version (`openapi.json` at `/openapi.json` and
+/// UI-internal, not a public API) are answered with the binary's version (`openapi.json` at `/openapi.json` and
 /// `/api/openapi.json`), carry the same version in the files, describe together every route of
 /// the router (read from its source), and every operation they describe is routed.
 #[test]
@@ -7443,7 +7443,7 @@ fn the_openapi_description_matches_the_router() {
         )
         .unwrap();
         assert_eq!(spec["info"]["version"], env!("CARGO_PKG_VERSION"), "{name}");
-        // Only the UI-internal file is EXPERIMENTAL; the two public files are not.
+        // Only the UI-internal file is not a public API; the two public files are.
         let experimental = name == "openapi-ui.json";
         assert_eq!(
             spec["info"].get("x-experimental").and_then(Value::as_bool),
@@ -7454,7 +7454,7 @@ fn the_openapi_description_matches_the_router() {
             spec["info"]["title"]
                 .as_str()
                 .unwrap()
-                .contains("EXPERIMENTAL"),
+                .contains("NOT A PUBLIC API"),
             experimental,
             "{name}"
         );

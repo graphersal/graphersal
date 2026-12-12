@@ -170,7 +170,7 @@ impl<'a> Request<'a> {
         self.identity.as_deref()
     }
 
-    /// Marks the request read-only: it may read the graph but change nothing (EXPERIMENTAL,
+    /// Marks the request read-only: it may read the graph but change nothing (not covered by the compatibility policy,
     /// the per-request access level; plan `ai/graphersal-server-access/PLAN.md` A3). A host's
     /// router or [`crate::RequestFilter`] sets it, e.g. for a user with read access only; the
     /// core never authenticates anyone. The mark is one-way: nothing clears it.
@@ -196,7 +196,7 @@ impl<'a> Request<'a> {
 
     /// Marks the request to leave the versions out of `GET /api/info` (`server.version`,
     /// `engine_version`): a host that shows them to signed-in callers only marks the anonymous
-    /// ones (EXPERIMENTAL; the static switch is [`crate::ContextBuilder::hide_versions`]).
+    /// ones (not covered by the compatibility policy; the static switch is [`crate::ContextBuilder::hide_versions`]).
     pub fn mark_hide_versions(&mut self) {
         self.hide_versions = true;
     }
@@ -250,7 +250,7 @@ impl<'a> Request<'a> {
     /// Streams the body into `out` (an upload: a snapshot, a GraphSON file) and answers how
     /// many bytes it copied, never holding more than one small buffer of it in memory; `max`
     /// is the host's limit, independent of [`MAX_BODY_BYTES`] (which bounds only
-    /// [`Self::text_body`]/[`Self::json_body`]). EXPERIMENTAL.
+    /// [`Self::text_body`]/[`Self::json_body`]). Not covered by the compatibility policy.
     ///
     /// Answers `413 the body is larger than <max> bytes` when the declared `Content-Length`
     /// exceeds `max` (before reading anything) or when the body read passes `max` (an

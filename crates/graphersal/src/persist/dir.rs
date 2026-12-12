@@ -1,5 +1,5 @@
-//! The directory a [`Store`](super::Store) keeps its files in, as a trait (**EXPERIMENTAL in
-//! 0.12.x**, like `GraphStorage`): [`StoreDir`], with [`FsDir`] (a directory of the file system,
+//! The directory a [`Store`](super::Store) keeps its files in, as a trait (**not covered by the
+//! compatibility policy**, like `GraphStorage`): [`StoreDir`], with [`FsDir`] (a directory of the file system,
 //! native only) and [`MemDir`] (in memory, every target including wasm32).
 //!
 //! # Implementer's guide
@@ -130,7 +130,7 @@ pub trait StoreFile: Write + Send + Sync {
     fn set_len(&mut self, len: u64) -> io::Result<()>;
 }
 
-/// The directory a Store keeps its files in. **EXPERIMENTAL in 0.12.x**; see the module
+/// The directory a Store keeps its files in. **Not covered by the compatibility policy**; see the module
 /// documentation for names, atomicity and locks.
 pub trait StoreDir: Send + Sync + std::fmt::Debug {
     /// Where the directory is, for diagnostics (a path, `memory:main`).

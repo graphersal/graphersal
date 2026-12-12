@@ -1,6 +1,6 @@
 # graphersal-serve
 
-**Internal crate, EXPERIMENTAL, no stability guarantees.** The minimal hosting core of Graphersal's
+**Internal crate, not covered by the compatibility policy, no stability guarantees.** The minimal hosting core of Graphersal's
 servers for one graph: the session thread and its job queue, the job workers of the scheduled jobs,
 the run registry (client-scoped cancel), the playground HTTP API as an HTTP-library-free boundary
 (own request and response types), the `Host`/`Origin` checks, the playground UI embedded at build

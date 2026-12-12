@@ -2,7 +2,7 @@
 //! `graphersal --server --mcp`, the dev server of `graphersal-cli`, and its AI Chat), so an AI
 //! agent works with the same graph and session as the browser.
 //!
-//! **Internal, EXPERIMENTAL, no stability guarantees.** Published because `graphersal-cli`
+//! **Internal, not covered by the compatibility policy, no stability guarantees.** Published because `graphersal-cli`
 //! depends on it, and for hosts of Graphersal's own servers; its API changes with the servers in
 //! any release (a patch release included): a crate that depends on it pins the exact version
 //! (`graphersal-mcp = "=0.x.y"`) during 0.x.

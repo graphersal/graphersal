@@ -2,8 +2,7 @@
 //!
 //! For implementers of their own storage backend (a server keeping its graph elsewhere, a test
 //! double, a wrapper adding behaviour). `use graphersal::storage::*;` together with
-//! `use graphersal::prelude::*;` is all an implementation needs. The trait is EXPERIMENTAL in
-//! 0.12.x; its trait-level documentation is the implementer's guide, and the crate
+//! `use graphersal::prelude::*;` is all an implementation needs. The trait is not covered by the compatibility policy; its trait-level documentation is the implementer's guide, and the crate
 //! `graphersal-storage-tests` is its conformance suite. A shared graph is a [`Graph<S>`](Graph);
 //! the front ends hold it as the sealed, object-safe [`AnyGraph`] (see [`IntoAnyGraph`]).
 //!
@@ -23,13 +22,13 @@
 //! [`ChangeSet::builder`] and the [`Mutation`] constructors, and embeds a [`CommitHooks`] that it
 //! calls at its commit point (user hooks in registration order, then the journal slot; the guide
 //! is on [`CommitHooks`]); it times its commits with [`CommitHooks::commit_time`] (the instance
-//! [`CommitClock`]) and hands the clock out through [`GraphStorage::commit_clock`]. With feature `persist`, `PersistentStorage` (EXPERIMENTAL like
-//! [`GraphStorage`]) is what a snapshot and a Store need from a storage: lineage id, commit
+//! [`CommitClock`]) and hands the clock out through [`GraphStorage::commit_clock`]. With feature `persist`, `PersistentStorage` (not covered by the compatibility policy,
+//! like [`GraphStorage`]) is what a snapshot and a Store need from a storage: lineage id, commit
 //! position, a load sink, `clear`, the journal slot ([`JournalSlot`]) and `replay`; a layer's
 //! snapshot takes its changes to the base as `BasePatch` entries and the layer's own elements
 //! (`PersistentStorage::layer_parts`, `PersistentStorage::load_base_patch`).
 //!
-//! [`LayeredGraph`] (EXPERIMENTAL, in progress) is a storage of the crate built on this trait: a
+//! [`LayeredGraph`] (not covered by the compatibility policy, in progress) is a storage of the crate built on this trait: a
 //! frozen [`TraversalGraph`] shared by many layers, each reading through it with its own handles
 //! ([`LayeredVertex`], [`LayeredEdge`]) and storing only what it changes. Delta visibility:
 //! [`GraphStorage::vertex_layer`] / [`GraphStorage::edge_layer`] answer an element's

@@ -1,4 +1,4 @@
-//! The runtime read-only toggle of a [`crate::Context`] (EXPERIMENTAL; plan
+//! The runtime read-only toggle of a [`crate::Context`] (not covered by the compatibility policy; plan
 //! `ai/graphersal-server/PLAN.md` H2, decision Q2): a host that asked for it
 //! ([`crate::ContextBuilder::runtime_read_only`]) turns read-only on and off while the graph is
 //! served ([`crate::Context::set_read_only`]), without reopening it: connections and sessions

@@ -1,4 +1,4 @@
-// The graph view of a UI profile (EXPERIMENTAL): what `api.graph(data, options)` renders
+// The graph view of a UI profile (not covered by the compatibility policy): what `api.graph(data, options)` renders
 // (js/profile-api.js). It draws the module's `{nodes, edges}` with the Graph panel's drawing code
 // (the renderer interface js/graph/renderer.js: Cytoscape in the Detailed tier, sigma.js on WebGL
 // in the Fast tier for large views, chosen by js/graph/tiers.js; the layouts of

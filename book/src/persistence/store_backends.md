@@ -1,7 +1,7 @@
 # Directory Backends
 
 The Store is written against a directory abstraction, the `persist::StoreDir` trait
-(**EXPERIMENTAL in 0.12.x**, like `GraphStorage`: it may still change; its rustdoc is the
+(**not covered by the compatibility policy**, like `GraphStorage`: it may change; its rustdoc is the
 implementer's guide). The byte format is the same on every backend.
 
 | Backend | Where the files live | Targets | Use it for |

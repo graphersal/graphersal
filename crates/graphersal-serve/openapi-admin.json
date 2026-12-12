@@ -740,7 +740,7 @@
           "Server"
         ],
         "summary": "Run administration: every client's runs (off by default)",
-        "description": "EXPERIMENTAL, off by default (`graphersal --server --admin-runs`, `ContextBuilder::admin_runs`): every run of this graph that is queued or running, whatever its client (pages, MCP sessions, AI Chat turns), oldest first; `text_head_chars` is how much of a query text is shown. The query texts are other clients' data: a host turns it on only for its administrator. A mounted graph lists only its own runs.",
+        "description": "Not covered by the compatibility policy, off by default (`graphersal --server --admin-runs`, `ContextBuilder::admin_runs`): every run of this graph that is queued or running, whatever its client (pages, MCP sessions, AI Chat turns), oldest first; `text_head_chars` is how much of a query text is shown. The query texts are other clients' data: a host turns it on only for its administrator. A mounted graph lists only its own runs.",
         "operationId": "getApiV1AdminRuns",
         "parameters": [
           {
@@ -874,7 +874,7 @@
           "Server"
         ],
         "summary": "Run administration: kill a run by id (off by default)",
-        "description": "EXPERIMENTAL, off by default (see `GET /api/v1/admin/runs`): cancels the run `id` whatever its client, an administrative act separate from a page's own `POST /api/v1/cancel`. A run still waiting for the session runs nothing, a running one stops at its next check; both are rolled back. `{cancelled}`: whether such a run was registered (an ended run answers false).",
+        "description": "Not covered by the compatibility policy, off by default (see `GET /api/v1/admin/runs`): cancels the run `id` whatever its client, an administrative act separate from a page's own `POST /api/v1/cancel`. A run still waiting for the session runs nothing, a running one stops at its next check; both are rolled back. `{cancelled}`: whether such a run was registered (an ended run answers false).",
         "operationId": "postApiV1AdminRunsCancel",
         "parameters": [
           {
@@ -1962,7 +1962,7 @@
           "Catalog"
         ],
         "summary": "Load a catalog file",
-        "description": "Stores a catalog file in one commit: `{loaded, graph}`. With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) a catalog with a job that writes outside the root is refused with 403 and nothing is loaded.",
+        "description": "Stores a catalog file in one commit: `{loaded, graph}`. With a file root (`ContextBuilder::file_root`, not covered by the compatibility policy) a catalog with a job that writes outside the root is refused with 403 and nothing is loaded.",
         "operationId": "postApiV1CatalogLoad",
         "parameters": [
           {
@@ -1997,7 +1997,7 @@
             "$ref": "#/components/responses/E400"
           },
           "403": {
-            "description": "With a file root (`ContextBuilder::file_root`, EXPERIMENTAL): the catalog holds a job that writes outside the root (a stored job path must be absolute and inside the root); nothing is loaded: `nothing was loaded: job '<name>' writes '<path>' (<reason>); stored job paths must be absolute, and paths must lie inside the server's file root`.",
+            "description": "With a file root (`ContextBuilder::file_root`, not covered by the compatibility policy): the catalog holds a job that writes outside the root (a stored job path must be absolute and inside the root); nothing is loaded: `nothing was loaded: job '<name>' writes '<path>' (<reason>); stored job paths must be absolute, and paths must lie inside the server's file root`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2462,7 +2462,7 @@
           "Jobs"
         ],
         "summary": "Define a job",
-        "description": "Defines or replaces a job of a user: `{job}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`. With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) a backup job's `path` is resolved under the root (a relative path is relative to the root; `..` and symbolic links are resolved) and the job stores the resolved path; a path that leaves the root is refused like other input (`400`, `details.errors`).",
+        "description": "Defines or replaces a job of a user: `{job}`; refused input is `400` (`1040`) with `details.errors: [{field, message, help?}]`. With a file root (`ContextBuilder::file_root`, not covered by the compatibility policy) a backup job's `path` is resolved under the root (a relative path is relative to the root; `..` and symbolic links are resolved) and the job stores the resolved path; a path that leaves the root is refused like other input (`400`, `details.errors`).",
         "operationId": "postApiV1JobsDefine",
         "requestBody": {
           "required": true,
@@ -3444,7 +3444,7 @@
           "Store"
         ],
         "summary": "Fork",
-        "description": "Copies the state at `target` into a new store `dir`: `{fork}` (409: the directory exists). With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
+        "description": "Copies the state at `target` into a new store `dir`: `{fork}` (409: the directory exists). With a file root (`ContextBuilder::file_root`, not covered by the compatibility policy) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
         "operationId": "postApiV1StoreFork",
         "requestBody": {
           "required": true,
@@ -3661,7 +3661,7 @@
           "Store"
         ],
         "summary": "Fork an attic entry",
-        "description": "Copies an attic entry into a new store `dir`. With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
+        "description": "Copies an attic entry into a new store `dir`. With a file root (`ContextBuilder::file_root`, not covered by the compatibility policy) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
         "operationId": "postApiV1StoreAtticFork",
         "requestBody": {
           "required": true,
@@ -3794,7 +3794,7 @@
           "Store"
         ],
         "summary": "Back up",
-        "description": "A verified backup into `dir` (default `<store>-backup`; an existing backup takes an increment). With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
+        "description": "A verified backup into `dir` (default `<store>-backup`; an existing backup takes an increment). With a file root (`ContextBuilder::file_root`, not covered by the compatibility policy) `dir` must resolve inside it (a relative `dir` is relative to the root, not to the store's directory): 403 otherwise.",
         "operationId": "postApiV1StoreBackup",
         "requestBody": {
           "required": true,
@@ -4521,7 +4521,7 @@
         }
       },
       "E403FileRoot": {
-        "description": "With a file root (`ContextBuilder::file_root`, EXPERIMENTAL): a `dir` that resolves outside it (a relative `dir` is resolved under the root; `..` and symbolic links are resolved): `'<dir>' is outside the server's file root: paths must lie inside the server's file root (a relative path is resolved under it)`. Without a `dir` the default directory next to the store is used, unchecked.",
+        "description": "With a file root (`ContextBuilder::file_root`, not covered by the compatibility policy): a `dir` that resolves outside it (a relative `dir` is resolved under the root; `..` and symbolic links are resolved): `'<dir>' is outside the server's file root: paths must lie inside the server's file root (a relative path is resolved under it)`. Without a `dir` the default directory next to the store is used, unchecked.",
         "content": {
           "application/problem+json": {
             "schema": {
@@ -4531,7 +4531,7 @@
         }
       },
       "E500FileRoot": {
-        "description": "With a file root (`ContextBuilder::file_root`, EXPERIMENTAL) that is not an existing directory (the host's configuration): `the server's file root is not an existing directory: ask the host's operator`.",
+        "description": "With a file root (`ContextBuilder::file_root`, not covered by the compatibility policy) that is not an existing directory (the host's configuration): `the server's file root is not an existing directory: ask the host's operator`.",
         "content": {
           "application/problem+json": {
             "schema": {

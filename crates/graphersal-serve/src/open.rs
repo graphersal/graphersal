@@ -1,4 +1,4 @@
-//! Opening the databases a server serves (EXPERIMENTAL): a Store read-write
+//! Opening the databases a server serves (not covered by the compatibility policy): a Store read-write
 //! ([`open_store`]), the base of layers read from a Store ([`layer_base_of_store`]) and a
 //! layer store over a given base ([`open_layer_store`]). [`open_store_with`] and
 //! [`open_layer_store_with`] do the same with the host's own [`StoreOptions`] (the journal's

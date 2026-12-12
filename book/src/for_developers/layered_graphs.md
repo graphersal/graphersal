@@ -6,7 +6,7 @@ changes or removes. From outside a layer is an ordinary storage (`GraphStorage`)
 traversal API, the Rhai DSL, GQL, saved queries and the session all run on it the same way they
 run on a `TraversalGraph`. The base never changes: each layer stores only its own difference.
 
-> **EXPERIMENTAL in 0.12.x**, like the `GraphStorage` trait. A layer can be saved as a layer
+> **Not covered by the compatibility policy**, like the `GraphStorage` trait. A layer can be saved as a layer
 > snapshot or kept in a layer Store; a damaged layer Store is not repaired, and a few catalog
 > kinds are not supported on a layer yet (see [Limitations](#limitations)).
 
@@ -72,7 +72,7 @@ assert!(stats.total_bytes() < stats.shared_bytes);
 `LayeredGraph::over(Arc<TraversalGraph>)` takes the bare base graph. The embedding models of
 the base's database are not part of the storage: a Store, a recovered view or a `.gsnap` read
 attaches their registry to the `Graph<TraversalGraph>` wrapper, and `Graph::into_inner` leaves
-it behind. `graphersal::storage::LayerBase` (EXPERIMENTAL) is the frozen base together with
+it behind. `graphersal::storage::LayerBase` (not covered by the compatibility policy) is the frozen base together with
 that registry, a display name and the base's identity:
 
 - `LayerBase::from_graph(Graph<TraversalGraph>)` takes the storage and its registry (a

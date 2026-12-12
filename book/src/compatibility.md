@@ -10,7 +10,7 @@ page says; where a surface has no deprecation mechanism yet, the page says what 
 - **Version numbers.** Every crate of the workspace, the Python package and the web playground
   share one version number and follow [Semantic Versioning](https://semver.org). Before 1.0, a
   **minor release** (0.10 to 0.11) may break a surface; a **patch release** (0.10.1 to 0.10.2)
-  does not, except for the surfaces marked EXPERIMENTAL or internal below. Every break is listed in
+  does not, except for the surfaces below that this policy does not cover (internal). Every break is listed in
   the minor release's notes with its upgrade step ([Release Notes](release_notes/release_notes_0.10.0.md)
   are the record; there is no separate changelog).
 - **Additive changes are free**: a new step, function, endpoint, field, option, flag or tool can
@@ -21,19 +21,20 @@ page says; where a surface has no deprecation mechanism yet, the page says what 
 - **The deprecation window is at least two minor releases**: an element deprecated in 0.N is still
   present in 0.N+1 and may be removed from 0.N+2 on. It may stay longer; it is never removed in a
   patch release.
-- **No guarantee** for items marked EXPERIMENTAL or internal: they may change in any release, a
-  patch release included. This covers the `GraphStorage` trait and its associated types,
-  `PersistentStorage`, `AnyGraph`, `StoreDir`, `graphersal-storage-tests`, the crates
+- **No guarantee** for the items this policy does not cover (internal items): they may change in
+  any release, a patch release included. These are the `GraphStorage` trait and its associated types,
+  `PersistentStorage`, `AnyGraph`, `StoreDir`, `LayeredGraph`, `graphersal-storage-tests`, the crates
   `graphersal-session`, `graphersal-mcp` and `graphersal-serve` (their Rust API; the public HTTP
   API `graphersal-serve` serves has its own rules below), the WebAssembly engine's JS API,
-  the AI Chat, and the HTTP endpoints only Graphersal's own UI uses (`/api/ui/...`). A crate that
-  depends on an EXPERIMENTAL crate pins its exact version during 0.x.
+  the AI Chat, the UI profiles, the host options of the HTTP API (allow-list mode, run administration,
+  `Request::mark_read_only`), and the HTTP endpoints only Graphersal's own UI uses (`/api/ui/...`). A crate that
+  depends on one of these crates pins its exact version during 0.x.
 
 ## Surface by surface
 
 ### Rust crates
 
-The public API of `graphersal` outside the EXPERIMENTAL items is stable within a minor line: a
+The public API of `graphersal` outside the items this policy does not cover is stable within a minor line: a
 patch release changes it only additively. The rules that keep a change additive (public enums and
 result structs `#[non_exhaustive]`, a default for every new trait method, `Result` for every
 method that touches shared state) are part of the project's coding rules, and
@@ -91,11 +92,11 @@ in its path (from 0.11.0 on):
 
 - **Public**, under `/api/v1/...`, described by `openapi.json` (data access: queries, profiling,
   reads, the change feed) and `openapi-admin.json` (database management). These two files are
-  not EXPERIMENTAL (they carry no `x-experimental` marker). Additions come in any
+  covered by this policy (they carry no `x-experimental` marker). Additions come in any
   release; a removal or other breaking change goes deprecate-then-remove with the window above.
   An incompatible redesign would come as a new path version (`/api/v2`), and `GET /api/info`
   `api` (`graphersal-database/1`) names the major version a server speaks.
-- **Internal**, under `/api/ui/...`, described by `openapi-ui.json` (EXPERIMENTAL, with
+- **Internal**, under `/api/ui/...`, described by `openapi-ui.json` (not covered by this policy, with
   `x-experimental` and `x-internal: true` on every operation): the endpoints only Graphersal's own UI uses. No guarantee: they may change in
   any release.
 - **Deprecation**: a deprecated operation is marked in the OpenAPI file (`deprecated: true`,
@@ -131,7 +132,7 @@ titles and HTTP statuses, `ETag`/`If-Match` semantics, and the keys of `GET /api
 (`api`, `api_version`, `capabilities`). **What it does not promise:** the texts of `detail` and
 `help` (free text), the `/api/ui/` endpoints and their answers (any casing, any shape), the
 internals of a `profile` (its metric names and plan texts), the order of keys inside an object,
-and the EXPERIMENTAL Rust API of `graphersal-serve` and `graphersal-session`.
+and the Rust API of `graphersal-serve` and `graphersal-session`, which this policy does not cover.
 
 A compatibility check compares the two public files with the snapshot of the last release on
 every test run and lists breaks, retirements and new deprecations for the release review. The

@@ -1,4 +1,4 @@
-// Profile cards (EXPERIMENTAL, like the profile API): how `api.card(label, row, options)`
+// Profile cards (not covered by the compatibility policy, like the profile API): how `api.card(label, row, options)`
 // (js/profile-api.js) shows one row by the profile's card template for `label`
 // (js/ui-profiles.js `cards: {<label>: template}`). The view is components/profile-card.js;
 // this file is the pure model (no DOM, no Vue; tests/profile-cards.test.mjs).

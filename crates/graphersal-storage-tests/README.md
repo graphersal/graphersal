@@ -3,7 +3,7 @@
 Conformance tests for implementations of the [`graphersal`](https://crates.io/crates/graphersal)
 `GraphStorage` trait.
 
-> **EXPERIMENTAL.** Like the `GraphStorage` trait itself, this suite may change in any minor
+> **Not covered by the compatibility policy.** Like the `GraphStorage` trait itself, this suite may change in any minor
 > release before 1.0 (also in a 0.12.x release): items may be added, renamed or tightened when the
 > trait changes. Pin the exact version, the same as `graphersal`'s.
 
@@ -72,7 +72,7 @@ In this repository the suite runs against `TraversalGraph`, `&mut TraversalGraph
 `Arc<TraversalGraph>`, the read-only `&TraversalGraph` and `&NoSchema<TraversalGraph>` (the blanket `&G` view), a wrapper outside `graphersal` that keeps the trait's
 schema defaults (`tests/no_schema/mod.rs`), and `Forwarding` (also by `&mut`).
 
-## The `Forwarding` helper (EXPERIMENTAL)
+## The `Forwarding` helper (not covered by the compatibility policy)
 
 `graphersal_storage_tests::forwarding::Forwarding` is a test helper, not part of the contract: a `GraphStorage` that
 forwards every method to a wrapped `TraversalGraph` (units, commit hooks, change capture, schema, catalog, statistics,
@@ -93,7 +93,7 @@ use graphersal_storage_tests::forwarding::Forwarding;
 let graph = std::sync::Arc::new(Graph::new(Forwarding::new(TraversalGraph::tinkerpop_modern())));
 ```
 
-## The `Failing` helper (EXPERIMENTAL)
+## The `Failing` helper (not covered by the compatibility policy)
 
 `graphersal_storage_tests::failing::Failing` wraps a `Forwarding` and fails on demand: its shared `Faults`
 switches make the statistics, the property indexes, the index lookups, `begin_unit`, `rollback_unit` (after the

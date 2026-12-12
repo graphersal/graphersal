@@ -595,7 +595,7 @@ fn the_default_listing_stays_within_its_budget() {
     // (it is what every agent pays in context before its first call).
     let host = TestHost::modern();
     for (read_only, instructions, tools, tool_count) in
-        [(false, 3_473, 24_000, 27), (true, 3_579, 15_500, 19)]
+        [(false, 3_459, 24_000, 27), (true, 3_565, 15_500, 19)]
     {
         let cost = Mcp::new(read_only, None, false)
             .prompt_cost(&host)

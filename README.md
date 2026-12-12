@@ -76,7 +76,7 @@ ORDER BY coworker
 [Run it in the playground](https://play.graphersal.dev/#/play?graph=modern&lang=gql&q=%2F%2F%20who%20created%20software%20together%20with%20marko%3F%0AMATCH%20(me%3Aperson%20%7Bname%3A%20%27marko%27%7D)-%5B%3Acreated%5D-%3E(s%3Asoftware)%3C-%5B%3Acreated%5D-(other%3Aperson)%0AWHERE%20other%20%3C%3E%20me%0ARETURN%20other.name%20AS%20coworker%2C%20s.name%20AS%20software%0AORDER%20BY%20coworker&run=1).
 GQL reads and writes (`INSERT`, `SET`, `REMOVE`, `DELETE`), and familiar Cypher spellings such as
 `CREATE`, `MERGE`, `UNWIND` or `toUpper()` are accepted as aliases where they mean the same, so a
-query you already know usually runs as it is. GQL support is experimental and grows from release to
+query you already know usually runs as it is. GQL support grows from release to
 release: [GQL Queries](https://graphersal.dev/gql/index.html),
 [the supported subset](https://graphersal.dev/gql/subset.html).
 
@@ -102,7 +102,7 @@ permissions as Gremlin.
 - **GQL, the ISO standard.** Pattern queries with `MATCH`, `OPTIONAL MATCH`, aggregation,
   subqueries, quantified paths and `UNION`, and writes with `INSERT`, `SET`, `REMOVE`, `DELETE` and
   `MERGE`; Cypher spellings are accepted as aliases. Run a query with `g.gql("MATCH ...")`, in the
-  playground's GQL tab, through MCP, or save it as a named query (experimental).
+  playground's GQL tab, through MCP, or save it as a named query.
 - **Gremlin, two ways.** Build traversals in Rust or write them as text in the Gremlin DSL, in
   snake_case or in Gremlin's own camelCase (`has_label` or `hasLabel`). The same text runs in the
   browser, on the command line, from Python and through an AI agent.
@@ -113,7 +113,7 @@ permissions as Gremlin.
 - **AI agents on your graph.** The server speaks the Model Context Protocol (MCP), so Claude Code or
   another MCP client can query the graph you are looking at, in GQL or in Gremlin. In the playground's AI Chat tab you ask
   about your graph in plain language, and the model of your choice writes and runs the queries
-  (experimental).
+  (not covered by the compatibility policy).
 - **Values with real types.** Besides numbers, strings, UUIDs and nested JSON: five date and time
   types modelled on PostgreSQL (time zones from the IANA database, calendar-correct arithmetic,
   TinkerPop's date steps), and vectors for embeddings (`f32`, `f16`, `i8`, `bit`) with exact
@@ -245,7 +245,7 @@ Graphersal 0.5 is an early release line, built with the care of a database:
   ([GQL conformance](https://graphersal.dev/gql/conformance.html)); how far the Cypher compatibility
   forms agree with Neo4j's behaviour is measured against the openCypher TCK on every test run
   ([TCK compliance](https://graphersal.dev/gql/tck_compliance.html)), and no supported construct
-  gives a wrong result there. GQL is experimental: its subset grows, and an answer may still change.
+  gives a wrong result there. GQL's subset grows from release to release.
 - **Tested hard.** About 90 % line coverage; randomized differential tests and fuzzing of queries,
   file decoders, checkpoints and backups run in every `cargo test`, with long budgets before each
   release. A query that goes wrong ends in an error with a `help()` text, never in a crash.
@@ -253,9 +253,11 @@ Graphersal 0.5 is an early release line, built with the care of a database:
   byte in the [format specification](https://graphersal.dev/persistence/format.html); every
   decoder treats its input as hostile.
 - **Clear stability labels.** Within 0.12.x the public API of `graphersal` (outside the items
-  marked experimental), the DSL and the schema format change only additively. GQL, the storage
-  traits (`GraphStorage`, `PersistentStorage`, `StoreDir`) and the AI Chat are experimental, and the
-  dev server's HTTP API is internal.
+  the compatibility policy does not cover), the DSL, the schema format and the dev server's
+  public HTTP API (`/api/v1`) change only additively, and an HTTP element is deprecated before it
+  is removed. The storage traits (`GraphStorage`, `PersistentStorage`, `StoreDir`), the AI Chat
+  and the UI-internal `/api/ui` endpoints are not covered by the compatibility policy
+  ([Compatibility Policy](https://graphersal.dev/compatibility.html)).
 
 Graphersal is **not a complete copy of TinkerPop.** Read
 [Graphersal and TinkerPop](https://graphersal.dev/concepts/graphersal_and_tinkerpop.html) for what

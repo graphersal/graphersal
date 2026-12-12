@@ -1,4 +1,4 @@
-// The graph view of a UI profile (EXPERIMENTAL, like the profile API): the pure model behind
+// The graph view of a UI profile (not covered by the compatibility policy, like the profile API): the pure model behind
 // `api.graph(data, options)` (js/profile-api.js) and components/profile-graph.js. No DOM, no Vue;
 // tested in tests/profile-graph.test.mjs.
 //

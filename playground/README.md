@@ -257,7 +257,7 @@ the Query panel's header (`setTabLanguage`). The pure logic is `js/gql-tab.js`:
   is a Rhai script as before. **Save as query…** of a GQL tab hands `{language: 'gql', query,
   params}` to the saved-query editor (`draftFromGql`).
 
-### AI Chat tabs (dev server with `--ai`, EXPERIMENTAL)
+### AI Chat tabs (dev server with `--ai`, not covered by the compatibility policy)
 
 "+" in the tab strip offers **Query** (`Alt+N`) or **AI Chat**: a tab of kind `ai` (its own accent
 colour, `--ai-accent`/`--ai-soft` in both themes) that shows the chat (`components/ai-chat.js`) in

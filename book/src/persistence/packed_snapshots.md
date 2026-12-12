@@ -28,7 +28,7 @@ assert_eq!(loaded.graph_id(), graph.graph_id());
 `graph.write_snapshot(w)` and `TraversalGraph::read_snapshot(r)` are the same with default
 options.
 
-Your own storage (EXPERIMENTAL): `persist::write_snapshot` takes any storage that implements
+Your own storage (not covered by the compatibility policy): `persist::write_snapshot` takes any storage that implements
 `graphersal::storage::PersistentStorage` (for a shared graph pass `&*graph.read()`), and
 `persist::read_snapshot_into(reader, &options, MyStorage::default())` loads a snapshot into an
 empty one through the trait's load sink. The same graph gives the same bytes in every storage.

@@ -647,7 +647,7 @@ pub fn traversal_limit_defaults() -> Vec<(&'static str, ElementProperty)> {
 pub(crate) const OPTIMIZER_DISABLED: &str = "optimizer.disabled";
 
 /// Option key that force-enables named optimizer rules that default to off for this execution,
-/// e.g. `g.with("optimizer.enabled", ["some_experimental_rule"])`. As of this crate's current
+/// e.g. `g.with("optimizer.enabled", ["some_opt_in_rule"])`. As of this crate's current
 /// rule set, every rule already defaults to on, so this has nothing to force on yet; it exists so
 /// a future opt-in rule can be turned on without a new mechanism.
 pub(crate) const OPTIMIZER_ENABLED: &str = "optimizer.enabled";

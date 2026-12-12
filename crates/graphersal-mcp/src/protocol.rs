@@ -1073,7 +1073,7 @@ model: vertices and edges with labels and properties) that a user works with LIV
 playground at the same time; the browser reloads when you change the graph. Prefer GQL, the ISO graph \
 query language (it also accepts the Cypher spellings, such as CREATE and UNWIND), for reading and \
 writing data: the `gql` tool takes the query text as it is (MATCH ... WHERE ... RETURN, rows as \
-JSON objects, INSERT / CREATE, SET, REMOVE, DELETE and MERGE writes; experimental, see its \
+JSON objects, INSERT / CREATE, SET, REMOVE, DELETE and MERGE writes; see its \
 description). Use `query` for what GQL does not cover: Gremlin (Apache TinkerPop) in Rhai syntax, \
 and scripts with several statements (see its description). Use `get_schema`/`statistics`/`graph_info` \
 to learn the data first, and the schema tools to read or evolve the schema. Before writing a \

@@ -16,7 +16,7 @@ use crate::value::PropertyMap;
 /// replayed. The snapshot functions and the Store (`graphersal::persist`) need it; a storage
 /// without it can still be queried through the DSL and the session, but not stored.
 ///
-/// **EXPERIMENTAL in 0.12.x**, like [`GraphStorage`]: methods may change in any 0.12.x release.
+/// **Not covered by the compatibility policy**, like [`GraphStorage`]: methods may change in any release.
 /// Guides: the book pages `persistence/store_own_storage.md` (a `Store<S>`) and
 /// `for_developers/custom_storage.md` (every front end).
 ///
@@ -175,7 +175,7 @@ pub trait PersistentStorage: GraphStorage + Send + Sync + 'static {
     /// names it by id, like any edge) and [`Self::finish_load`]. Nothing is validated, recorded
     /// or reported to a hook (the patch was valid when written).
     ///
-    /// **EXPERIMENTAL**, like the trait. Default: [`GraphError::Unsupported`] (a storage that is
+    /// **Not covered by the compatibility policy**, like the trait. Default: [`GraphError::Unsupported`] (a storage that is
     /// not a layer). `Err` for a layer: the base holds no element of the entry's id
     /// ([`GraphError::VertexNotFound`], [`GraphError::EdgeNotFound`]) or the element is removed
     /// already; the load fails with it.
@@ -193,7 +193,7 @@ pub trait PersistentStorage: GraphStorage + Send + Sync + 'static {
     /// the same base through [`Self::load_base_patch`] and the ordinary load sink, it gives the
     /// same layer.
     ///
-    /// **EXPERIMENTAL**, like the trait. Default: `Ok(None)`, a storage that is not a layer (an
+    /// **Not covered by the compatibility policy**, like the trait. Default: `Ok(None)`, a storage that is not a layer (an
     /// encoder then writes every element).
     #[allow(clippy::type_complexity)] // the parts borrow the storage and name its handle types
     fn layer_parts(
@@ -209,7 +209,7 @@ pub trait PersistentStorage: GraphStorage + Send + Sync + 'static {
 /// [`PersistentStorage::load_base_patch`]. Values are logical (plain strings, no storage
 /// coding).
 ///
-/// **EXPERIMENTAL**, like [`PersistentStorage`]. Built with its constructors.
+/// **Not covered by the compatibility policy**, like [`PersistentStorage`]. Built with its constructors.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub enum BasePatch {
@@ -314,7 +314,7 @@ impl BasePatch {
 /// the EMPTY layer it loads into for its base's identity (a snapshot of a layer over another
 /// base is refused).
 ///
-/// **EXPERIMENTAL**, like [`PersistentStorage`]. Built with [`LayerParts::new`].
+/// **Not covered by the compatibility policy**, like [`PersistentStorage`]. Built with [`LayerParts::new`].
 #[non_exhaustive]
 pub struct LayerParts<'a, V, E> {
     /// The identity of the base the layer is over (what a layer snapshot records).

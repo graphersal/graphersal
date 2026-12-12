@@ -30,7 +30,7 @@ const USE_GRAPH: &str = "use_graph";
 const GRAPH_ARG: &str = "graph";
 
 /// The graphs a directory endpoint serves ([`Mcp::handle_directory`]), implemented by the host
-/// over its registry. EXPERIMENTAL like the crate.
+/// over its registry. Not covered by the compatibility policy, like the crate.
 ///
 /// Every method answers from the host's own state and may be called for every request: keep
 /// them cheap (no session job). A refusal is an [`McpError`] whose message the agent reads as

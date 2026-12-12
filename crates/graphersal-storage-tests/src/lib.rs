@@ -1,6 +1,6 @@
 //! Conformance tests for [`GraphStorage`](graphersal::storage::GraphStorage) implementations.
 //!
-//! **EXPERIMENTAL**, like the trait itself: the `GraphStorage` trait and this suite may change
+//! **Not covered by the compatibility policy**, like the trait itself: the `GraphStorage` trait and this suite may change
 //! in any minor release before 1.0 (also in a 0.12.x release). Pin the exact version
 //! (`graphersal-storage-tests = "=0.12.0"`, the same version as `graphersal`).
 //!

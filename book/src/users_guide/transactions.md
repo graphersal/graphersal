@@ -611,7 +611,7 @@ and runs the events in the required order: `before_commit` of the user hooks in 
 order, then the journal's. The storage assigns the commit sequence number first and does nothing
 fallible after an `Ok` (the journal has written its record); on a veto it rolls back and calls
 `after_rollback(&RollbackReason::from_error(&err))`. `GraphStorage::mark` forwards to
-`CommitHooks::mark`. With feature `persist`, `PersistentStorage` (EXPERIMENTAL) adds what a
+`CommitHooks::mark`. With feature `persist`, `PersistentStorage` (not covered by the compatibility policy) adds what a
 snapshot and a Store need: the lineage id, the commit position (`raise_position`, never lowered),
 a load sink (`load_vertex`, `load_edge`, `load_schema`, `load_definition`, `finish_load`; outside
 units, no hooks, no schema scan), `clear` (keeps the hooks and the journal), `attach_journal` and

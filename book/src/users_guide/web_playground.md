@@ -20,7 +20,7 @@ smaller. Without the build output the page explains how to build it.
 The same UI also runs against the CLI as a local engine, without WebAssembly:
 `graphersal --graph <src> --server` (DEV mode, unstable, local only; see
 [Dev Server and MCP](../persistence/dev_server.md)). There the Query panel can also open an
-[AI Chat](../persistence/dev_server.md#ai-chat) tab (EXPERIMENTAL, `--ai FILE`): an LLM agent that
+[AI Chat](../persistence/dev_server.md#ai-chat) tab (`--ai FILE`; not covered by the compatibility policy): an LLM agent that
 answers questions by querying the served graph. In the WebAssembly playground that tab is read-only.
 
 ## What it does
@@ -222,7 +222,7 @@ to each of its queries (or a **Run in the playground** link under a block with o
 
 ## UI profiles
 
-> **EXPERIMENTAL.** UI profiles and the profile API may change in any release, like the dev
+> **Not covered by the compatibility policy.** UI profiles and the profile API may change in any release, like the dev
 > server's hosting core.
 
 One playground code base serves several pages: a **UI profile** says what the page shows. The
@@ -240,7 +240,7 @@ unless something asks for another one. A profile names:
 | `can` | what the user can reach: `true`, `false`, `"wasm"` (only in the browser playground) or `"server"` (only with the dev server) per key; a key left out is `false` |
 | `cards` | card templates per label for the profile's tabs (may be empty; see [Cards](#cards)) |
 | `graph` | styles of the profile's graph views per label, classes and legend entries (may be empty; see [Graph views](#graph-views)) |
-| `styles` | optional (EXPERIMENTAL): `["<path>.css", ...]`, one to eight style sheets of the profile, relative paths below `files` like the modules; the page links each one once it has the profile, so a host need not change `index.html` |
+| `styles` | optional (not covered by the compatibility policy): `["<path>.css", ...]`, one to eight style sheets of the profile, relative paths below `files` like the modules; the page links each one once it has the profile, so a host need not change `index.html` |
 | `files` | where the module files are: `""` (next to the page) or a path ending in `/` on the same origin |
 
 The `can` keys: the top bar's `devBadge`, `mcp`, `share`, `view`, `catalog`, `optimize`, `store`,
@@ -259,7 +259,7 @@ names no profile opens `full`). The dev server takes it from `graphersal --serve
 NAME|FILE` (a built-in name or a JSON file with a profile object) and tells the page through
 `GET /api/info` (`ui_profile`); a host built on the server's core sets it with
 `ContextBuilder::ui_profile`. A host that is not the dev server can deliver a profile too
-(EXPERIMENTAL): the page talks to any Graphersal host, recognized by `"api": "graphersal-database/1"`
+(not covered by the compatibility policy): the page talks to any Graphersal host, recognized by `"api": "graphersal-database/1"`
 in its `GET /api/info` (every host built on the server's core answers it); `server` only names
 the host (`ContextBuilder::server_name`, for example `"graphersal-server"`), and an answer
 without `api` (a static file server, an older host) leaves the page in the browser
@@ -285,14 +285,14 @@ parameters from the address (`#/play?tab=<id>&key=value`), and `api`, the **prof
 | `toast(kind, text)` | a notification: `info`, `success`, `warn` or `error` |
 | `navigate(tab, params)` | shows another tab of the profile (and puts it into the address) |
 | `theme` | `mode`, `dark` and `token(name)`, the value of a colour token such as `accent` |
-| `info` | the profile's name and title, whether the engine is the dev server, its version and read-only flag; `info.host` (EXPERIMENTAL) is the server's `GET /api/info` answer as the host sent it, with fields of the host's own (for example an upload limit), `null` in the browser playground |
+| `info` | the profile's name and title, whether the engine is the dev server, its version and read-only flag; `info.host` (not covered by the compatibility policy) is the server's `GET /api/info` answer as the host sent it, with fields of the host's own (for example an upload limit), `null` in the browser playground |
 
 A module that cannot be loaded, has no default export or fails while rendering shows an error
 card in its tab; the other tabs keep working.
 
 **A host's home page.** A server that serves the playground for several graphs, each under its
 own prefix such as `/db/<name>/` (`GET /api/info` `mount_path`), shows the graph's name in the top
-bar. When its `GET /api/info` also has `home` (EXPERIMENTAL), the name links there: `home` is a
+bar. When its `GET /api/info` also has `home` (not covered by the compatibility policy), the name links there: `home` is a
 path from the server root that starts with `/` (`"/"` is the root itself, `"/admin/"` a page
 below it). The page turns it into a link relative to itself, climbing one level per segment of
 `mount_path`, so `home: "/"` under `/db/acme/` links to `../../`, and a proxy that puts the whole
@@ -469,7 +469,7 @@ an error naming the reason). See [the HTTP API](../persistence/dev_server.md#the
 
 ### Request headers of a host
 
-> **EXPERIMENTAL**, like UI profiles.
+> **Not covered by the compatibility policy**, like UI profiles.
 
 A host whose server wants more on every request than the playground sends (for example a token,
 `Authorization: Bearer <token>`) tells the playground before it starts: a classic script that
@@ -493,7 +493,7 @@ the host's own, add the header themselves.
 
 ### Login of a host
 
-> **EXPERIMENTAL**, like UI profiles.
+> **Not covered by the compatibility policy**, like UI profiles.
 
 A host that requires a login (for example a multi-database server serving the playground under
 `/db/<name>/`) answers an API request of a visitor who is not logged in with `401` and names its

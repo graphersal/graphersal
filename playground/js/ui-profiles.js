@@ -1,4 +1,4 @@
-// UI profiles (EXPERIMENTAL): what one playground code base shows. A profile names the page's
+// UI profiles (not covered by the compatibility policy): what one playground code base shows. A profile names the page's
 // title, its tabs (the built-in workspace and/or tabs of its own, ES modules of the profile),
 // the tab it starts on and what the user can reach (`can`: the top-bar buttons, the panels, the
 // Query tab kinds). The built-in `full` profile is the playground as it always was; `demo` is a
@@ -37,7 +37,7 @@
 //             template format and its checks are js/profile-cards.js (an object, may be empty)
 //   graph     the styles of `api.graph` views per label, classes and legend entries: the
 //             format and its checks are js/profile-graph.js (an object, may be empty)
-//   styles    optional (EXPERIMENTAL): ['<path>.css', ...], 1..8 style sheets of the profile,
+//   styles    optional (not covered by the compatibility policy): ['<path>.css', ...], 1..8 style sheets of the profile,
 //             relative paths below `files` like the modules, each once; the page adds a
 //             `<link rel="stylesheet">` for each (`applyProfileStyles`, called by store.js)
 //             once the profile is resolved, so a host need not edit index.html for them.

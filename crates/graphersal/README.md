@@ -68,8 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - Persistence: lossless snapshots, a write-ahead journal, and the Store (one directory or one file
   = one graph) with point-in-time views, fork, rollback, verified backups and repair; the format is
   a [public specification](https://graphersal.dev/persistence/format.html).
-- Your own storage: the whole engine is generic over the `GraphStorage` trait (EXPERIMENTAL in
-  0.12.x), with the conformance suite `graphersal-storage-tests`.
+- Your own storage: the whole engine is generic over the `GraphStorage` trait (not covered by the compatibility policy), with the conformance suite `graphersal-storage-tests`.
 
 ## Features
 

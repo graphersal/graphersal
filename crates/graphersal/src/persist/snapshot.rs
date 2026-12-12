@@ -1452,7 +1452,7 @@ pub fn read_snapshot_into<S: PersistentStorage, R: Read>(
 /// whole-graph snapshot is refused with [`PersistError::SnapshotKindMismatch`] (and a layer
 /// snapshot read with [`read_snapshot`] the same way).
 ///
-/// **EXPERIMENTAL**, like [`LayeredGraph`](crate::storage::LayeredGraph).
+/// **Not covered by the compatibility policy**, like [`LayeredGraph`](crate::storage::LayeredGraph).
 ///
 /// ```rust
 /// use std::sync::Arc;

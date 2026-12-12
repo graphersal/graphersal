@@ -1,7 +1,7 @@
 //! [`Failing`]: a storage whose backend fails on demand, to check that the engine reports a
 //! storage error instead of panicking or answering with made-up data.
 //!
-//! **EXPERIMENTAL**, like the rest of this crate. It wraps a [`Forwarding`] (so it is not
+//! **Not covered by the compatibility policy**, like the rest of this crate. It wraps a [`Forwarding`] (so it is not
 //! `TraversalGraph` either) and forwards every method; a [`Faults`] switch makes one group of
 //! methods return [`GraphError::StorageFailed`]: the statistics, the property indexes, the index
 //! lookups, opening a unit, rolling a unit back or discarding it (the wrapped graph IS rolled

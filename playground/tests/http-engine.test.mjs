@@ -462,7 +462,7 @@ test('info() names the API mode: allow-list only when the server says so', async
   assert.equal((await odd.info()).apiMode, 'full');
 });
 
-// The host's request headers (`window.GRAPHERSAL_ENGINE = {headers}`, EXPERIMENTAL).
+// The host's request headers (`window.GRAPHERSAL_ENGINE = {headers}`, not covered by the compatibility policy).
 
 test('hostHeaders: valid entries are kept, problems name the header but never its value', () => {
   assert.deepEqual(hostHeaders(undefined), { headers: {}, problems: [] });

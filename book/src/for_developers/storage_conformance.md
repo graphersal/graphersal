@@ -1,10 +1,10 @@
 # Storage Conformance Tests
 
-> `GraphStorage` is **experimental in 0.12.x**: its methods and associated types may change in any
-> 0.12.x release (`LayeredGraph`, a layer over a frozen base, implements it since 0.7.0). The trait's own rustdoc
+> `GraphStorage` is **not covered by the compatibility policy**: its methods and associated types may change in any
+> release (`LayeredGraph`, a layer over a frozen base, implements it since 0.7.0). The trait's own rustdoc
 > is the implementer's guide: handles, units, capabilities, change capture and statistics.
 
-The crate `graphersal-storage-tests` (on crates.io, **EXPERIMENTAL** like the trait: it may break in any minor
+The crate `graphersal-storage-tests` (on crates.io, **not covered by the compatibility policy**, like the trait: it may break in any minor
 release before 1.0, so pin the exact version) runs one contract against any `GraphStorage` implementation. Add it
 as a dev-dependency (`graphersal-storage-tests = "=0.12.0"`) and, in a test of the implementing crate:
 

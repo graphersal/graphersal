@@ -667,7 +667,7 @@ struct PersistentOps<S: GraphStorage> {
     open_store: fn(Arc<dyn StoreDir>, StoreOptions) -> StoreResult,
 }
 
-/// The [`GraphFactory`] of the storage `S` (EXPERIMENTAL, like the session's other boundary
+/// The [`GraphFactory`] of the storage `S` (not covered by the compatibility policy, like the session's other boundary
 /// types). There is no specialisation, so the constructor says what `S` can do:
 ///
 /// - [`StorageKind::new`] for any `S: GraphStorage + Default`: graphs only. A loaded graph is

@@ -1,6 +1,6 @@
 // One module tab of a UI profile (js/ui-profiles.js `tabs: [{id, title, module}]`): loads the
 // profile's ES module with `defineAsyncComponent(() => import(files + module))` and renders its
-// default export with the props `api` (js/profile-api.js, EXPERIMENTAL) and `params` (the tab's
+// default export with the props `api` (js/profile-api.js, not covered by the compatibility policy) and `params` (the tab's
 // address parameters). A module that cannot be loaded, has no default export or throws while
 // rendering shows an error card in its tab; the rest of the page keeps working.
 

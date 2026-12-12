@@ -50,7 +50,7 @@ default = ["dev-server", "ai", "model2vec"]
 # (the crate `graphersal-mcp`).
 dev-server = ["dep:tiny_http", "dep:graphersal-mcp", "dep:graphersal-serve"]
 # `--ai FILE`: the AI Chat of the dev server, an LLM agent working on the served graph
-# (EXPERIMENTAL). `ureq` calls the provider (OpenAI-compatible Chat Completions or Anthropic
+# (not covered by the compatibility policy). `ureq` calls the provider (OpenAI-compatible Chat Completions or Anthropic
 # Messages) over HTTPS; `lz4_flex` (already in the tree through graphersal's `persist`)
 # compresses the stored chat history; `rand` (already in the tree through graphersal) makes the
 # conversation ids unguessable.

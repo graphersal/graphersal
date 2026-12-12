@@ -460,8 +460,7 @@ columns in the order written (compact JSON, paged like query's: at most max_rows
 (INSERT, Cypher CREATE; SET; REMOVE; DELETE; MERGE): it is ONE transaction, a failing query changes nothing, and the answer \
 says whether it changed the graph (with the net vertex and edge count changes) and the new \
 commit number; run writes only when the user asked for that change (a read-only server refuses \
-them). No Rhai escaping is needed: pass the GQL text as it is. GQL support is experimental (its \
-subset and answers may still change between versions); the query tool with Gremlin stays the \
+them). No Rhai escaping is needed: pass the GQL text as it is. GQL covers the subset listed below; the query tool with Gremlin stays the \
 complete interface.
 
 Supported: MATCH with comma-separated patterns of node patterns \

@@ -44,7 +44,7 @@ excerpts on this page come from it.
 | `LayerBase::from_snapshot_file(path, options)` | feature `persist`, native | Loads a base from a `.gsnap` file. |
 | `BaseRef` | `graphersal::storage` | The base's identity: lineage id, commit sequence number and commit time. It is `Copy + Hash + Eq`, so it can key the pool. |
 | Layer stores | `Store::create_layer` / `open_layer` | Keep a customer's layer durable. A layer store records the `BaseRef` of its base, and opens only over a base with that identity. |
-| `open_store`, `layer_base_of_store`, `open_layer_store` (`_with` forms: own `StoreOptions`) | `graphersal-serve` | Open the stores of a host serving many databases and answer what the open found (a backup opened read-only, damage, an unclean close, models not served) as data, `OpenNote`. `open_store_with(dir, open, store_options)` and `open_layer_store_with(dir, &base, open, store_options)` take the host's own `StoreOptions`, such as a journal durability per database (`with_durability`); the plain forms use `StoreOptions::new()` (0.10.1). EXPERIMENTAL. |
+| `open_store`, `layer_base_of_store`, `open_layer_store` (`_with` forms: own `StoreOptions`) | `graphersal-serve` | Open the stores of a host serving many databases and answer what the open found (a backup opened read-only, damage, an unclean close, models not served) as data, `OpenNote`. `open_store_with(dir, open, store_options)` and `open_layer_store_with(dir, &base, open, store_options)` take the host's own `StoreOptions`, such as a journal durability per database (`with_durability`); the plain forms use `StoreOptions::new()` (0.10.1). Not covered by the compatibility policy. |
 | `Host::serves_layer` | `graphersal-mcp` | Makes the `initialize` instructions name `layer()`, `has_layer()` and `g.layer_diff()`. |
 | Route tag | `graphersal-mcp` | `Host::session_route` puts the version into the session id: `<route>~<id>`. |
 | `graphersal_mcp::session_route(id)` | `graphersal-mcp` | Reads the route out of an id, without checking the id. |
@@ -53,10 +53,10 @@ excerpts on this page come from it.
 | `ContextBuilder::mcp_session_route(Some(..))` | `graphersal-serve`, feature `mcp` | Sets the route tag of the sessions this context starts. |
 | `ContextBuilder::shared_mcp` / `mcp_profile` | `graphersal-serve`, feature `mcp` | One MCP endpoint for every context, with a profile per context. |
 | `GraphResolver`, `Server::ready_with` | `graphersal-serve` | The extension point that picks the context of each request. |
-| `Request::mark_read_only` | `graphersal-serve` | Serves one request read-only: the host's router or `RequestFilter` marks it, for a caller with read access only (see "Read-only requests" below). EXPERIMENTAL. |
-| `ContextBuilder::file_root`, `jobs_outside_file_root` | `graphersal-serve` | Confines every file path a client names (backup jobs, catalog loads, fork and backup directories) to one directory (see "File root" below). EXPERIMENTAL. |
-| `SessionStore`, `Mcp::with_session_store`, `Mcp::forget_sessions_of` | `graphersal-mcp` | Keeps the MCP session table across restarts, and ends the sessions of a revoked identity (see "Sessions survive a restart" below). EXPERIMENTAL. |
-| `GraphDirectory`, `Mcp::handle_directory` | `graphersal-mcp` | One MCP endpoint over all graphs: the agent lists them, selects one per session and may switch (see below). EXPERIMENTAL. |
+| `Request::mark_read_only` | `graphersal-serve` | Serves one request read-only: the host's router or `RequestFilter` marks it, for a caller with read access only (see "Read-only requests" below). Not covered by the compatibility policy. |
+| `ContextBuilder::file_root`, `jobs_outside_file_root` | `graphersal-serve` | Confines every file path a client names (backup jobs, catalog loads, fork and backup directories) to one directory (see "File root" below). Not covered by the compatibility policy. |
+| `SessionStore`, `Mcp::with_session_store`, `Mcp::forget_sessions_of` | `graphersal-mcp` | Keeps the MCP session table across restarts, and ends the sessions of a revoked identity (see "Sessions survive a restart" below). Not covered by the compatibility policy. |
+| `GraphDirectory`, `Mcp::handle_directory` | `graphersal-mcp` | One MCP endpoint over all graphs: the agent lists them, selects one per session and may switch (see below). Not covered by the compatibility policy. |
 
 ### Base identity
 

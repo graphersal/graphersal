@@ -1,4 +1,4 @@
-// The AI Chat tab of the Query panel (EXPERIMENTAL, dev server with `--ai FILE` only): the
+// The AI Chat tab of the Query panel (not covered by the compatibility policy, dev server with `--ai FILE` only): the
 // transcript grouped by turn (`groupTurns`): the person's message, ONE collapsed group with the
 // turn's internal steps (interim assistant texts, the tool calls collapsible with the query, a
 // result summary and "Open in a query tab"; a live "Working" state while the turn runs), the

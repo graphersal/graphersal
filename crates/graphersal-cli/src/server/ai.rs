@@ -1,5 +1,5 @@
 //! `graphersal --server --ai FILE`: the AI Chat's agent loop and its endpoints
-//! `/api/ui/ai/conversations*`. **EXPERIMENTAL**, like the dev server.
+//! `/api/ui/ai/conversations*`. **Not covered by the compatibility policy**, like the dev server.
 //!
 //! The loop runs in this process (the API key never reaches the page): a turn sends the
 //! conversation to the configured provider ([`crate::ai::client::Client`]), runs the tool calls
@@ -332,7 +332,7 @@ impl Ai {
     pub(super) fn banner(&self) -> String {
         let config = self.config();
         format!(
-            "AI Chat (EXPERIMENTAL){}: model {} over {}; {}",
+            "AI Chat{}: model {} over {}; {}",
             if config.read_only { " (read-only)" } else { "" },
             config.model,
             config.provider.api_name(),
