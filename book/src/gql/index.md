@@ -1,10 +1,8 @@
 # GQL Queries
 
-> **Experimental.** GQL support is new in Graphersal 0.2.2 and marked experimental: its
-> [subset](subset.md) grows from version to version, and the answers of a construct
-> (its rows, errors and plans) may still change in a later version. Gremlin stays the complete,
-> stable interface: a `gql()` query runs as ordinary Gremlin steps, and this chapter shows the
-> Gremlin twin of each construct.
+> GQL support is the [subset](subset.md) listed in this chapter; it grows from release to
+> release. Gremlin stays the complete interface: a `gql()` query runs as ordinary Gremlin steps,
+> and this chapter shows the Gremlin twin of each construct.
 
 `g.gql(query)` runs a query written in **GQL**, the ISO standard graph query language
 (ISO/IEC 39075), on the same graph and the same engine as Gremlin. A GQL query describes the

@@ -111,7 +111,7 @@ fn run_saved_query_names_the_gql_call() {
 }
 
 /// The gql tool's description lists the stage 1b, 1c, 2a, 2b, 2c, 2d and 2e subset as supported,
-/// and the 3a, 3c, 3d and 3e writes (INSERT, CREATE, SET, REMOVE, DELETE, MERGE) as supported, calls GQL experimental
+/// and the 3a, 3c, 3d and 3e writes (INSERT, CREATE, SET, REMOVE, DELETE, MERGE) as supported
 /// and still names what is refused.
 #[test]
 fn gql_description_lists_stage_1b_and_what_is_still_refused() {
@@ -235,7 +235,7 @@ fn gql_description_lists_stage_1b_and_what_is_still_refused() {
     }
     assert!(GQL_REFERENCE.contains("a failing query changes nothing"));
     assert!(GQL_REFERENCE.contains("run writes only when the user asked"));
-    assert!(GQL_REFERENCE.contains("experimental"));
+    assert!(GQL_REFERENCE.contains("the query tool with Gremlin stays the complete interface"));
 }
 
 #[test]
