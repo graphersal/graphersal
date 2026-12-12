@@ -1,5 +1,4 @@
-<!-- DRAFT for graphersal 0.12.0: fill in the date and re-check against the merged code before the release. -->
-# Release 0.12.0 (draft)
+# Release 0.12.0
 
 A minor release that **fixes the HTTP API `/api/v1` in place, once**. `/api/v1` appeared in 0.11.0
 and was only days old, so few clients can depend on it; rather than freeze a design with mixed
@@ -47,6 +46,8 @@ snapshots, journals and backups of 0.11.1 are read and written exactly as before
   `POST /api/v1/cancel` takes `run_id` only.
 - **Revisions.** `ETag` on the stored schema and saved queries, `If-Match` / `If-None-Match` on
   `schema/set`, `schema/patch`, `queries/define` and `queries/drop` (`412`, codes `5009`, `5010`).
+- **Login of a host.** A host's `401` names its login page only in the problem's `details.login`;
+  the playground no longer reads a top-level `login` member.
 
 ### Rust
 
@@ -74,6 +75,6 @@ snapshots, journals and backups of 0.11.1 are read and written exactly as before
 - The page [HTTP API Errors](../http/errors.md), generated from the code table.
 - `limit` and `timeout_ms` options of the query endpoints; `columns` of a GQL answer.
 - `GET /api/v1/info`, the same answer as `GET /api/info`.
-
-- A host's `401` names its login page only in the problem document's `details.login`; the playground no
-  longer reads a top-level `login` member, and the `Problem` schema no longer lists it.
+- The public OpenAPI files carry real schemas of the client-core operations, problem responses, the
+  code table (`info.x-graphersal-error-codes`) and the markers `x-graphersal-writes`,
+  `x-graphersal-query`, `x-graphersal-client-core`.

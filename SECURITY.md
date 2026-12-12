@@ -4,7 +4,7 @@
 
 | Version | Supported |
 |---|---|
-| 0.11.x | yes (the latest 0.11 release) |
+| 0.12.x | yes (the latest 0.12 release) |
 
 Before 1.0 only the latest minor version receives fixes.
 
