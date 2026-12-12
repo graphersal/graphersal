@@ -296,7 +296,7 @@ OPTIONS:
                            --max-inflight-per-client, --max-connections, --drain-timeout),
                            under the SAFE script limits, --timeout 30000 and
                            --max-materialized-bytes 524288000 unless those flags say otherwise.
-        --layer            Run on an empty layer over the --graph (EXPERIMENTAL): the loaded
+        --layer            Run on an empty layer over the --graph (not covered by the compatibility policy): the loaded
                            graph becomes the frozen base, every write goes to the layer in
                            memory and nothing is saved (a Store is opened read-only, without
                            its lock; "Save to file" is refused). layer(), has_layer() and
@@ -304,7 +304,7 @@ OPTIONS:
                            --create-store and --read-only (--layer-store keeps a layer).
         --layer-store <DIR>
                            Run on the layer kept DURABLY in the layer store DIR over the
-                           --graph (EXPERIMENTAL): the base is a Store (opened read-only,
+                           --graph (not covered by the compatibility policy): the base is a Store (opened read-only,
                            without its lock) or a .gsnap, never written; every commit goes to
                            DIR's write-ahead log before it returns. DIR holds only the layer's
                            changes and opens only over the base it was created over (another
@@ -432,7 +432,7 @@ OPTIONS:
         --ui-profile <NAME|FILE>
                            With --server: the playground UI profile the pages show: a built-in
                            name (full, the default: the whole playground; demo) or a JSON file
-                           holding a profile object (EXPERIMENTAL; format in the book's Web
+                           holding a profile object (not covered by the compatibility policy; format in the book's Web
                            Playground page). Its tab modules are files of the UI: put them into
                            --ui-dir. An unknown name or an invalid object shows as an error in
                            the page.
@@ -473,7 +473,7 @@ OPTIONS:
                            same thing with a flag (--mcp-instructions, --mcp-query-tools,
                            --mcp-max-chars) and in the file is an error. graphersal mcp-cost
                            measures what a configuration costs. The AI Chat does not read it.
-        --ai <FILE>        With --server: EXPERIMENTAL AI Chat, an LLM agent working on the
+        --ai <FILE>        With --server: AI Chat (not covered by the compatibility policy), an LLM agent working on the
                            served graph. FILE is JSON: {"provider": "openai"|"anthropic",
                            "model": "<id>", "api_key_env": "<VARIABLE>", "base_url": null,
                            "read_only": false, "max_tool_calls_per_turn": 20,
@@ -481,7 +481,7 @@ OPTIONS:
                            compatible servers: Azure, OpenRouter, Groq, Ollama, LM Studio,
                            vLLM through base_url). The key is read from the environment
                            variable api_key_env names and stays in this process.
-        --admin-runs       With --server: EXPERIMENTAL run administration. GET /api/v1/admin/runs
+        --admin-runs       With --server: run administration (not covered by the compatibility policy). GET /api/v1/admin/runs
                            lists every queued or running query of every client (pages, MCP
                            agents, the AI Chat) with the beginning of its text, and POST
                            /api/v1/admin/runs/cancel {"id": N} kills one; the playground shows a

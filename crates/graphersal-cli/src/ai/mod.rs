@@ -1,5 +1,5 @@
 //! The AI Chat of the dev server (`graphersal --server --ai FILE`, feature `ai`):
-//! **EXPERIMENTAL**, like the dev server.
+//! **Not covered by the compatibility policy**, like the dev server.
 //!
 //! - [`config`]: the `--ai FILE` JSON (provider, model, key from an environment variable,
 //!   limits), read strictly;
