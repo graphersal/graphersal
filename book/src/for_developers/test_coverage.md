@@ -55,8 +55,9 @@ cargo llvm-cov report --package graphersal --ignore-filename-regex "$IGN" --html
 `mdbook test` compiles every Rust block of the book against the library. A plain `mdbook test book` fails
 ("crate graphersal not linked"), because rustdoc needs the compiled crate and `mdbook` cannot pass `--extern`.
 `book/test.sh` does the whole job: it builds `graphersal` with `script,io,display,serde,persist,gql` into its own
-target directory (`target/mdbook-test`, so exactly one rlib exists) and runs `mdbook test` with that library path and
-a `rustdoc` shim that adds the `--extern`.
+target directory (`target/mdbook-test`, so exactly one rlib exists; it finds the rlib and the dependency directories in
+both cargo's older `debug/deps` layout and the newer per-package `debug/build/*/*/out` layout) and runs `mdbook test`
+with those library paths and a `rustdoc` shim that adds the `--extern`.
 
 ```sh
 book/test.sh
