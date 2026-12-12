@@ -24,7 +24,10 @@ use std::sync::Arc;
 
 use compact_str::CompactString;
 
-pub use components::{MemoryComponent, MemoryComponents, MemorySource, register_memory_source};
+pub use components::{
+    LoadedModelMemory, MemoryComponent, MemoryComponents, MemorySource, loaded_model_memory,
+    register_memory_source,
+};
 
 use crate::graph::compression::CompressionStats;
 use crate::graph::memory::MemoryStats;

@@ -172,6 +172,7 @@ mod layered_vector_tests;
 mod layered_visibility_tests;
 mod lazy_materialization_tests;
 mod list_function_tests;
+mod loaded_model_memory_tests;
 mod logical_map_tests;
 mod math_tests;
 mod mem_store_tests;
