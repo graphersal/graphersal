@@ -26,19 +26,22 @@
 //! Not cached: a text that fails to compile (its error is raised again on the next call, by
 //! compiling again) and a text longer than [`MAX_CACHED_TEXT`]. One cache per thread (Rhai's
 //! AST is not `Send`), like the compiled saved-query bodies and the GQL plan cache: no lock, each
-//! worker thread warms its own entries. It holds at most [`CACHE_CAPACITY`] texts and starts
-//! over when full; a text compiled under other settings replaces its entry. Every lookup of a
+//! worker thread warms its own entries. It holds at most
+//! [`crate::exec::query_cache_capacity`] texts (256 unless the host sets it, at run time) and
+//! evicts the least recently used one when full (`query_cache.rs`); a text compiled under other
+//! settings replaces its entry. Every lookup of a
 //! cacheable text emits a `trace` event (target `graphersal::script::ast_cache`, field `hit`).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::query_cache::Lru;
 use rhai::{AST, Dynamic, Engine, EvalAltResult, OptimizationLevel, Scope};
 
-/// How many compiled scripts one thread keeps before it starts over (the GQL plan cache's
-/// capacity, decided 2026-12-04).
-pub(crate) const CACHE_CAPACITY: usize = 256;
+/// How many compiled scripts one thread keeps by default (the GQL plan cache's capacity,
+/// decided 2026-12-04); [`crate::exec::set_query_cache_capacity`] changes it at run time.
+#[cfg(test)]
+pub(crate) const CACHE_CAPACITY: usize = crate::query_cache::DEFAULT_CAPACITY;
 
 /// The longest script text (in bytes) the cache keeps; a longer one is compiled on every call.
 /// Equal to the GQL plan cache's `MAX_CACHED_TEXT` (decided 2026-12-04; test
@@ -97,7 +100,7 @@ struct Entry {
 
 thread_local! {
     /// The compiled scripts of this thread, by text.
-    static COMPILED: RefCell<HashMap<Box<str>, Entry>> = RefCell::new(HashMap::new());
+    static COMPILED: RefCell<Lru<Entry>> = RefCell::new(Lru::default());
     /// The variables of this thread's global modules (`register::global_module_variables`).
     static GLOBAL_VARIABLES: Box<[Box<str>]> = crate::script::register::global_module_variables()
         .into_iter()
@@ -139,7 +142,7 @@ fn compiled(
     let settings = ParseSettings::of(engine);
     let hit = COMPILED.with(|cache| {
         cache
-            .borrow()
+            .borrow_mut()
             .get(script)
             .filter(|entry| entry.settings == settings)
             .map(|entry| entry.ast.clone())
@@ -158,16 +161,13 @@ fn compiled(
     }
     let ast = Rc::new(compile(engine, scope, script)?);
     COMPILED.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= CACHE_CAPACITY && !cache.contains_key(script) {
-            cache.clear();
-        }
-        cache.insert(
-            script.into(),
+        cache.borrow_mut().insert(
+            script,
             Entry {
                 settings,
                 ast: ast.clone(),
             },
+            crate::query_cache::capacity(),
         );
     });
     Ok(ast)

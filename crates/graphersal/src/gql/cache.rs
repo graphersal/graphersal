@@ -33,7 +33,8 @@
 //!
 //! One cache per thread, like the compiled bodies of saved queries (`script/saved_query.rs`):
 //! no lock, no `Send` requirement, and each worker thread warms its own entries. It holds at
-//! most [`CACHE_CAPACITY`] entries and starts over when full.
+//! most [`crate::exec::query_cache_capacity`] entries (256 unless the host sets it, at run time)
+//! and evicts the least recently used one when full (`query_cache.rs`).
 //!
 //! Debug builds check every hit: the text is parsed and bound again and must give the cached
 //! binding, and a reused plan must equal the one planned afresh. With the environment variable `GRAPHERSAL_GQL_CACHE_CHECK` set (debug builds only),
@@ -41,17 +42,19 @@
 //! test suite exercises the warm path for every query it runs.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::bind::BoundQuery;
 use super::lower::template::Template;
 use super::plan::LogicalPlan;
 use super::planner::PlannerFacts;
+use crate::query_cache::Lru;
 use crate::{CompactString, ElementProperty};
 
-/// How many prepared queries one thread keeps before it starts over.
-pub(crate) const CACHE_CAPACITY: usize = 256;
+/// How many prepared queries one thread keeps by default;
+/// [`crate::exec::set_query_cache_capacity`] changes it at run time.
+#[cfg(test)]
+pub(crate) const CACHE_CAPACITY: usize = crate::query_cache::DEFAULT_CAPACITY;
 
 /// The longest query text (in bytes) the cache keeps; a longer one is prepared on every call.
 pub(crate) const MAX_CACHED_TEXT: usize = 16 * 1024;
@@ -283,12 +286,12 @@ impl Prepared {
 
 thread_local! {
     /// The prepared queries of this thread, by text.
-    static PREPARED: RefCell<HashMap<Box<str>, Rc<Prepared>>> = RefCell::new(HashMap::new());
+    static PREPARED: RefCell<Lru<Rc<Prepared>>> = RefCell::new(Lru::default());
 }
 
 /// The prepared query of `text`, when this thread has one.
 pub(crate) fn get(text: &str) -> Option<Rc<Prepared>> {
-    let hit = PREPARED.with(|cache| cache.borrow().get(text).cloned());
+    let hit = PREPARED.with(|cache| cache.borrow_mut().get(text).cloned());
     #[cfg(test)]
     stats::count(if hit.is_some() {
         stats::Event::Hit
@@ -304,11 +307,9 @@ pub(crate) fn insert(text: &str, prepared: Rc<Prepared>) {
         return;
     }
     PREPARED.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= CACHE_CAPACITY {
-            cache.clear();
-        }
-        cache.insert(text.into(), prepared);
+        cache
+            .borrow_mut()
+            .insert(text, prepared, crate::query_cache::capacity());
     });
 }
 

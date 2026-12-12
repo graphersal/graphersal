@@ -145,7 +145,7 @@ fn long_texts_and_scopes_with_constants_are_compiled_every_time() {
 }
 
 #[test]
-fn a_full_cache_starts_over() {
+fn a_full_cache_evicts_the_least_recently_used_text() {
     clear();
     let graph = Arc::new(GraphSource::tinkerpop_modern());
     let limits = ScriptLimits::default();
@@ -153,13 +153,19 @@ fn a_full_cache_starts_over() {
         run(&graph, &format!("{i} + 1"), &[], &limits);
     }
     assert_eq!(len(), CACHE_CAPACITY);
-    // A text already held does not empty the cache.
+    // A text already held does not evict anything, and is the hot one afterwards.
     run(&graph, "0 + 1", &[], &limits);
     assert_eq!(len(), CACHE_CAPACITY);
     run(&graph, "one more", &[], &limits);
     assert_eq!(len(), CACHE_CAPACITY, "a failing text is not kept");
     run(&graph, "1000 + 1", &[], &limits);
-    assert_eq!(len(), 1);
+    assert_eq!(len(), CACHE_CAPACITY, "one text left, the others stay");
+    let before = counts();
+    run(&graph, "0 + 1", &[], &limits);
+    assert_eq!(delta(before), [1, 0, 0], "the hot text survived");
+    let before = counts();
+    run(&graph, "1 + 1", &[], &limits);
+    assert_eq!(delta(before), [0, 1, 1], "the oldest text was evicted");
 }
 
 #[test]

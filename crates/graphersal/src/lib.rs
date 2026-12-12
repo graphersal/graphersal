@@ -60,6 +60,9 @@ pub mod system_journal;
 pub mod temporal;
 // The traversal pipeline (source, steps, optimizer, execution) and the property values:
 // internal; the public items are re-exported by `prelude`, `profile` and `exec`.
+// The capacity and LRU eviction of the per-thread query-text caches (script, gql).
+#[cfg_attr(not(any(feature = "script", feature = "gql")), allow(dead_code))]
+pub(crate) mod query_cache;
 pub(crate) mod traversal;
 pub(crate) mod value;
 pub mod vector;
