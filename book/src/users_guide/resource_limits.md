@@ -404,6 +404,27 @@ known segments, marked "process total not tracked"; with the ceiling turned off
 peak against the per-query limit `traversal.max_materialized_bytes` is the PROFILE's
 `query_memory` ("Peak memory" in the playground's Profile panel).
 
+## The query text caches
+
+Every worker thread keeps the compiled form of the scripts it ran and the prepared form of the GQL
+queries it ran (one cache of each kind per thread, 256 texts by default), so a text sent again
+with other parameter values skips the parse. When a cache is full the **least recently used** text
+makes room, so the texts a workload keeps using stay while one-off texts pass through.
+
+The size is one process-wide setting, shared by every graph and database (the caches belong to
+threads, not to databases), and changes without a restart:
+
+```rust
+use graphersal::exec;
+exec::set_query_cache_capacity(1024).unwrap(); // texts per thread and cache; 0 turns the caches off
+assert_eq!(exec::query_cache_capacity().unwrap(), 1024);
+```
+
+A thread applies a new value at its next insert: a larger one lets its cache grow, a smaller one
+evicts the least recently used texts down to it. The largest value is 1 048 576. Each cached text
+costs memory in proportion to its length and its compiled form (texts over 16 KiB are never
+cached).
+
 ## Strings built by steps
 
 `script.max_string_size` bounds the strings a *script* builds; **`traversal.max_string_bytes`**

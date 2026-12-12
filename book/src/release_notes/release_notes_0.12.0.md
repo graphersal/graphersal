@@ -72,6 +72,7 @@ snapshots, journals and backups of 0.11.1 are read and written exactly as before
 
 ## Added
 
+- `exec::set_query_cache_capacity` / `query_cache_capacity`: the size of the per-thread caches of compiled scripts and prepared GQL queries (256 by default) changes at run time, `0` turns them off; a full cache now evicts the least recently used text instead of emptying itself ([the query text caches](../users_guide/resource_limits.md#the-query-text-caches)).
 - The page [HTTP API Errors](../http/errors.md), generated from the code table.
 - `limit` and `timeout_ms` options of the query endpoints; `columns` of a GQL answer.
 - `GET /api/v1/info`, the same answer as `GET /api/info`.

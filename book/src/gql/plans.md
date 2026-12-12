@@ -37,7 +37,9 @@ $n`, a condition that is only a parameter, a regular expression compiled once, a
 list or map literal, whether a value can become `has()`), a call with a different value builds
 its steps again and keeps them too, up to four forms per plan. The optimizer, limits, options,
 the schema and permissions apply on every run as before. Queries that `CALL` a saved query are
-prepared on every call. A thread keeps up to 256 query texts.
+prepared on every call. A thread keeps up to 256 query texts (the compiled scripts of the Rhai DSL share the setting), the
+least recently used one making room for a new one; a host changes the number without a restart,
+see [the query text caches](../users_guide/resource_limits.md#the-query-text-caches).
 
 ## The internal steps
 

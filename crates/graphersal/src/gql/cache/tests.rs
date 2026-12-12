@@ -84,16 +84,29 @@ fn errors_calls_and_long_texts_are_not_cached() {
 }
 
 #[test]
-fn the_cache_starts_over_when_full() {
+fn a_full_cache_evicts_the_least_recently_used_text() {
     let graph = TraversalGraph::tinkerpop_modern();
     clear();
     for i in 0..CACHE_CAPACITY {
         rows(&graph, &format!("RETURN {i} AS x"), &[]);
     }
     assert_eq!(len(), CACHE_CAPACITY);
+    // The first text is used again: it is the hot one now, the second is the oldest.
+    let before = hits();
+    rows(&graph, "RETURN 0 AS x", &[]);
+    assert_eq!(hits() - before, 1);
     rows(&graph, "RETURN 'one more' AS x", &[]);
-    assert_eq!(len(), 1);
-    assert_eq!(rows(&graph, "RETURN 7 AS x", &[]), "[{\"x\": 7}]");
+    assert_eq!(len(), CACHE_CAPACITY, "one text left, the others stay");
+    let before = hits();
+    rows(&graph, "RETURN 0 AS x", &[]);
+    assert_eq!(hits() - before, 1, "the hot text survived");
+    let before = hits();
+    assert_eq!(rows(&graph, "RETURN 1 AS x", &[]), "[{\"x\": 1}]");
+    assert_eq!(
+        hits() - before,
+        0,
+        "the oldest text was evicted and is prepared again"
+    );
 }
 
 #[test]
