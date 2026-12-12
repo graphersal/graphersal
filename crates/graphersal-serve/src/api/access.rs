@@ -1,4 +1,4 @@
-//! The per-request access level (EXPERIMENTAL; plan `ai/graphersal-server-access/PLAN.md` A3):
+//! The per-request access level (not covered by the compatibility policy; plan `ai/graphersal-server-access/PLAN.md` A3):
 //! what a request the host marked read-only ([`crate::Request::mark_read_only`]) may do. ONE
 //! explicit table classifies every route of the core ([`route_access`]); a test walks the route
 //! arms of `api/mod.rs`, `api/store.rs` and `api/layout.rs` so a new route cannot stay

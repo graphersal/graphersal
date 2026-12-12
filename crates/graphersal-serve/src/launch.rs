@@ -1,4 +1,4 @@
-//! Launching a served graph (EXPERIMENTAL): a source ([`ServedSource`]) loaded into a new
+//! Launching a served graph (not covered by the compatibility policy): a source ([`ServedSource`]) loaded into a new
 //! session thread ([`launch`]), answered as a [`Launched`] whose
 //! [`Launched::context_builder`] is a [`ContextBuilder`] filled with what the load found.
 //!

@@ -159,7 +159,7 @@ impl HostCheck {
         self
     }
 
-    /// The checks with the host's own advice in their `403` answers (EXPERIMENTAL), instead of
+    /// The checks with the host's own advice in their `403` answers (not covered by the compatibility policy), instead of
     /// the default that names the CLI's flags (`--allowed-host`, `--host`): an unknown `Host`
     /// answers `unknown Host: <hint>`, a refused `Origin` `cross-origin request from <origin>
     /// refused (<hint>)`. A host with its own configuration names its own setting, e.g.

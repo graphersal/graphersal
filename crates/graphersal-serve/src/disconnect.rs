@@ -13,7 +13,7 @@ struct State {
 }
 
 /// A cheap clonable signal of the host: the client of one request is gone
-/// ([`crate::Request::with_disconnect`]). EXPERIMENTAL.
+/// ([`crate::Request::with_disconnect`]). Not covered by the compatibility policy.
 ///
 /// The core attaches the [`CancelToken`] of every run the request starts (a query, a layout
 /// slice, an MCP tool call), queued or running, reads and writes alike. [`Self::signal`]

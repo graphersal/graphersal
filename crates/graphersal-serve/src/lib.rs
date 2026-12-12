@@ -1,4 +1,4 @@
-//! **Internal crate, EXPERIMENTAL, no stability guarantees.** The minimal hosting core of
+//! **Internal crate, not covered by the compatibility policy, no stability guarantees.** The minimal hosting core of
 //! Graphersal's servers for ONE graph, without an HTTP library:
 //!
 //! - the hosted graph runtime: one [`graphersal_session::Session`] on its session thread with
@@ -35,7 +35,7 @@
 //! - the glue that implements `graphersal-mcp`'s `Host`/`Executor` over the runtime and serves
 //!   `POST /mcp` (feature `mcp`).
 //!
-//! Two EXPERIMENTAL helpers start a hosted graph: [`launch`] loads a [`ServedSource`] (a
+//! Two helpers start a hosted graph: [`launch`] loads a [`ServedSource`] (a
 //! sample, a graph file, a Store, a layer store, a graph the host loaded) into a new session
 //! thread and answers a [`Launched`] whose [`Launched::context_builder`] is pre-filled for the
 //! [`Context`]; [`open_store`], [`layer_base_of_store`] and [`open_layer_store`] open the
@@ -45,31 +45,31 @@
 //! journal's durability, ...).
 //!
 //! A host serving several graphs mounts each [`Context`] under a URL prefix (`/db/<name>/`,
-//! EXPERIMENTAL): it strips the prefix when it builds the [`Request`] and picks the context in
+//! not covered by the compatibility policy): it strips the prefix when it builds the [`Request`] and picks the context in
 //! its [`GraphResolver`]; [`ContextBuilder::mount_path`] only tells the clients where they are
 //! (`GET /api/info` `mount_path`, the MCP endpoint `<mount>/mcp`), [`HostCheck::with_hint`]
 //! puts the host's own advice into the `403` answers, and [`Request::copy_body_to`] streams an
 //! upload into a sink of the host.
 //!
 //! A host may also turn a served graph read-only and back while it is served, without
-//! reopening it (EXPERIMENTAL): [`ContextBuilder::runtime_read_only`],
+//! reopening it (not covered by the compatibility policy): [`ContextBuilder::runtime_read_only`],
 //! [`Context::set_read_only`], [`Context::is_read_only`]; every modifying request (HTTP API, MCP
 //! tools, scheduled jobs) is then refused with one message ([`READ_ONLY_HEADLINE`]).
 //!
-//! A host may also mark ONE request read-only (EXPERIMENTAL; [`Request::mark_read_only`], from
+//! A host may also mark ONE request read-only (not covered by the compatibility policy; [`Request::mark_read_only`], from
 //! its router or its [`RequestFilter`], e.g. for a user with read access only): that request
 //! runs its queries under the reading authorizer, every route that writes answers `409`
 //! ([`READ_ONLY_HEADLINE`], [`READ_ONLY_REQUEST_HELP`]), `/mcp` serves it under the context's
 //! MCP profile made read-only, and `GET /api/info` answers `readOnly: true` for it. Who may do
 //! what stays the host's decision: the core never authenticates anyone.
 //!
-//! A host may let the client calls that only read run in parallel (EXPERIMENTAL;
+//! A host may let the client calls that only read run in parallel (not covered by the compatibility policy;
 //! [`ContextBuilder::readers`]): `POST /api/v1/gql` and GQL saved queries that read run on
 //! reader threads beside the session thread, which keeps every write; a reader never sees a
 //! commit before it is complete (its journal sync included).
 //!
 //! A host may confine every file path a client names (backup jobs, catalog loads, the
-//! directories of Store forks and backups) to one directory (EXPERIMENTAL;
+//! directories of Store forks and backups) to one directory (not covered by the compatibility policy;
 //! [`ContextBuilder::file_root`]); the jobs of a store it loads it checks with
 //! [`jobs_outside_file_root`]. Without a root a client may name any path the process can write.
 //!

@@ -811,7 +811,7 @@ impl ContextBuilder {
         self
     }
 
-    /// The **runtime read-only toggle** (EXPERIMENTAL): [`Context::set_read_only`] turns
+    /// The **runtime read-only toggle** (not covered by the compatibility policy): [`Context::set_read_only`] turns
     /// read-only on and off while the graph is served, without reopening it; `help` is the help
     /// text of its refusals (`None`: [`crate::READ_ONLY_HELP`]), shown after
     /// [`crate::READ_ONLY_HEADLINE`]. [`Self::read_only`] is its initial value. Default: off
@@ -934,7 +934,7 @@ impl ContextBuilder {
     /// the UI shows `full`. The core passes the value through unchecked: the UI validates it
     /// and shows an unknown name or an invalid object as an error, never as another profile.
     /// The files a profile object's tabs load (`files` + `module`) are the host's to serve:
-    /// [`Ui`] serves only the embedded playground and the UI directory (EXPERIMENTAL).
+    /// [`Ui`] serves only the embedded playground and the UI directory (not covered by the compatibility policy).
     pub fn ui_profile(mut self, profile: Value) -> Self {
         self.ui_profile = Some(profile);
         self
@@ -943,7 +943,7 @@ impl ContextBuilder {
     /// The host's name, as `GET /api/info` `server.name` answers it (`"graphersal-server"`,
     /// ...); default: [`crate::DEFAULT_SERVER_NAME`], the CLI's dev server. It only names the
     /// host: the playground recognizes a Graphersal host by `api` ([`crate::API`]), never by
-    /// this name (EXPERIMENTAL).
+    /// this name (not covered by the compatibility policy).
     pub fn server_name(mut self, name: impl Into<String>) -> Self {
         self.server_name = Some(name.into());
         self
@@ -952,7 +952,7 @@ impl ContextBuilder {
     /// The host's own version, as `GET /api/info` `server.version` answers it; default:
     /// [`crate::VERSION`] (the dev server is the engine's own host). A host with its own
     /// release number (graphersal-server) sets it; `engine_version` stays this crate's
-    /// (EXPERIMENTAL).
+    /// (not covered by the compatibility policy).
     pub fn server_version(mut self, version: impl Into<String>) -> Self {
         self.server_version = Some(version.into());
         self
@@ -962,7 +962,7 @@ impl ContextBuilder {
     /// nothing hides them unless the host says so (graphersal-server does for an anonymous
     /// caller when its `show_version_to_anonymous` is off). This is the static switch; a host
     /// that decides per request marks the request ([`crate::Request::mark_hide_versions`]).
-    /// Default: `false` (EXPERIMENTAL).
+    /// Default: `false` (not covered by the compatibility policy).
     pub fn hide_versions(mut self, hide: bool) -> Self {
         self.hide_versions = hide;
         self
@@ -970,14 +970,14 @@ impl ContextBuilder {
 
     /// Whether the host is a development server, as `GET /api/info` `dev` tells the UI (the
     /// playground shows its "DEV SERVER" badge then); default: `false`. The CLI's dev server
-    /// sets it (EXPERIMENTAL).
+    /// sets it (not covered by the compatibility policy).
     pub fn dev(mut self, dev: bool) -> Self {
         self.dev = dev;
         self
     }
 
     /// The URL prefix a host serving several graphs mounts this context under (`/db/acme`),
-    /// EXPERIMENTAL. The core does not route by it: the HOST strips the prefix from the request
+    /// Not covered by the compatibility policy. The core does not route by it: the HOST strips the prefix from the request
     /// target when it builds the [`crate::Request`] (`/db/acme/api/info` -> `/api/info`, `/db/acme/`
     /// -> `/`) and picks the context in its [`crate::GraphResolver`]. The core only tells the
     /// clients where they are: `GET /api/info` answers it as `mount_path` (and `openapi` as
@@ -994,7 +994,7 @@ impl ContextBuilder {
         self
     }
 
-    /// The **allow-list mode** of the HTTP API (EXPERIMENTAL, like this crate): the context
+    /// The **allow-list mode** of the HTTP API (not covered by the compatibility policy, like this crate): the context
     /// answers only `GET /api/info` (with `api_mode: "allow-list"`), `GET /api/v1/changes` and
     /// `POST /api/v1/query` `{name, params}` for the saved queries `selection` selects, each run
     /// under `policy` (the engine authorizes the run once, before it starts: a write the policy
@@ -1014,7 +1014,7 @@ impl ContextBuilder {
         self
     }
 
-    /// The **run administration** (issue #32, EXPERIMENTAL): `GET /api/v1/admin/runs` lists every
+    /// The **run administration** (issue #32, not covered by the compatibility policy): `GET /api/v1/admin/runs` lists every
     /// queued or running run of this context's run registry ([`Runs::list`]) whatever its
     /// client (page, MCP session, AI Chat, a host's), with its id, client key, kind, state,
     /// start time, duration, the first [`crate::RUN_TEXT_HEAD_CHARS`] characters of its query
@@ -1250,7 +1250,7 @@ impl Context {
 
     /// Changes the session presets (the query limits, their ceilings, the Rhai limits and the
     /// script budget, as [`launch`](crate::launch) and [`ContextBuilder::presets`] took them) of
-    /// the served graph at run time, without reloading it (EXPERIMENTAL): every run that starts
+    /// the served graph at run time, without reloading it (not covered by the compatibility policy): every run that starts
     /// after the call (a query of the HTTP API, an MCP tool call, a scheduled query handed out)
     /// runs under `presets`, on the session thread and on every worker of a host's
     /// [`JobQueue`]; a run already running, or a scheduled run already handed out, keeps the

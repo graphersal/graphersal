@@ -1,4 +1,4 @@
-//! The session presets of a [`crate::Context`] and their change at run time (EXPERIMENTAL): a
+//! The session presets of a [`crate::Context`] and their change at run time (not covered by the compatibility policy): a
 //! host changes the query limits of a served graph
 //! ([`crate::Context::set_presets`]) without reloading it: connections, MCP sessions and the
 //! graph stay.
