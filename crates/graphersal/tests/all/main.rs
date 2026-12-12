@@ -345,6 +345,7 @@ mod vector_rule_upgrade_tests;
 mod vector_search_tests;
 mod vector_tests;
 mod verified_backup_tests;
+mod verify_incremental_tests;
 mod vertex_multi_label_tests;
 mod where_by_tests;
 mod where_label_equality_tests;

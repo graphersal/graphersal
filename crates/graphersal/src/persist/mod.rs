@@ -108,7 +108,7 @@ pub use store::{
     ModelCopy, ModelInfo, ModelRole, ModelSource, ModelState, NewModel, OpenReport, PruneReport,
     RepairOptions, RepairReport, RestoreBlobsReport, RollbackMode, RollbackReport,
     SnapshotLoadReport, Store, StoreInfo, StoreOptions, UpgradeReport, VectorWithoutRule,
-    VerifyProblem, VerifyReport,
+    VerifyOptions, VerifyProblem, VerifyReport,
 };
 pub use store::{NotScheduledJob, UserJobs};
 

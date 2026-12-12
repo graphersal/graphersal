@@ -534,6 +534,10 @@ pub enum StoreFailure {
     /// `attic_fork_dir`) refuse it (their layer forms take the base), and the repair,
     /// maintenance mode and the closed-store model commits do not work on layer stores.
     LayerStore,
+    /// The operation was cancelled through its [`CancelToken`](crate::exec::CancelToken) (a
+    /// verification with [`VerifyOptions::with_cancel`](super::VerifyOptions::with_cancel)):
+    /// it stopped at its next check and reported nothing; the store is unchanged.
+    Cancelled,
 }
 
 impl StoreFailure {
@@ -576,6 +580,7 @@ impl StoreFailure {
             StoreFailure::UpgradeModelDamaged => "upgrade_model_damaged",
             StoreFailure::AutoCheckpointFailed => "auto_checkpoint_failed",
             StoreFailure::LayerStore => "layer_store",
+            StoreFailure::Cancelled => "cancelled",
         }
     }
 
@@ -940,6 +945,14 @@ impl StoreFailure {
                  on layer stores: restore a backup of a damaged layer store, and change the \
                  embedding models in the base.",
                 &[("show the store and its base", "graphersal store info <dir>")],
+            ),
+            StoreFailure::Cancelled => help_text(
+                "The operation was cancelled through its CancelToken and stopped at its next \
+                 check; it reported nothing and changed nothing in the store (a verification \
+                 keeps in its record of verified files only what it read whole). Run it again \
+                 to completion; an incremental verification (VerifyOptions::with_incremental) \
+                 does not read again what was read before.",
+                &[("verify the store", "graphersal store verify <dir>")],
             ),
         }
     }

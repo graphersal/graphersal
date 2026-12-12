@@ -46,6 +46,7 @@ mod rollback;
 mod snapshot_dir;
 pub(crate) mod system_journal;
 mod upgrade;
+mod verified;
 mod wal_files;
 mod workload;
 #[cfg(feature = "persist-zip")]
@@ -89,6 +90,7 @@ pub use packed_load::read_snapshot_file;
 pub use rollback::{AtticEntry, ForkReport, RollbackMode, RollbackReport};
 pub(crate) use upgrade::upgradable_from;
 pub use upgrade::{ConvertedModel, MissingModel, UpgradeReport, VectorWithoutRule};
+pub use verified::VerifyOptions;
 pub use workload::{NotScheduledJob, UserJobs};
 
 pub(crate) use files::STORE_VERSION;
@@ -1124,6 +1126,25 @@ impl Store {
         )
     }
 
+    /// [`Store::verify_dir`] with options ([`VerifyOptions`]): cancellable and incremental as
+    /// for [`Store::verify_with`]. A closed directory takes no lock, so this form only READS
+    /// the record of verified files (an open writable store writes it).
+    pub fn verify_dir_with(
+        dir: impl IntoStoreDir,
+        options: &VerifyOptions,
+    ) -> Result<VerifyReport, PersistError> {
+        let outcome = maintenance::verify_run(
+            &DirPath::root(dir.into_store_dir()),
+            None,
+            maintenance::VerifyAs::Either,
+            options,
+        )?;
+        if outcome.cancelled {
+            return Err(verified::cancelled("verify the store"));
+        }
+        Ok(outcome.report)
+    }
+
     /// [`Store::backup`] of the store in `dir` by another process (no durable end there: the
     /// WAL is copied up to its last complete, valid record).
     pub fn backup_dir(
@@ -1807,6 +1828,44 @@ impl<S: PersistentStorage + Default> Store<S> {
     /// damage policy `maintenance` the store turns read-only ([`Store::damage_found`]).
     pub fn verify(&self) -> Result<VerifyReport, PersistError> {
         self.core.verify()
+    }
+
+    /// [`Store::verify`] with options ([`VerifyOptions`]): cancellable through a
+    /// [`CancelToken`](crate::exec::CancelToken) (then it fails with
+    /// [`StoreFailure::Cancelled`], reports no damage and changes nothing but the record of
+    /// verified files), and incremental (only what an earlier successful verification of this
+    /// store did not read whole, or what changed since, is read; book page "Verify").
+    ///
+    /// Unless [`VerifyOptions::with_record`] says `false`, an open WRITABLE store records what
+    /// this verification read whole without a problem in the sidecar `VERIFIED` (format spec
+    /// 4.8): instance data that no copy carries, whose loss only means the next incremental
+    /// verification reads everything. A verification that finds a problem removes the record
+    /// (so a damaged file is never recorded), a cancelled one keeps only what it read whole.
+    /// `verify()` reads and writes no record.
+    ///
+    /// ```
+    /// use graphersal::exec::CancelToken;
+    /// use graphersal::persist::{MemDir, Store, StoreOptions, VerifyOptions};
+    ///
+    /// let store = Store::create(MemDir::new(), StoreOptions::new())?;
+    /// let full = store.verify_with(&VerifyOptions::new())?;
+    /// let again = store.verify_with(&VerifyOptions::new().with_incremental(true))?;
+    /// assert!(full.is_ok() && again.is_ok() && again.incremental);
+    ///
+    /// let token = CancelToken::new();
+    /// token.cancel();
+    /// let err = store.verify_with(&VerifyOptions::new().with_cancel(token)).unwrap_err();
+    /// assert!(matches!(
+    ///     err,
+    ///     graphersal::persist::PersistError::Store {
+    ///         cause: graphersal::persist::StoreFailure::Cancelled,
+    ///         ..
+    ///     }
+    /// ));
+    /// # Ok::<(), graphersal::persist::PersistError>(())
+    /// ```
+    pub fn verify_with(&self, options: &VerifyOptions) -> Result<VerifyReport, PersistError> {
+        self.core.verify_with(options)
     }
 
     /// What the store does when damage is found on disk while it is open (format spec 5.2
@@ -3759,6 +3818,13 @@ impl StoreCore {
     }
 
     pub fn verify(&self) -> Result<VerifyReport, PersistError> {
+        self.verify_with(&VerifyOptions::new().with_record(false))
+    }
+
+    pub fn verify_with(&self, options: &VerifyOptions) -> Result<VerifyReport, PersistError> {
+        if options.cancelled() {
+            return Err(verified::cancelled("verify the store"));
+        }
         let _quiet = self.shared.operations.read();
         let _pin = self.pin_files("verify the store")?;
         // A layer store's snapshots load over its base (format spec 7.5).
@@ -3766,18 +3832,31 @@ impl StoreCore {
             Some(base) => maintenance::VerifyAs::Layer(base),
             None => maintenance::VerifyAs::Plain,
         };
-        let report = match maintenance::verify_as(&self.shared.dir, self.durable_position(), kind) {
-            Ok(report) => report,
-            // Both GRAPH copies unusable: damage of the open store's files too.
-            Err(err @ PersistError::NotAStore { .. }) => {
-                if self.tracks_damage() {
-                    self.shared
-                        .report_damage("verify", vec![problem_of(&self.shared.dir, &err)]);
+        let outcome =
+            match maintenance::verify_run(&self.shared.dir, self.durable_position(), kind, options)
+            {
+                Ok(outcome) => outcome,
+                // Both GRAPH copies unusable: damage of the open store's files too.
+                Err(err @ PersistError::NotAStore { .. }) => {
+                    if self.tracks_damage() {
+                        self.shared
+                            .report_damage("verify", vec![problem_of(&self.shared.dir, &err)]);
+                    }
+                    return Err(err);
                 }
-                return Err(err);
+                Err(err) => return Err(err),
+            };
+        // The record of verified files (format spec 4.8): only a writable store writes it.
+        if options.record && self.writable("verify the store").is_ok() {
+            match &outcome.record {
+                Some(record) => verified::write(&self.shared.dir, record),
+                None => verified::remove(&self.shared.dir),
             }
-            Err(err) => return Err(err),
-        };
+        }
+        if outcome.cancelled {
+            return Err(verified::cancelled("verify the store"));
+        }
+        let report = outcome.report;
         if !report.is_ok() && self.tracks_damage() {
             self.shared.report_damage("verify", report.problems.clone());
         }
@@ -5951,6 +6030,9 @@ fn copy_tree(
                 // Instance-local (format spec 4.7): never copied.
                 "LOCK" | "BACKUP" | system_journal::INSTANCE_FILE => continue,
                 workload::WORKLOAD_FILE if !same_store => continue,
+                // The record of verified files (format spec 4.8): a copy is a new file set,
+                // verified from scratch (an upgraded copy too: its files are rewritten).
+                verified::VERIFIED_FILE => continue,
                 _ if name.ends_with(".tmp") => continue,
                 _ => {}
             }
