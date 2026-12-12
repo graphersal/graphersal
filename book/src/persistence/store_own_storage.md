@@ -5,8 +5,8 @@ A Store keeps a graph in memory and its history on disk. By default that graph i
 in-memory storage (a type implementing `GraphStorage`) can keep it in a Store too: the Store is
 `Store<S>` for any `S` that implements `PersistentStorage`.
 
-> **EXPERIMENTAL.** `PersistentStorage`, like `GraphStorage` and `StoreDir`, may change in any
-> 0.12.x release.
+> **Not covered by the compatibility policy.** `PersistentStorage`, like `GraphStorage` and `StoreDir`, may change in any
+> release.
 
 The overview of everything a host storage implements and where it plugs in (the DSL, the
 session, the Store) is [Custom Storages](../for_developers/custom_storage.md).

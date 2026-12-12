@@ -12,12 +12,12 @@ Python package and the web playground are released with the same number:
 |---|---|---|
 | `graphersal` | crates.io | the library: engine, Rhai DSL, I/O, persistence (feature flags) |
 | `graphersal-session` | crates.io | the playground session logic, published because the CLI depends on it; internal, no stability guarantees |
-| `graphersal-mcp` | crates.io | the MCP endpoint of the servers (protocol, connections, tools, resources, operator configuration, profiles), published because the CLI depends on it; internal, EXPERIMENTAL, no stability guarantees (a dependent pins the exact version during 0.x) |
-| `graphersal-serve` | crates.io | the hosting core of the dev server (session thread, run registry, the playground HTTP API without an HTTP library, the embedded playground UI, extension points), published because the CLI depends on it; internal, EXPERIMENTAL, no stability guarantees (a dependent pins the exact version during 0.x) |
+| `graphersal-mcp` | crates.io | the MCP endpoint of the servers (protocol, connections, tools, resources, operator configuration, profiles), published because the CLI depends on it; internal, not covered by the compatibility policy, no stability guarantees (a dependent pins the exact version during 0.x) |
+| `graphersal-serve` | crates.io | the hosting core of the dev server (session thread, run registry, the playground HTTP API without an HTTP library, the embedded playground UI, extension points), published because the CLI depends on it; internal, not covered by the compatibility policy, no stability guarantees (a dependent pins the exact version during 0.x) |
 | `graphersal-cli` | crates.io | the `graphersal` binary: REPL, one-shot runner, `graphersal store`, the dev server |
 | `graphersal` (CLI binaries) | GitHub Release | prebuilt archives of the `graphersal` binary for four platforms, with `SHA256SUMS` and build provenance attestations |
 | web playground archive | GitHub Release | `graphersal-playground-v<version>.tar.gz`: the playground's static files with its WebAssembly engine (`playground/build.sh`), for a host that serves a playground running in the browser; in `SHA256SUMS` and the attestations |
-| `graphersal-storage-tests` | crates.io | the `GraphStorage` conformance suite, EXPERIMENTAL like the trait (pin the exact version) |
+| `graphersal-storage-tests` | crates.io | the `GraphStorage` conformance suite, not covered by the compatibility policy like the trait (pin the exact version) |
 | `graphersal` (Python) | wheels (abi3, Python 3.10+) | the PyO3 binding from `bindings/py-graphersal` |
 | web playground | static files | runs `graphersal-wasm` (not published; its JS API is internal to the playground) |
 
@@ -27,18 +27,17 @@ The same rules hold for every minor line before 1.0 (they held for 0.1.x to 0.10
 minor release (0.10 to 0.11) may break them, and its release notes list every break with the upgrade step
 ([Release Notes 0.11.0](../release_notes/release_notes_0.11.0.md)).
 
-- Stable within 0.12.x (additive changes only): the public API of `graphersal` outside the items marked
-  EXPERIMENTAL, the DSL and the schema format.
-- EXPERIMENTAL (may change in any 0.12.x release): the `GraphStorage` trait and its associated types,
-  `PersistentStorage`, `AnyGraph`, `StoreDir`, and `graphersal-storage-tests`; pin the exact version.
+- Stable within 0.12.x (additive changes only): the public API of `graphersal` outside the items the
+  compatibility policy does not cover, the DSL and the schema format.
+- Not covered by the compatibility policy (may change in any release): the `GraphStorage` trait and its associated types,
+  `PersistentStorage`, `AnyGraph`, `StoreDir`, `LayeredGraph` and `graphersal-storage-tests`; pin the exact version.
 - Internal: `graphersal-session`, the wasm crate's JS API, the dev server's MCP tools and its
   UI-internal HTTP endpoints (`/api/ui/...`, `openapi-ui.json`; `--server` is a development tool,
-  bound to the loopback interface unless `--host` or a container says otherwise), the experimental
-  AI Chat.
+  bound to the loopback interface unless `--host` or a container says otherwise), the AI Chat.
 - The public HTTP API (`/api/v1/...`, `openapi.json` and `openapi-admin.json`, from 0.11.0 on):
   additions in any release, removals only after a deprecation window of at least two minor
   releases ([Compatibility Policy](../compatibility.md#http-api)).
-- Internal and EXPERIMENTAL, no stability guarantees, changed in any release (a patch release
+- Internal, not covered by the compatibility policy, changed in any release (a patch release
   included): `graphersal-mcp` and `graphersal-serve`, the building blocks of Graphersal's own servers;
   a crate that depends on them pins their exact versions during 0.x.
 - The storage format has its own version numbers ([Format Versions and Upgrade](../persistence/store_versions.md)):

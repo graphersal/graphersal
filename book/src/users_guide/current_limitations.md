@@ -38,10 +38,10 @@ are not implemented yet in [TinkerPop Compliance](../for_developers/tinkerpop_co
   `g.with(key, value)` ([Execution Options Reference](execution_options_reference.md)).
 - **No `g.tx()`.** Every traversal is one unit of work; a host can run a whole script as one unit
   ([Transactions](transactions.md)).
-- **GQL is experimental.** [`g.gql()`](../gql/index.md) runs ISO GQL queries with the write
+- **GQL covers a subset.** [`g.gql()`](../gql/index.md) runs ISO GQL queries with the write
   clauses `INSERT` (Cypher `CREATE`), `SET`, `REMOVE`, `DELETE` and Cypher's `MERGE` (Cypher spellings as aliases, Cypher's map projections, comprehensions, `COUNT { }` /
   `COLLECT { }` and list predicates, `UNION` / `NEXT` and `CALL { }` subqueries, quantified path
-  patterns) as a start step; its subset and answers may still change between versions. `EXCEPT` /
+  patterns) as a start step; its subset grows from release to release. `EXCEPT` /
   `INTERSECT`, shortest paths and a quantifier nested in a quantified path pattern are not
   supported yet, an
   uncorrelated `CALL` body runs once per row (no caching), and Cypher's `FOREACH` is not

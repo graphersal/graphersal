@@ -48,7 +48,7 @@ query as a tool of its own.
 
 ## AI Chat in the playground
 
-> **EXPERIMENTAL.** The configuration and the tab change without notice.
+> **Not covered by the compatibility policy.** The configuration and the tab change without notice.
 
 With `--ai FILE` the agent loop runs inside the server itself: the Query panel's **+** opens an
 **AI Chat** tab where you ask questions in plain language. The server sends them to the LLM you

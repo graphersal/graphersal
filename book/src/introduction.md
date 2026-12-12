@@ -5,7 +5,7 @@ questions in **plain language** or in **Gremlin**. In the AI chat you simply wri
 know, and the model of your choice turns it into queries, runs them and answers. Gremlin is the
 query language of [Apache TinkerPop&trade;](https://tinkerpop.apache.org): start somewhere in a
 graph, walk along its edges, filter, group and count. Read queries may also be written in
-[GQL](gql/index.md), the ISO graph query language (Cypher-like patterns; **experimental**).
+[GQL](gql/index.md), the ISO graph query language (Cypher-like patterns).
 
 **Try it now in the [live playground](https://play.graphersal.dev/)**: the real engine in your
 browser, nothing to install. The source code, releases and issues are on
@@ -41,9 +41,9 @@ g.v().has("name", "marko").as("me")
   or write them as text in the Gremlin DSL, TinkerPop's steps in snake_case or in Gremlin's own
   camelCase (`hasLabel`, `outE`). The text runs the same everywhere: in the browser, in the command line,
   from Python and through an AI agent.
-- **GQL patterns (experimental).** [`g.gql(..)`](gql/index.md) runs ISO GQL queries
+- **GQL patterns.** [`g.gql(..)`](gql/index.md) runs ISO GQL queries
   (`MATCH (p:person)-[:knows]->(f) RETURN f.name`, `INSERT`, `SET`, `DELETE`, Cypher spellings as aliases) on the
-  same engine, and Gremlin steps may follow. Its subset and answers may still change between versions.
+  same engine, and Gremlin steps may follow. Its subset grows from release to release.
 - **A playground in the browser.** The real engine, compiled to WebAssembly: write a query, see a
   table, the graph drawing, the schema and the optimized plan. Nothing to install.
 - **A command line tool.** One-shot queries for shell scripts, an interactive REPL with completion
@@ -51,7 +51,7 @@ g.v().has("name", "marko").as("me")
 - **AI agents on your graph.** The server speaks the Model Context Protocol (MCP), so Claude Code
   or another MCP client can query the graph you are looking at. In the playground's AI Chat tab you
   ask about your graph in plain language, and the model of your choice writes and runs the queries
-  (experimental).
+  (not covered by the compatibility policy).
 - **Values with real types.** Besides numbers, strings, UUIDs and nested JSON: five
   [date and time types](dates/index.md) modelled on PostgreSQL (time zones from the IANA
   database, calendar-correct arithmetic, TinkerPop's date steps), and
@@ -83,7 +83,7 @@ g.v().has("name", "marko").as("me")
 | understand graphs and Gremlin first | [Why a Graph?](concepts/why_graphs.md) |
 | use it from code | [Rust Quick Start](library/rust.md), [Python Quick Start](library/python.md) |
 | look up a step or a rule | [The Gremlin DSL](dsl/writing_queries.md), [Step Reference](traversal/step_reference.md) |
-| query with GQL or Cypher-like patterns (experimental) | [GQL Queries](gql/index.md) |
+| query with GQL or Cypher-like patterns | [GQL Queries](gql/index.md) |
 | find a command | [Command Cheat Sheet](users_guide/command_cheat_sheet.md) |
 
 > **Graphersal is not a complete copy of TinkerPop.** It follows the TinkerPop specification for

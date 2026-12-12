@@ -62,10 +62,10 @@ snapshots, journals and backups of 0.11.1 are read and written exactly as before
   `write_script_results_json_with`; `ScriptExecution::columns()`, `result_count()`.
 - `storage::MutationCounts`, `GraphStorage::unit_mutation_counts` (default `None`).
 - `GraphSchema::revision()`, `Definition::revision()`.
-- `graphersal-session` (EXPERIMENTAL): the `run_*_text` functions have new signatures and return an
+- `graphersal-session` (internal, not covered by the compatibility policy): the `run_*_text` functions have new signatures and return an
   `ApiAnswer`; `QueryOptions`, `QueryRequest`, `SavedQueryRequest` are new; the public
   `run_gql` / `run_saved_query` Value forms are removed; session `Precondition` and `*_if` ops.
-- `graphersal-serve` (EXPERIMENTAL): `Problem`, `ProblemCode`, `HttpError::coded`, `Disconnect`
+- `graphersal-serve` (internal, not covered by the compatibility policy): `Problem`, `ProblemCode`, `HttpError::coded`, `Disconnect`
   (a client disconnect cancels and rolls back its run; graphersal-server uses it, the dev server
   does not), `VERSION`, `API`, `API_VERSION`, `ContextBuilder::server_version` / `hide_versions`;
   `PROTOCOL` is removed.
