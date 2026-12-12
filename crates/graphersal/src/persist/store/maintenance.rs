@@ -107,6 +107,21 @@ pub struct VerifyReport {
     /// under `blobs/`; it never makes an open store read-only. A blob file nothing references
     /// is a note (an orphan the next prune removes).
     pub blobs_checked: usize,
+    /// Whether this verification skipped what an earlier one covered: an incremental
+    /// verification ([`VerifyOptions::with_incremental`](super::VerifyOptions::with_incremental))
+    /// that found a usable record of verified files. `false` for a full verification, and for
+    /// an incremental one without such a record (it read everything).
+    pub incremental: bool,
+    /// The files of snapshots, WAL segments, attic entries and blobs this verification read
+    /// whole (`GRAPH`, the manifests' fixed parts, the `marks` file and the system journal are
+    /// read by every verification and not counted).
+    pub files_checked: usize,
+    /// The files an incremental verification did not read again, because an earlier successful
+    /// verification of this store read them whole and they are unchanged (names, lengths,
+    /// stamps). Always `0` for a full verification. [`Self::snapshots_checked`],
+    /// [`Self::segments_checked`], [`Self::records_checked`] and [`Self::blobs_checked`] count
+    /// only what was read.
+    pub files_skipped: usize,
     /// The missing or damaged blobs found (for the journal's `blob.damaged`).
     pub(crate) blob_faults: Vec<(crate::value::BlobRef, super::blobs::BlobFault)>,
 }
@@ -732,7 +747,12 @@ pub(super) fn models_in_files(
 /// checked as the tar of the model its definition names (a blob whose bytes check but whose
 /// content is no such tar is a problem); [`VerifyReport::models`] lists them with their
 /// states.
-fn verify_models(dir: &DirPath, report: &mut VerifyReport) {
+fn verify_models(
+    dir: &DirPath,
+    report: &mut VerifyReport,
+    skipped_blobs: &BTreeSet<String>,
+    options: &super::VerifyOptions,
+) {
     use super::ModelState;
     let infos = match super::model_catalog::catalog_in_files(dir) {
         Ok((definitions, schema)) => {
@@ -750,7 +770,12 @@ fn verify_models(dir: &DirPath, report: &mut VerifyReport) {
                             reason: "its blob is damaged".to_string(),
                         },
                     }
-                } else if !model.served() {
+                } else if !model.served()
+                    || skipped_blobs.contains(&super::blobs::blob_name(blob))
+                    || options.cancelled()
+                {
+                    // Not served, or checked as this model's tar by an earlier verification
+                    // (its blob is unchanged), or the run is being cancelled.
                     ModelState::NotLoaded
                 } else {
                     match check_model_blob(dir, definition.name(), model) {
@@ -848,6 +873,16 @@ fn check_model_tar(reader: impl std::io::Read, identity: &str) -> Result<(), Str
     Ok(())
 }
 
+/// What the blob part of [`verify_run`] skips and records.
+struct BlobRun<'a> {
+    previous: Option<&'a super::verified::Record>,
+    record: &'a mut super::verified::Record,
+    collect: bool,
+    options: &'a super::VerifyOptions,
+    /// The blobs (their names) an earlier verification covered, not read again.
+    skipped: BTreeSet<String>,
+}
+
 /// The blob part of [`verify`].
 /// `layer_store`: a referenced blob the store lacks is the base's (format spec 7.5), a note.
 fn verify_blobs(
@@ -855,8 +890,10 @@ fn verify_blobs(
     chain: &[(u128, u64)],
     layer_store: bool,
     report: &mut VerifyReport,
+    run: &mut BlobRun<'_>,
 ) {
     use super::blobs::{self, BlobError};
+    use super::verified::{Unit, UnitKind};
     let listing = match blobs::list_blobs(dir) {
         Ok(listing) => listing,
         Err(err) => {
@@ -921,14 +958,49 @@ fn verify_blobs(
             ));
             continue;
         }
+        if run.options.cancelled() {
+            return;
+        }
+        let files = if present.contains(key) && run.collect {
+            super::verified::stamps_of(dir, [name.clone()], true)
+        } else {
+            None
+        };
+        if let (Some(previous), Some(files)) = (run.previous, &files)
+            && previous.unchanged(&name, files).is_some()
+        {
+            report.files_skipped += 1;
+            run.skipped.insert(name.clone());
+            run.record.units.insert(
+                name,
+                Unit {
+                    kind: UnitKind::Blob,
+                    files: files.clone(),
+                    wal: None,
+                },
+            );
+            continue;
+        }
         report.blobs_checked += 1;
         let result = if present.contains(key) {
+            report.files_checked += 1;
             blobs::check_blob(dir, blob, true)
         } else {
             Err(BlobError::Fault(blobs::BlobFault::Missing))
         };
         match result {
-            Ok(()) => {}
+            Ok(()) => {
+                if let Some(files) = files {
+                    run.record.units.insert(
+                        name,
+                        Unit {
+                            kind: UnitKind::Blob,
+                            files,
+                            wal: None,
+                        },
+                    );
+                }
+            }
             Err(err) => {
                 let reason = match &err {
                     BlobError::Fault(fault) => {
@@ -972,12 +1044,46 @@ pub(super) fn verify(
     verify_as(dir, durable, VerifyAs::Plain)
 }
 
-/// [`verify`] of the stores `kind` names.
+/// [`verify`] of the stores `kind` names: a full verification that neither reads nor builds a
+/// record of verified files.
 pub(super) fn verify_as(
     dir: &DirPath,
     durable: Option<DurablePosition>,
     kind: VerifyAs<'_>,
 ) -> Result<VerifyReport, PersistError> {
+    let options = super::VerifyOptions::new().with_record(false);
+    Ok(verify_run(dir, durable, kind, &options)?.report)
+}
+
+/// What [`verify_run`] found.
+pub(super) struct VerifyOutcome {
+    pub(super) report: VerifyReport,
+    /// The record of verified files to keep: `Some` to write, `None` to remove it (a problem
+    /// was found). Meaningful only when the options asked for a record.
+    pub(super) record: Option<super::verified::Record>,
+    /// The token of the options was cancelled: the report is partial (nothing is reported).
+    pub(super) cancelled: bool,
+}
+
+/// The record of a finished (or cancelled) run: `None` (remove it) once a problem was found,
+/// so no file a problem concerns stays recorded and the next incremental verification reads
+/// everything again.
+fn record_after(
+    record: super::verified::Record,
+    problems: &[VerifyProblem],
+) -> Option<super::verified::Record> {
+    problems.is_empty().then_some(record)
+}
+
+/// The full or incremental verification of the store in `dir` (format spec 12.9, 4.8): see
+/// [`VerifyOptions`](super::VerifyOptions).
+pub(super) fn verify_run(
+    dir: &DirPath,
+    durable: Option<DurablePosition>,
+    kind: VerifyAs<'_>,
+    options: &super::VerifyOptions,
+) -> Result<VerifyOutcome, PersistError> {
+    use super::verified::{self, Record, Unit, UnitKind, WalSummary};
     // A newer (or older) format is refused, never listed as damage (format spec 15); so is a
     // store of the other kind, or a layer store over another base (format spec 7.5).
     let store_kind = match kind {
@@ -1011,6 +1117,40 @@ pub(super) fn verify_as(
         problem(&mut report, GRAPH_FILE, None, repaired.clone());
     }
     let chain = graph_file.file;
+    // The record of an earlier verification (incremental only) and the one this run builds.
+    let collect = options.record || options.incremental;
+    let previous = if options.incremental {
+        verified::read(dir, chain.store_id)
+    } else {
+        None
+    };
+    report.incremental = previous.is_some();
+    if options.incremental && previous.is_none() {
+        report.notes.push(
+            "incremental: no usable record of an earlier verification of this store, so every \
+             file was read"
+                .into(),
+        );
+    }
+    let mut record = Record::new(chain.store_id);
+    // Stops a cancelled run: the record keeps what it read whole (merged into the earlier
+    // one, whose units it did not reach), never a unit a problem concerns.
+    macro_rules! stop_if_cancelled {
+        () => {
+            if options.cancelled() {
+                let mut merged = previous
+                    .clone()
+                    .unwrap_or_else(|| Record::new(chain.store_id));
+                merged.units.extend(record.units);
+                return Ok(VerifyOutcome {
+                    record: record_after(merged, &report.problems),
+                    report,
+                    cancelled: true,
+                });
+            }
+        };
+    }
+    stop_if_cancelled!();
     // The set of WAL segments against GRAPH (format spec 9.8).
     {
         let mut segments = list_wal(dir)?;
@@ -1037,7 +1177,6 @@ pub(super) fn verify_as(
     let read = ReadOptions::new().with_max_value_depth(4096);
     for (seq, path) in &snapshots {
         let rel = relative(dir, path);
-        report.snapshots_checked += 1;
         // Both copies of the manifest's fixed part must be intact (the load uses one).
         if let Ok(bytes) = read_bounded(&path.join(super::snapshot_dir::MANIFEST_FILE), 256 << 20)
             && bytes.len() >= 2 * FIXED_BYTES
@@ -1066,20 +1205,87 @@ pub(super) fn verify_as(
                 ),
             }
         }
-        let loaded = match kind {
-            VerifyAs::Layer(base) => load_layer_snapshot(path, &read, base),
-            VerifyAs::Plain | VerifyAs::Either => DirSnapshotReader::open(path)
-                .and_then(|reader| read_snapshot(reader, &read))
-                .map(|graph| (graph.last_commit_seq(), graph.graph_id())),
-        };
-        // A layer snapshot without its base (format spec 7.5): checked, not loaded.
-        let loaded = match (kind, loaded) {
-            (VerifyAs::Either, Err(PersistError::SnapshotKindMismatch { .. })) => {
-                unloaded_layers += 1;
-                check_layer_snapshot(path, read.max_value_depth())
+        stop_if_cancelled!();
+        // Its files: the manifest, the schema and every segment it uses (also those of other
+        // snapshot directories, format spec 6.2).
+        let files = read_manifest(path).ok().and_then(|(_, manifest)| {
+            let mut names = vec![
+                relative(dir, &path.join(super::snapshot_dir::MANIFEST_FILE)),
+                relative(dir, &path.join(super::snapshot_dir::SCHEMA_FILE)),
+            ];
+            for entry in &manifest.segments {
+                names.push(relative(dir, &segment_path(path, &entry.path)?));
             }
-            (_, loaded) => loaded,
+            verified::stamps_of(dir, names, collect)
+        });
+        let unchanged = match (&previous, &files) {
+            (Some(previous), Some(files)) => previous.unchanged(&rel, files).is_some(),
+            _ => false,
         };
+        let loaded = if unchanged {
+            // Read whole by an earlier verification and unchanged: its position and lineage
+            // from the manifest.
+            read_manifest(path).map(|(_, manifest)| {
+                if matches!(kind, VerifyAs::Either)
+                    && matches!(
+                        super::super::layer::layer_row(&manifest.segments),
+                        Ok(Some(_))
+                    )
+                {
+                    unloaded_layers += 1;
+                }
+                (manifest.fixed.commit_seq, manifest.fixed.graph_id)
+            })
+        } else {
+            report.snapshots_checked += 1;
+            let loaded = match kind {
+                VerifyAs::Layer(base) => {
+                    load_layer_snapshot(path, &read, base, options.cancel.clone())
+                }
+                VerifyAs::Plain | VerifyAs::Either => DirSnapshotReader::open(path)
+                    .and_then(|reader| {
+                        read_snapshot(
+                            verified::CancelRead {
+                                inner: reader,
+                                token: options.cancel.clone(),
+                            },
+                            &read,
+                        )
+                    })
+                    .map(|graph| (graph.last_commit_seq(), graph.graph_id())),
+            };
+            // A layer snapshot without its base (format spec 7.5): checked, not loaded.
+            match (kind, loaded) {
+                (VerifyAs::Either, Err(PersistError::SnapshotKindMismatch { .. })) => {
+                    unloaded_layers += 1;
+                    check_layer_snapshot(path, read.max_value_depth())
+                }
+                (_, loaded) => loaded,
+            }
+        };
+        if loaded.is_err() {
+            // A load the token stopped is no finding.
+            stop_if_cancelled!();
+        }
+        let file_count = files.as_ref().map_or(0, Vec::len);
+        if unchanged {
+            report.files_skipped += file_count;
+        } else {
+            report.files_checked += file_count;
+        }
+        if loaded.is_ok()
+            && collect
+            && let Some(files) = files
+        {
+            record.units.insert(
+                rel.clone(),
+                Unit {
+                    kind: UnitKind::Snapshot,
+                    files,
+                    wal: None,
+                },
+            );
+        }
         match loaded {
             // Content of a newer version behind valid checksums (format spec 16): not damage.
             Err(err @ PersistError::UnsupportedContent { .. }) => {
@@ -1138,11 +1344,23 @@ pub(super) fn verify_as(
         || matches!(super::layer_base_in(dir), Ok(Some(_)));
     // The blobs (format spec 4.6, 12.9): every referenced blob read whole; strays are problems,
     // unreferenced blob files notes.
-    verify_blobs(dir, &chain.chain(), layer_store, &mut report);
+    let skipped_blobs = {
+        let mut blobs = BlobRun {
+            previous: previous.as_ref(),
+            record: &mut record,
+            collect,
+            options,
+            skipped: BTreeSet::new(),
+        };
+        verify_blobs(dir, &chain.chain(), layer_store, &mut report, &mut blobs);
+        blobs.skipped
+    };
+    stop_if_cancelled!();
     // The models of the latest state (format spec 4.5): each blob a model tar of the model its
-    // definition names.
+    // definition names (not again for a blob an earlier verification covered).
     if !layer_store {
-        verify_models(dir, &mut report);
+        verify_models(dir, &mut report, &skipped_blobs, options);
+        stop_if_cancelled!();
     }
 
     // The system journal (format spec 4.7): notes, never damage.
@@ -1200,16 +1418,77 @@ pub(super) fn verify_as(
         ));
         super::drop_refused_segments(&mut segments, chain.wal_cut);
     }
-    let mut previous: Option<u64> = None;
-    let mut wal_marks = Vec::new();
+    let mut previous_commit: Option<u64> = None;
+    let mut wal_marks: Vec<String> = Vec::new();
     for (index, (first, path)) in segments.iter().enumerate() {
+        stop_if_cancelled!();
         let rel = relative(dir, path);
-        report.segments_checked += 1;
         let last_segment = index + 1 == segments.len();
         let limit = durable
             .filter(|d| d.segment == *first)
             .map(|d| d.offset)
             .or(super::cut_limit(chain.wal_cut, *first));
+        // A sealed segment (not the newest, read to its end) is immutable: it may be skipped
+        // and recorded. The newest one grows and is always read.
+        let sealed = !last_segment && limit.is_none();
+        let files = if sealed && collect {
+            verified::stamps_of(dir, [rel.clone()], true)
+        } else {
+            None
+        };
+        let skip = match (&previous, &files) {
+            (Some(previous), Some(files)) => previous
+                .unchanged(&rel, files)
+                .and_then(|unit| unit.wal.clone()),
+            _ => None,
+        };
+        if let Some(summary) = skip {
+            report.files_skipped += 1;
+            if !chain.on_chain(summary.graph_id) {
+                problem(
+                    &mut report,
+                    &rel,
+                    Some(12),
+                    "a lineage not on the store's chain".into(),
+                );
+            }
+            if summary.last_commit != 0 {
+                if let Some(prev) = previous_commit
+                    && summary.first_commit != prev + 1
+                {
+                    problem(
+                        &mut report,
+                        &rel,
+                        None,
+                        format!(
+                            "commit {} follows commit {prev} (a gap)",
+                            summary.first_commit
+                        ),
+                    );
+                }
+                if report.first_commit == 0 {
+                    report.first_commit = summary.first_commit;
+                }
+                report.last_commit = summary.last_commit;
+                previous_commit = Some(summary.last_commit);
+            }
+            wal_marks.extend(summary.marks.iter().cloned());
+            if let Some(files) = files {
+                record.units.insert(
+                    rel,
+                    Unit {
+                        kind: UnitKind::WalSegment,
+                        files,
+                        wal: Some(summary),
+                    },
+                );
+            }
+            continue;
+        }
+        report.segments_checked += 1;
+        report.files_checked += 1;
+        let findings_before = (report.problems.len(), report.notes.len());
+        let mut summary = WalSummary::default();
         let source = open_segment_reader(path, limit)?;
         let mut reader = match JournalReader::open(source, index, 4096) {
             Ok(reader) => reader,
@@ -1234,7 +1513,13 @@ pub(super) fn verify_as(
                 "a lineage not on the store's chain".into(),
             );
         }
+        summary.graph_id = reader.graph_id();
+        let mut records_read = 0u64;
         loop {
+            records_read += 1;
+            if records_read.is_multiple_of(64) && options.cancelled() {
+                break;
+            }
             let (offset, seq) = match reader.next_record() {
                 Ok(None) => break,
                 Ok(Some((offset, _, record))) => {
@@ -1242,7 +1527,8 @@ pub(super) fn verify_as(
                     match record {
                         JournalRecord::Commit(changes) => (offset, changes.commit_seq()),
                         JournalRecord::Mark(mark) => {
-                            wal_marks.push(mark);
+                            summary.marks.push(mark.name().to_string());
+                            wal_marks.push(mark.name().to_string());
                             continue;
                         }
                         JournalRecord::Checkpoint { .. } => continue,
@@ -1271,7 +1557,7 @@ pub(super) fn verify_as(
                     format!("commit {seq} before the segment's first commit {first}"),
                 );
             }
-            if let Some(prev) = previous
+            if let Some(prev) = previous_commit
                 && seq != prev + 1
             {
                 problem(
@@ -1285,8 +1571,13 @@ pub(super) fn verify_as(
                 report.first_commit = seq;
             }
             report.last_commit = seq;
-            previous = Some(seq);
+            previous_commit = Some(seq);
+            if summary.first_commit == 0 {
+                summary.first_commit = seq;
+            }
+            summary.last_commit = seq;
         }
+        stop_if_cancelled!();
         if let Some(torn) = reader.torn_tail() {
             if last_segment {
                 report.notes.push(format!(
@@ -1302,6 +1593,20 @@ pub(super) fn verify_as(
                     "an incomplete record in a segment that is not the last one".into(),
                 );
             }
+        }
+        // Recorded only when it read clean: no problem, no note (a note of newer content would
+        // be lost by a skip).
+        if (report.problems.len(), report.notes.len()) == findings_before
+            && let Some(files) = files
+        {
+            record.units.insert(
+                rel,
+                Unit {
+                    kind: UnitKind::WalSegment,
+                    files,
+                    wal: Some(summary),
+                },
+            );
         }
     }
 
@@ -1337,7 +1642,24 @@ pub(super) fn verify_as(
     match super::rollback::attic_list(dir) {
         Ok(entries) => {
             for entry in entries {
+                stop_if_cancelled!();
                 let at = format!("attic/{}", entry.id);
+                let files = verified::tree_stamps(dir, &dir.join(&at), collect);
+                if let (Some(previous), Some(files)) = (&previous, &files)
+                    && previous.unchanged(&at, files).is_some()
+                {
+                    report.files_skipped += files.len();
+                    record.units.insert(
+                        at,
+                        Unit {
+                            kind: UnitKind::AtticEntry,
+                            files: files.clone(),
+                            wal: None,
+                        },
+                    );
+                    continue;
+                }
+                report.files_checked += files.as_ref().map_or(0, Vec::len);
                 // A layer store's entry rebuilds over its base (format spec 7.5); without the
                 // base its snapshots are checked below, its history is not rebuilt.
                 let rebuilt = match kind {
@@ -1371,6 +1693,16 @@ pub(super) fn verify_as(
                         );
                     }
                 }
+                if collect && let Some(files) = files {
+                    record.units.insert(
+                        at,
+                        Unit {
+                            kind: UnitKind::AtticEntry,
+                            files,
+                            wal: None,
+                        },
+                    );
+                }
             }
         }
         Err(err) => problem(&mut report, "attic", None, err.to_string()),
@@ -1382,11 +1714,10 @@ pub(super) fn verify_as(
         Ok(bytes) => match decode_marks(&bytes) {
             Some(marks) => {
                 for mark in &wal_marks {
-                    if !marks.iter().any(|m| m.name() == mark.name()) {
+                    if !marks.iter().any(|m| m.name() == mark.as_str()) {
                         report.notes.push(format!(
-                            "{MARKS_FILE}: the mark {:?} of the WAL is missing; added at the \
-                             next open",
-                            mark.name()
+                            "{MARKS_FILE}: the mark {mark:?} of the WAL is missing; added at the \
+                             next open"
                         ));
                     }
                 }
@@ -1400,7 +1731,12 @@ pub(super) fn verify_as(
         )),
         Err(_) => {}
     }
-    Ok(report)
+    stop_if_cancelled!();
+    Ok(VerifyOutcome {
+        record: record_after(record, &report.problems),
+        report,
+        cancelled: false,
+    })
 }
 
 /// One file of a backup: where it goes (relative), where it comes from, how many bytes.
@@ -1818,9 +2154,13 @@ fn load_layer_snapshot(
     path: &DirPath,
     read: &ReadOptions,
     base: &crate::graph::LayerBase,
+    cancel: Option<crate::traversal::CancelToken>,
 ) -> Result<(u64, u128), PersistError> {
     let layer = crate::graph::LayeredGraph::over_base(base)?;
-    let reader = DirSnapshotReader::open(path)?;
+    let reader = super::verified::CancelRead {
+        inner: DirSnapshotReader::open(path)?,
+        token: cancel,
+    };
     let layer = super::super::snapshot::read_snapshot_into(reader, read, layer)?;
     Ok((
         crate::graph::GraphStorage::last_commit_seq(&layer)?,

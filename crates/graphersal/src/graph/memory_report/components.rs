@@ -181,3 +181,52 @@ pub(crate) fn process_components(reported: Option<usize>) -> Vec<MemoryComponent
     }
     components.list
 }
+
+/// One embedding model loaded in this process ([`loaded_model_memory`]): the memory its load
+/// took, which model it is and where it comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LoadedModelMemory {
+    /// The model's identity (its catalog definition's name).
+    pub identity: String,
+    /// Its repository (`minishlab/potion-base-8M`, or `local/<12 hex>`).
+    pub repo: String,
+    /// The memory it takes, measured at its load (counted by the tracking allocator when one
+    /// is installed, else the loader's estimate).
+    pub bytes: u64,
+    /// `true`: [`Self::bytes`] was counted by the tracking allocator; `false`: estimated.
+    pub exact: bool,
+}
+
+impl LoadedModelMemory {
+    /// The memory report component of this model: `embedding_model`, the identity as detail,
+    /// exactly as [`AnyGraph::process_memory_components`](crate::graph::AnyGraph::process_memory_components)
+    /// and a memory report list it.
+    pub fn to_component(&self) -> MemoryComponent {
+        let part = if self.exact {
+            MemoryComponent::exact("embedding_model", self.bytes)
+        } else {
+            MemoryComponent::estimated("embedding_model", self.bytes)
+        };
+        part.with_detail(self.identity.as_str())
+    }
+}
+
+/// The embedding models loaded in this process (each model once, however many graphs and
+/// stores share it), sorted by identity, with the memory each load took. Unlike
+/// [`AnyGraph::process_memory_components`](crate::graph::AnyGraph::process_memory_components)
+/// it asks no [`MemorySource`]: no Store, no graph is looked at, no graph lock is taken or
+/// waited for, so it answers at once while any graph is locked for writing. For a host that
+/// shows the models' share of the process memory beside figures of its own.
+///
+/// Fails only with an internal error that cannot happen today (a `Result` so that it can).
+///
+/// ```
+/// let models = graphersal::storage::loaded_model_memory().unwrap();
+/// let total: u64 = models.iter().map(|m| m.bytes).sum();
+/// assert!(models.iter().all(|m| m.to_component().name == "embedding_model"));
+/// # let _ = total;
+/// ```
+pub fn loaded_model_memory() -> Result<Vec<LoadedModelMemory>, crate::graph::GraphError> {
+    Ok(crate::value::vector::embed::registry::loaded_model_memory())
+}

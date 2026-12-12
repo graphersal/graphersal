@@ -348,6 +348,13 @@ The process's parts alone, without the report's walk, come from
 ([Seeing how full the process is](resource_limits.md#seeing-how-full-the-process-is)) groups them
 into its segments models, live_graph, store and engine.
 
+Only the embedding models, with no Store or other graph looked at at all, come from
+`graphersal::storage::loaded_model_memory()`: one `LoadedModelMemory` per model loaded in the
+process (identity, repository, bytes, exact or estimated; `to_component()` is the
+`embedding_model` component the report lists). It reads only the process-wide model cache, so
+it answers at once even while every graph is locked for writing: the call for a host that shows
+the models beside figures it computes itself.
+
 ```rust
 use std::sync::Arc;
 use graphersal::prelude::*;

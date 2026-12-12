@@ -578,6 +578,7 @@ fn store_failure_code(cause: StoreFailure) -> ErrorCode {
         | StoreFailure::DamagedSource
         | StoreFailure::UpgradeModelDamaged => ErrorCode::STORE_DAMAGED,
         StoreFailure::MissingCapability => ErrorCode::UNSUPPORTED,
+        StoreFailure::Cancelled => ErrorCode::CANCELLED,
         StoreFailure::Closed
         | StoreFailure::NameTaken
         | StoreFailure::SnapshotExists

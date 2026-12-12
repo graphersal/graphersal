@@ -271,6 +271,27 @@ fn a_prune_keeps_everything_when_a_kept_snapshot_is_damaged() {
 }
 
 #[test]
+fn a_cancelled_verification_is_refused_with_cancelled() {
+    let dir = MemDir::new();
+    let store = store_with_commits(&dir, 2);
+    let token = graphersal::exec::CancelToken::new();
+    token.cancel();
+    let options = graphersal::persist::VerifyOptions::new().with_cancel(token);
+    assert_cause(
+        store.verify_with(&options),
+        StoreFailure::Cancelled,
+        "graphersal store verify",
+    );
+    assert_eq!(StoreFailure::Cancelled.name(), "cancelled");
+    store.close().unwrap();
+    assert_cause(
+        Store::verify_dir_with(&dir, &options),
+        StoreFailure::Cancelled,
+        "CancelToken",
+    );
+}
+
+#[test]
 fn every_cause_has_a_stable_name() {
     assert_eq!(StoreFailure::NameTaken.name(), "name_taken");
     assert_eq!(StoreFailure::BackupRunning.to_string(), "backup_running");

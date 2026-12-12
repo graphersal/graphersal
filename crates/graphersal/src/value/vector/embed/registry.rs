@@ -210,6 +210,28 @@ pub(crate) fn loaded_models() -> Vec<crate::graph::MemoryComponent> {
     models
 }
 
+/// The embedding models loaded in this process (each blob once), sorted by identity: what
+/// [`loaded_model_memory`](crate::graph::memory_report::components::loaded_model_memory)
+/// answers. Reads only the process-wide cache, never a graph.
+pub(crate) fn loaded_model_memory()
+-> Vec<crate::graph::memory_report::components::LoadedModelMemory> {
+    let mut models: Vec<_> = cache()
+        .lock()
+        .values()
+        .filter_map(Weak::upgrade)
+        .map(
+            |model| crate::graph::memory_report::components::LoadedModelMemory {
+                identity: model.identity.clone(),
+                repo: model.repo.clone(),
+                bytes: model.bytes,
+                exact: model.exact,
+            },
+        )
+        .collect();
+    models.sort_by(|a, b| a.identity.cmp(&b.identity));
+    models
+}
+
 /// The texts per second the loaded model `identity` measured at its load, if it is loaded in
 /// this process.
 pub(crate) fn measured_texts_per_second(identity: &str) -> Option<f64> {

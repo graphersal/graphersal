@@ -204,6 +204,7 @@ BACKUP                        an empty file; the backup pin (12.10)
 INTENT                        present only while a multi-file operation runs (11.1)
 marks                         the marks, derived from the WAL (10)
 WORKLOAD                      the workload statistics sidecar (4.4); optional, instance data
+VERIFIED                      the record of verified files (4.8); optional, instance data
 INSTANCE                      the instance identity of the system journal (4.7); instance data
 journal/                      the system journal (4.7); optional
     00000000000000000001.jnl  a journal segment; the name is the first seq it may hold
@@ -501,6 +502,35 @@ payload = origin 16 (big-endian) | origin_seq u64 | time i64 (µs) | source | ki
   either policy) write no journal records; their new records stay in memory.
 - Copies: 12.6 to 12.8 and 12.11 carry the journal; a fork, an attic fork and a repair do not (a
   new store: its first record `store.created` names the source); a packed snapshot (8) does not.
+
+### 4.8 The record of verified files
+
+`VERIFIED` records what a verification (12.9) of this store read whole without a problem, so that
+an incremental verification can skip it while it is unchanged. It is instance data like
+`WORKLOAD` (4.4): never in the WAL or a snapshot, never copied by a backup, a ZIP backup, a fork,
+an attic fork, a repair, a conversion, an upgrade into a copy or a restore. Only an open writable
+store writes it, replacing it whole (`write_atomic`).
+
+```text
+magic "GRSLVRFD" | version u32 = 1 | store_id u128 (5.5) | unit count u32
+per unit: kind u8 (1 snapshot, 2 WAL segment, 3 attic entry, 4 blob)
+          | key (u32 length + UTF-8: the snapshot's, segment's, entry's or blob's name)
+          | file count u32 | per file: name (u32 length + UTF-8) | length u64 | stamp u32
+          | kind 2 only: graph_id u128 | first commit u64 | last commit u64 (0: none)
+            | mark count u32 | per mark: name (u32 length + UTF-8)
+CRC-32C u32 of everything before it
+```
+
+All integers little-endian; every name is relative to the store root (4.2). A file's stamp is
+the CRC-32C of its first 4096 bytes followed by its last 4096 bytes (of the whole file when it is
+at most 8192 bytes long). A unit is skipped only when the files the store holds for it now have
+exactly the recorded names, lengths and stamps; the newest WAL segment is never skipped. A reader
+MUST treat the file as optional: a missing file, a wrong magic, length or checksum, a version it
+does not know, or another `store_id` than the store's means "nothing recorded" (a full
+verification), never damage, never a reason to refuse the store. A verification that finds a
+problem removes the file. The magic is none of a segment's, a WAL segment's, a manifest's or a
+journal segment's, so the version guard (15) ignores the file; it is not part of any format
+version.
 
 ## 5. The `GRAPH` file
 
@@ -1688,7 +1718,10 @@ problem. It reads every blob of the referenced set (12.4) whole: SHA-256, CRC-32
 missing or damaged blob, and an entry under `blobs/` that is not a blob's name or `tmp-*`, is a
 problem with its path under `blobs/` (never damage of the store, 13); a blob file outside the
 referenced set is a note (an orphan the next prune removes); a blob of an unknown algorithm is
-checked by length and CRC-32C only, with a note that its hash was not checked.
+checked by length and CRC-32C only, with a note that its hash was not checked. An incremental
+verification (4.8) skips the snapshots, sealed WAL segments, attic entries and blobs its record
+holds unchanged, taking a skipped segment's first and last commit, lineage and marks from the
+record for the continuity checks; every other check runs as above.
 
 ### 12.10 Locks and pins
 
@@ -2279,8 +2312,8 @@ store format version 4 and file format version 4:
   cuts the WAL back to part 0 (9.7, 9.9).
 - Write a blob completely (temporary name, sync, rename, directory sync) BEFORE the commit that
   references it, and remove a blob only when no retained history references it (4.6, 12.4).
-- Never copy instance data (`WORKLOAD` except into an upgraded copy, `INSTANCE`, the locks) as
-  part of another store (4.4, 4.7); never write the system journal of a read-only store or of a
+- Never copy instance data (`WORKLOAD` except into an upgraded copy, `VERIFIED`, `INSTANCE`, the
+  locks) as part of another store (4.4, 4.7, 4.8); never write the system journal of a read-only store or of a
   store in which damage was found (4.7).
 - Take every commit, mark and checkpoint time and every system-journal time from the instance
   clock (18).

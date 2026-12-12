@@ -70,7 +70,8 @@ Help: keep the store's files (do not prune); build a repaired copy, restore a ba
 ```
 
 - `verify` takes no lock and changes nothing: run it while a dev server or another program has the
-  store open, and on a backup.
+  store open, and on a backup. (`verify_with` on an open writable store also writes its record of
+  verified files, below.)
 - A normal open checks only what it loads (the latest snapshot, the WAL after it, `GRAPH`);
   `verify` checks everything, including the older snapshots that are the donors of a repair.
   **Run it regularly** (a nightly job, before a prune, after copying a store): it finds damage
@@ -78,3 +79,78 @@ Help: keep the store's files (do not prune); build a repaired copy, restore a ba
 - Notes (`note: ...`) are not damage: for example a repaired copy of redundant metadata.
 - The dev server's Store menu has **Verify the store**, the playground too (`POST
   /api/v1/store/verify`); Python `store.verify()` returns `{"ok", "problems", "notes"}`.
+
+## Cancelling a verification
+
+A verification of a large store reads every byte and may take long. `Store::verify_with` (and
+`Store::verify_dir_with` for a closed directory) take `VerifyOptions`; with a
+[`CancelToken`](../users_guide/resource_limits.md) the verification checks it between files,
+between the chunks of a snapshot, between WAL records and between blobs. Once it is cancelled the
+call returns promptly with `PersistError::Store` of cause `StoreFailure::Cancelled` (code
+`CANCELLED`): it reports nothing (no damage, no journal record), and the store is unchanged but
+for its record of verified files, which keeps only what was read whole. A server that stops
+cancels its background verification instead of abandoning the thread.
+
+```rust,no_run
+# use graphersal::persist::{Store, StoreOptions, VerifyOptions};
+# use graphersal::exec::CancelToken;
+let store = Store::open("data", StoreOptions::new())?;
+let token = CancelToken::new();
+let options = VerifyOptions::new().with_cancel(token.clone());
+// another thread: token.cancel();
+match store.verify_with(&options) {
+    Ok(report) => println!("{} problem(s)", report.problems.len()),
+    Err(err) => println!("stopped: {err}"),
+}
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+`store.verify()` stays as it was: a full verification that cannot be cancelled and neither reads
+nor writes the record.
+
+## Incremental verification
+
+A store's files are immutable once written: a snapshot's files, a WAL segment that is not the
+newest, a blob. Reading them all again after every unclean shutdown is wasted work, so
+`VerifyOptions::with_incremental(true)` skips what an earlier successful verification of the same
+store already read whole:
+
+- a snapshot (its manifest, `schema.json` and every segment file it uses), a WAL segment other
+  than the newest one, an attic entry (every file below it) or a blob is skipped when all its files
+  have the same names, lengths and **stamps** as recorded. A stamp is the CRC-32C of a file's first
+  and last 4 KiB (the whole file when it is smaller), which hold the file's own recorded checksums
+  (a segment's header and footer, a manifest's two fixed-part copies, a WAL segment's header and
+  last record frame); the modification time is never used;
+- everything new or changed is read whole, the newest WAL segment always;
+- the checks that need only metadata run every time: both `GRAPH` copies, the set of WAL segments,
+  commit continuity and lineage across segments (from the recorded first and last commit of a
+  skipped segment), the manifests' fixed parts, holders, the donor rule, the `marks` file, the
+  system journal.
+
+`VerifyReport::incremental` says whether a record was used, `files_checked` and `files_skipped`
+count the files read and skipped (`snapshots_checked`, `segments_checked`, `records_checked` and
+`blobs_checked` count only what was read).
+
+**What it does not find:** damage that appeared *inside* a file an earlier verification covered
+(bit rot in the middle of an old segment), since only the head and tail of a skipped file are
+read. Use an incremental verification after an unclean shutdown or at a start, and keep a
+scheduled **full** verification (the default) as the deep check that reads every byte.
+
+### The record of verified files
+
+The record is the file `VERIFIED` at the store root ([format spec 4.8](format.md#48-the-record-of-verified-files)).
+
+- It is written only by `verify_with` on an open **writable** store (not a backup opened
+  read-only, not a read-only or maintenance-mode store, not `verify_dir_with`, which takes no lock
+  and only reads it), unless `VerifyOptions::with_record(false)`. Both the full and the incremental
+  verification write it.
+- A verification that finds a problem removes it, so a damaged file is never recorded; a
+  cancelled verification keeps what the earlier record held plus what it read whole.
+- It is optional and disposable: missing, unreadable, of another store (it names the store's
+  identity) or of an unknown version means a full verification, never damage and never a refusal.
+  Deleting it is always safe.
+- It belongs to this store's files only: no copy carries it (backups, ZIP backups, forks, attic
+  forks, repairs, conversions, upgrades into a copy, restores); a copy is a new set of files,
+  verified from scratch.
+- It is not part of the format versions: older and newer Graphersal versions ignore it.
+
