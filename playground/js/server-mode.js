@@ -9,7 +9,7 @@
 //   `mountPath` (`/db/<name>`, set by graphersal-serve's `ContextBuilder::mount_path`) and,
 //   optionally, `database` (the name to show; text). Without `database` the name is derived
 //   from `mountPath` (`databaseName`).
-// - optionally `home` (EXPERIMENTAL; any host, with or without a mount): the address of the
+// - optionally `home` (not covered by the compatibility policy; any host, with or without a mount): the address of the
 //   host's home page as a path from the SERVER ROOT (`/` = the root itself, `/admin/` = a page
 //   below it). The header's database badge links there (`homeHref`). The link is relative to
 //   the page (`mountPath` says how far up the root is), so a proxy prefix in front of the

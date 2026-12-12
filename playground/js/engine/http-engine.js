@@ -22,16 +22,16 @@
 // - every request names this page (`X-Graphersal-Client`, one id per page load), so the server's
 //   change feed (`changes()`, `GET /api/changes`) tells this page's own changes from those of
 //   another tab or of an AI agent over MCP (`info().mcp`: the server was started with `--mcp`);
-// - the AI Chat (`info().ai`: the server was started with `--ai FILE`, EXPERIMENTAL): the
+// - the AI Chat (`info().ai`: the server was started with `--ai FILE`, not covered by the compatibility policy): the
 //   `ai*` methods drive `/api/ai/conversations*` (js/ai-chat.js); the agent runs in the server;
-// - a host page may add request headers (EXPERIMENTAL), e.g. `Authorization: Bearer <token>`
+// - a host page may add request headers (not covered by the compatibility policy), e.g. `Authorization: Bearer <token>`
 //   for a server that requires a token: a classic script that runs before the playground's
 //   modules sets `window.GRAPHERSAL_ENGINE = {headers: {...}}`; it is read ONCE, when the engine
 //   is detected (`hostHeaders`), and every request of this engine carries the headers (the
 //   engine's own headers win on a clash). The values are never logged nor put into a URL; with
 //   host headers `snapshotUrl` answers null (a plain link cannot carry a header, so the Store
 //   menu hides those download links). Unused, nothing changes.
-// - a host that requires a login (EXPERIMENTAL): an API answer `401` whose JSON body names a
+// - a host that requires a login (not covered by the compatibility policy): an API answer `401` whose JSON body names a
 //   same-origin login path (a problem document with `details.login`, e.g. `"/"`) sends the page there with a
 //   return path (`?next=<pathname+search>`, `loginRedirect`), from `probe` (instead of falling
 //   back to the WebAssembly playground) and from every request; a 401 without `login` (a host's
@@ -455,10 +455,10 @@ export class HttpEngine extends Engine {
       mountPath: typeof i.mount_path === 'string' && i.mount_path ? i.mount_path : null,
       // The database name that server gives (optional; js/server-mode.js `databaseName`).
       database: typeof i.database === 'string' && i.database ? i.database : null,
-      // The host's home page (EXPERIMENTAL): a path from the server root, e.g. `/`; the header's
+      // The host's home page (not covered by the compatibility policy): a path from the server root, e.g. `/`; the header's
       // database badge links there (js/server-mode.js `homeHref`), or null.
       home: typeof i.home === 'string' && i.home ? i.home : null,
-      // The whole `/api/info` answer as the host sent it (EXPERIMENTAL; a copy): fields of the
+      // The whole `/api/info` answer as the host sent it (not covered by the compatibility policy; a copy): fields of the
       // host's own (e.g. `upload_bytes`) for a UI profile's modules (`api.info.host`).
       host: JSON.parse(JSON.stringify(i)),
     };

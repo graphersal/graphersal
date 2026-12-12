@@ -1,4 +1,4 @@
-// The profile API (EXPERIMENTAL: it may change in any release, like graphersal-serve): what a
+// The profile API (not covered by the compatibility policy: it may change in any release, like graphersal-serve): what a
 // UI profile's own tab modules get (js/ui-profiles.js `tabs: [{id, title, module}]`).
 //
 // A module tab is an ES module whose default export is a Vue component (an options object with
@@ -91,7 +91,7 @@
 //       {profile: {name, title}, server: boolean, version: string|null, readOnly: boolean,
 //       engine: Object, host: Object|null}: the profile, whether the engine is the dev server
 //       (else the WebAssembly playground), the engine's version and read-only flag, the
-//       engine's whole `info()` answer (a frozen copy; fields may be added) and (EXPERIMENTAL)
+//       engine's whole `info()` answer (a frozen copy; fields may be added) and (not covered by the compatibility policy)
 //       the server's `GET /api/info` answer as the host sent it, with fields of the host's own
 //       such as `upload_bytes` (a frozen copy; null with the WebAssembly engine).
 // Pure: every dependency is injected (`createProfileApi`), so tests/profile-api.test.mjs runs
