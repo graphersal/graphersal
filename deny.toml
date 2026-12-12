@@ -24,10 +24,6 @@ yanked = "deny"
 # Add an advisory id here only together with a comment that says why it does not apply and when
 # it will be revisited.
 ignore = [
-    # smartstring is unmaintained (archived upstream 2026-05-03) and has no fix: it is a mandatory
-    # dependency of rhai (the `script` feature). It is an unmaintained-crate notice, not a
-    # vulnerability. Revisit when rhai drops smartstring or when the next rhai release is adopted.
-    "RUSTSEC-2026-0249",
     # paste is unmaintained (archived upstream) and has no fixed release: it is a compile-time
     # macro crate (no code of it runs in the binary) and a mandatory dependency of `tokenizers`,
     # which only the optional `model2vec` feature (the Model2Vec embedder) pulls in. An
