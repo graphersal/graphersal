@@ -1,6 +1,6 @@
 //! [`Forwarding`]: a storage that is NOT [`TraversalGraph`] but behaves exactly like it.
 //!
-//! **EXPERIMENTAL**, like the rest of this crate. It is the proof storage of
+//! **Not covered by the compatibility policy**, like the rest of this crate. It is the proof storage of
 //! `book/src/for_developers/custom_storage.md`: every [`GraphStorage`] method forwards to a
 //! wrapped [`TraversalGraph`], so any difference between a front end (the Rhai DSL, saved
 //! queries, the session) running on `Graph<Forwarding>` and on `Graph<TraversalGraph>` is a bug

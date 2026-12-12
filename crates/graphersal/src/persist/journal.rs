@@ -352,7 +352,7 @@ impl<W: Write + Send + Sync + 'static> Journal<W> {
     }
 
     /// [`Self::attach`] for any [`PersistentStorage`] (a `LayeredGraph`, a host's storage;
-    /// EXPERIMENTAL like the trait): the journal goes into the storage's journal slot
+    /// not covered by the compatibility policy, like the trait): the journal goes into the storage's journal slot
     /// ([`PersistentStorage::attach_journal`]). A [`TraversalGraph`] is checked before the
     /// header is written; another storage refuses a second journal or an open unit in
     /// `attach_journal`, after the header was written.

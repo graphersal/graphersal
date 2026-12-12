@@ -1,6 +1,6 @@
 //! [`LayeredGraph`]: a frozen, shared base graph plus a layer of its own (the delta).
 //!
-//! **EXPERIMENTAL**, like [`GraphStorage`]. Many layers can share one base
+//! **Not covered by the compatibility policy**, like [`GraphStorage`]. Many layers can share one base
 //! ([`Arc<TraversalGraph>`]): each stores only what it changes, and from outside each is an
 //! ordinary [`GraphStorage`] that every front end (the Rhai DSL, GQL, the session) runs on, the
 //! way a `Graph<TraversalGraph>` does. Design: `ai/roadmap/layered-graph.md`.
@@ -146,7 +146,7 @@ use units::UnitLog;
 /// by the layer is read straight from the base, with one bit test and no lookup. Book page
 /// "Layered Graphs".
 ///
-/// **EXPERIMENTAL**, like [`GraphStorage`](crate::graph::GraphStorage).
+/// **Not covered by the compatibility policy**, like [`GraphStorage`](crate::graph::GraphStorage).
 ///
 /// **Supported:** every read; new vertices and edges (also at base vertices); changes and
 /// drops of added and of base elements (a changed base element is copied into the layer, the

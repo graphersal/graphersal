@@ -1,6 +1,6 @@
 # graphersal-mcp
 
-**Internal crate, EXPERIMENTAL, no stability guarantees.** The Model Context Protocol endpoint of
+**Internal crate, not covered by the compatibility policy, no stability guarantees.** The Model Context Protocol endpoint of
 Graphersal's servers: the JSON-RPC protocol (MCP Streamable HTTP with plain JSON answers), the tool
 catalog and its handlers over a `graphersal-session` session, the resources, and the shaping of
 answers (compact JSON, paging, the answer limit).

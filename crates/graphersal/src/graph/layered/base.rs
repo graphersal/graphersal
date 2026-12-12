@@ -17,7 +17,7 @@ pub(super) const DEFAULT_NAME: &str = "base";
 /// embedding models of its database, a display name and its identity ([`Self::base_ref`]).
 /// Book page "Layered Graphs".
 ///
-/// **EXPERIMENTAL**, like [`LayeredGraph`].
+/// **Not covered by the compatibility policy**, like [`LayeredGraph`].
 ///
 /// A clone is cheap (one `Arc`): every layer made from a `LayerBase` and every clone of it share
 /// one base graph and one model registry. [`Self::new_layer`] makes a shared
@@ -72,7 +72,7 @@ struct BaseInner {
 /// base is refused (`PersistError::LayerBaseMismatch`, feature `persist`). The time tells two branches apart that reached the same commit sequence number
 /// after an in-place rollback.
 ///
-/// **EXPERIMENTAL**, like [`LayeredGraph`].
+/// **Not covered by the compatibility policy**, like [`LayeredGraph`].
 ///
 /// ```
 /// use graphersal::prelude::*;

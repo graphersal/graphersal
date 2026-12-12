@@ -565,7 +565,7 @@ fn register_memory(shared: &Arc<Shared>) {
 ///
 /// `Store` is generic over the graph's storage: `Store` alone is `Store<TraversalGraph>`
 /// (opened by [`Store::open`], created by [`Store::create`]); a host's own
-/// [`PersistentStorage`] (EXPERIMENTAL) is kept by a `Store<S>` opened with
+/// [`PersistentStorage`] (not covered by the compatibility policy) is kept by a `Store<S>` opened with
 /// [`Store::open_in`] or created with [`Store::create_in`]. The files are the same for every
 /// storage type (a store written through one opens through any other), and every method below
 /// works for every `S`. The storage must claim the capabilities `atomic` and `change_capture`
@@ -1348,7 +1348,7 @@ impl<S: PersistentStorage + Default> Store<S> {
     }
 
     /// Opens the store in `dir` read-write as [`Store::open`] does, with the graph held by a
-    /// storage of the host's type `S` (EXPERIMENTAL, like [`PersistentStorage`]): `empty`
+    /// storage of the host's type `S` (not covered by the compatibility policy, like [`PersistentStorage`]): `empty`
     /// builds the empty instance the store is loaded into (through the storage's load sink,
     /// then the WAL replayed by [`PersistentStorage::replay`]). The files are the same for
     /// every storage type, so this opens a store written as `Store<TraversalGraph>` too (and
@@ -2081,7 +2081,7 @@ impl<S: PersistentStorage + Default> Store<S> {
 /// read-only, a `.gsnap` or an in-memory graph, as long as it is the same graph at the same
 /// commit.
 ///
-/// **EXPERIMENTAL**, like [`LayeredGraph`](crate::storage::LayeredGraph). Every method of
+/// **Not covered by the compatibility policy**, like [`LayeredGraph`](crate::storage::LayeredGraph). Every method of
 /// [`Store`] works on it, and every copy (backups, restores, export, fork, attic fork, convert,
 /// upgrade) is a layer store over the same base, except: the repair ([`Store::repair_to`],
 /// [`Store::repair_dir`]: a salvage rebuilds whole graphs) and the closed-store model commits
