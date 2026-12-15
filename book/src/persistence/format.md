@@ -1703,10 +1703,17 @@ so the receiver has them missing.
 ### 12.9 Verification (scrub)
 
 Verification reads every checksum: both `GRAPH` copies, every manifest (both fixed copies), every
-`schema.json`, every segment and chunk (and the chunk index), every WAL record; it checks id order
-and non-overlapping ranges, WAL continuity (`commit_seq` + 1 per Commit, no gaps) along the
-lineage chain, the checks of 9.8, every attic entry (its history is rebuilt as 11.2 describes,
-and each of its snapshots verified), and the `marks` file. A holder (4.1) with files that no
+`schema.json`, every segment and chunk (and the chunk index), every WAL record. It decodes no element (no id
+order, no range, no count is checked beyond what the checksums and the chunk index say: a file
+the store wrote and closed holds nothing else behind valid checksums, and a verification needs
+memory for one chunk, never for the graph); it checks WAL continuity (`commit_seq` + 1 per Commit,
+no gaps) along the lineage chain, the checks of 9.8, every attic entry (its history can be
+replayed as 11.2 describes: the WAL read record by record on the entry's lineage chain with
+consecutive commits, and each of its snapshots verified), and the `marks` file. A verification
+runs in two parts (a host may run them separately): what loading the store needs (`GRAPH`, the
+WAL set of 9.8, the newest snapshot, the WAL records after it, the clean-close position) and
+everything else (the older snapshots, the WAL before the newest snapshot, the attic, models,
+blobs, the system journal, holders, the donor rule). A holder (4.1) with files that no
 snapshot of the store or of an attic entry references is a problem (a lost manifest, or files a
 prune left). A segment file the newest snapshot shares with the previous one (a break of the
 donor rule, 12.3) is a **warning**, not damage: the range has no independent donor; the next

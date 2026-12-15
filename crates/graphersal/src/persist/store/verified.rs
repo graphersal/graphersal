@@ -29,6 +29,30 @@ const MAX_RECORD_BYTES: u64 = 64 << 20;
 /// The bytes of a file's head and of its tail its stamp covers.
 const STAMP_BYTES: u64 = 4096;
 
+/// The part of a store a verification reads ([`VerifyOptions::with_scope`], format spec 12.9).
+///
+/// Every verification reads checksums only (no element is decoded, so it needs memory for one
+/// chunk, not for the graph). A store is verified in two parts that can run one after the
+/// other with a decision of the host between them, or beside each other: what loading the
+/// store needs, and everything else. The two reports together hold what one
+/// [`VerifyScope::All`] verification reports, except that a note or a finding about the whole
+/// store (the `marks` file) may appear in both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum VerifyScope {
+    /// Everything (the default).
+    #[default]
+    All,
+    /// What loading the store needs: `GRAPH` and its copy, the WAL set (format spec 9.8), the
+    /// newest snapshot with every file it uses, the WAL records after it, and the clean-close
+    /// position. A store whose `Load` verification found no problem opens.
+    Load,
+    /// Everything else: the older snapshots (the donors of format spec 13.1), the WAL before
+    /// the newest snapshot's position, the attic, the blobs and models, the system journal,
+    /// the holders and the donor rule.
+    Rest,
+}
+
 /// The options of [`Store::verify_with`](super::Store::verify_with) and
 /// [`Store::verify_dir_with`](super::Store::verify_dir_with).
 ///
@@ -43,6 +67,7 @@ const STAMP_BYTES: u64 = 4096;
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct VerifyOptions {
+    pub(crate) scope: VerifyScope,
     pub(crate) incremental: bool,
     pub(crate) cancel: Option<CancelToken>,
     pub(crate) record: bool,
@@ -60,6 +85,7 @@ impl VerifyOptions {
     /// verified files when the store may write it (an open writable store).
     pub fn new() -> Self {
         VerifyOptions {
+            scope: VerifyScope::All,
             incremental: false,
             cancel: None,
             record: true,
@@ -99,6 +125,19 @@ impl VerifyOptions {
     pub fn with_record(mut self, record: bool) -> Self {
         self.record = record;
         self
+    }
+
+    /// Which part of the store is verified ([`VerifyScope`]); by default all of it. A host
+    /// that serves a store as soon as it can be opened runs [`VerifyScope::Load`] first and
+    /// [`VerifyScope::Rest`] afterwards (or beside the served store).
+    pub fn with_scope(mut self, scope: VerifyScope) -> Self {
+        self.scope = scope;
+        self
+    }
+
+    /// The part verified ([`Self::with_scope`]).
+    pub fn scope(&self) -> VerifyScope {
+        self.scope
     }
 
     /// Whether the verification is incremental ([`Self::with_incremental`]).

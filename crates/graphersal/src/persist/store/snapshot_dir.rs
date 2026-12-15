@@ -469,6 +469,14 @@ fn crc_of_stream(reader: &mut dyn Read, max: u64) -> std::io::Result<(u64, u32)>
 /// CRC, footer, the chunk index). Decodes no element; segment files are read as streams, one
 /// chunk at a time.
 pub(crate) fn verify_snapshot_dir(snapshot: &DirPath) -> Result<SnapshotInfo, PersistError> {
+    verify_snapshot_dir_cancellable(snapshot, None)
+}
+
+/// [`verify_snapshot_dir`] that fails once `cancel` is cancelled (checked between the reads).
+pub(crate) fn verify_snapshot_dir_cancellable(
+    snapshot: &DirPath,
+    cancel: Option<&crate::traversal::CancelToken>,
+) -> Result<SnapshotInfo, PersistError> {
     let (_, manifest) = read_manifest(snapshot)?;
     let schema = read_bounded(&snapshot.join(SCHEMA_FILE), MAX_META_FILE_BYTES)
         .map_err(|err| PersistError::io("reading a snapshot's schema.json", err))?;
@@ -484,9 +492,12 @@ pub(crate) fn verify_snapshot_dir(snapshot: &DirPath) -> Result<SnapshotInfo, Pe
         let location = format!("{}/{}", snapshot.display(), entry.path);
         let path = segment_path(snapshot, &entry.path)
             .ok_or_else(|| PersistError::corrupt(&location, 0, "unsafe segment path"))?;
-        let mut reader = path
-            .open_read()
-            .map_err(|err| PersistError::io("reading a snapshot segment", err))?;
+        let mut reader = super::verified::CancelRead {
+            inner: path
+                .open_read()
+                .map_err(|err| PersistError::io("reading a snapshot segment", err))?,
+            token: cancel.cloned(),
+        };
         if !is_element_kind(entry.kind) {
             // A file of another kind (format spec 7.5): its length and CRC.
             let (len, file_crc) = crc_of_stream(&mut reader, entry.byte_len)

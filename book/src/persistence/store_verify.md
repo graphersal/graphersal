@@ -1,6 +1,8 @@
 # Verify
 
-`verify` is the store's scrub: it reads every byte the store holds and checks it.
+`verify` is the store's scrub: it reads every byte the store holds and checks it against the
+checksums the store wrote. It decodes no element, so it needs memory for one chunk, never for the
+graph, and it runs at the speed of the disk (the checksums are CRC-32C).
 It also checks every [embedding model](store_models.md) the store keeps (each file's size and
 SHA-256 against the model's manifest, `VerifyReport::models_checked`): a damaged model is a
 problem under `models/<id>/`, but it never makes an open store read-only (it is no graph data);
@@ -9,10 +11,11 @@ changes files, and a rollback, an attic change or a prune is refused while it re
 
 A **layer store** ([Layered Graphs](../for_developers/layered_graphs.md)) holds only a layer's
 changes to a frozen base, so its snapshots load only over that base: `store.verify()` of an open
-layer store and `Store::<LayeredGraph>::verify_layer_dir(dir, &base)` load every snapshot over
-it, while `Store::verify_dir` (CLI `store verify`) checks a layer store without its base: every
-checksum, every layer file decoded against its manifest row, the snapshots not loaded (a note
-says so). The model blobs its catalog names are the base's: a note, not a problem.
+layer store and `Store::<LayeredGraph>::verify_layer_dir(dir, &base)` also check that every
+layer snapshot names the store's base, while `Store::verify_dir` (CLI `store verify`) checks a
+layer store without its base: every checksum, every layer file decoded against its manifest row (a
+note says the base was not consulted). The model blobs its catalog names are the base's: a note,
+not a problem.
 
 ```rust,no_run
 # use graphersal::persist::{Store, StoreOptions};
@@ -36,13 +39,15 @@ It checks:
 
 - both `GRAPH` copies, and the lineage chain;
 - every snapshot: the manifest (both copies of its fixed part), `schema.json`, every segment's
-  length and checksum, every chunk's checksum against the manifest's chunk index, and every
-  element decoded (ids in order, ranges not overlapping);
+  length and checksum, every chunk's checksum against the manifest's chunk index, the footer.
+  No element is decoded: a store the engine wrote and closed cannot hold ids out of order or
+  wrong counts behind valid checksums; what damages a file (an interrupted write, a flipped
+  bit) is what the checksums see;
 - every WAL record's checksums, commit continuity (each commit is the previous + 1, along the
   lineage chain), the set of WAL segments against `GRAPH` (a missing, emptied or replaced newest
   segment, a segment whose header does not match its name, a clean close the files do not reach);
-- every attic entry: its history is rebuilt (its base snapshot and the WAL after it), its
-  snapshots verified;
+- every attic entry: its history can be replayed (its base snapshot, and the WAL after it read
+  record by record, on the entry's lineage, commits consecutive), its snapshots verified;
 - the `marks` file;
 - the [donor rule](store_checkpoints.md#the-donor-rule): a segment file the newest snapshot
   shares with the previous one is a **warning** (`report.without_donor`, also a note), not
@@ -79,6 +84,32 @@ Help: keep the store's files (do not prune); build a repaired copy, restore a ba
 - Notes (`note: ...`) are not damage: for example a repaired copy of redundant metadata.
 - The dev server's Store menu has **Verify the store**, the playground too (`POST
   /api/v1/store/verify`); Python `store.verify()` returns `{"ok", "problems", "notes"}`.
+
+## The two parts of a verification
+
+A store is verified in two parts, which a host runs one after the other, or beside each other:
+`VerifyOptions::with_scope(VerifyScope::Load)` checks what **loading the store needs** (`GRAPH`
+and its copy, the set of WAL segments, the newest snapshot with every file it uses, the WAL
+records after it, the clean-close position); `VerifyScope::Rest` checks everything else (the
+older snapshots, the WAL before the newest snapshot, the attic, the blobs and models, the system
+journal, the donor rule, the holders). `VerifyScope::All` is the default and what `verify()` does.
+Damage is found by the part that holds the file, and by `All`; a store whose `Load` verification
+found no problem opens, and a server serves it without waiting for `Rest`. Opening a store is
+independent of verifying it: neither starts the other.
+
+```rust,no_run
+# use graphersal::persist::{Store, VerifyOptions, VerifyScope};
+let load = Store::verify_dir_with("data", &VerifyOptions::new().with_scope(VerifyScope::Load))?;
+if load.is_ok() {
+    // load the database now, then:
+    let rest = Store::verify_dir_with("data", &VerifyOptions::new().with_scope(VerifyScope::Rest))?;
+    assert!(rest.is_ok());
+}
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+A run of one part leaves the record of verified files (below) with what the other part recorded.
+The `marks` file is checked by both parts.
 
 ## Cancelling a verification
 

@@ -1,7 +1,6 @@
 //! Store maintenance (format spec sections 12 and 13): prune with donor retention, the scrub
 //! (`verify`), file-level backups and the change stream.
 
-use crate::graph::PersistentStorage;
 use crate::persist::StoreFailure;
 use std::collections::{BTreeSet, VecDeque};
 use std::io::{Read, Write};
@@ -10,7 +9,7 @@ use super::super::error::DamageSide;
 use super::super::error::PersistError;
 use super::super::journal::DurablePosition;
 use super::super::manifest::{FIXED_BYTES, ManifestFixed};
-use super::super::snapshot::{ReadOptions, SnapshotInfo, read_snapshot};
+use super::super::snapshot::{ReadOptions, SnapshotInfo};
 use super::super::wal::{JournalReader, JournalRecord, WAL_HEADER_BYTES};
 #[cfg(feature = "persist-zip")]
 use super::backup_check::check_segment_stream;
@@ -22,7 +21,7 @@ use super::files::{
     BackupPin, DirPath, GRAPH_COPY, GRAPH_FILE, GraphFile, Intent, MARKS_FILE, SNAPSHOTS_DIR,
     WAL_DIR, list_snapshots, list_wal, read_bounded, read_graph_file, sync_dir, wal_after,
 };
-use super::snapshot_dir::{DirSnapshotReader, read_manifest, segment_path, verify_snapshot_dir};
+use super::snapshot_dir::{read_manifest, segment_path, verify_snapshot_dir};
 use super::wal_files::{decode_marks, open_segment_reader, read_marks};
 use crate::graph::change::ChangeSet;
 
@@ -70,7 +69,7 @@ pub struct VerifyProblem {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct VerifyReport {
-    /// Snapshots checked (fully decoded).
+    /// Snapshots checked (every checksum; no element is decoded).
     pub snapshots_checked: usize,
     /// WAL segments checked.
     pub segments_checked: usize,
@@ -1097,6 +1096,9 @@ pub(super) fn verify_run(
     super::files::refuse_other_version_as(dir, store_kind)?;
     let mut report = VerifyReport::default();
     let mut unloaded_layers = 0usize;
+    // The parts this run reads (format spec 12.9): what loading needs, and the rest.
+    let load = options.scope != super::VerifyScope::Rest;
+    let rest = options.scope != super::VerifyScope::Load;
     fn problem(report: &mut VerifyReport, path: &str, offset: Option<u64>, reason: String) {
         report.problems.push(VerifyProblem {
             path: path.to_string(),
@@ -1107,13 +1109,15 @@ pub(super) fn verify_run(
 
     // The backend's own records (a single-file container).
     let backend = crate::persist::dir::backend_check(&**dir.store_dir());
-    for reason in backend.damage {
-        problem(&mut report, ".", None, format!("container: {reason}"));
+    if load {
+        for reason in backend.damage {
+            problem(&mut report, ".", None, format!("container: {reason}"));
+        }
+        report.notes.extend(backend.warnings);
     }
-    report.notes.extend(backend.warnings);
     // GRAPH and its copy: both must be valid and equal.
     let graph_file = read_graph_file(dir)?;
-    if let Some(repaired) = &graph_file.repaired {
+    if load && let Some(repaired) = &graph_file.repaired {
         problem(&mut report, GRAPH_FILE, None, repaired.clone());
     }
     let chain = graph_file.file;
@@ -1151,31 +1155,37 @@ pub(super) fn verify_run(
         };
     }
     stop_if_cancelled!();
-    // The set of WAL segments against GRAPH (format spec 9.8).
-    {
-        let mut segments = list_wal(dir)?;
-        super::drop_refused_segments(&mut segments, chain.wal_cut);
-        for (name, reason) in super::wal_files::wal_set_problems(&segments, &chain) {
-            problem(&mut report, &name, None, reason);
+    if load {
+        // The set of WAL segments against GRAPH (format spec 9.8).
+        {
+            let mut segments = list_wal(dir)?;
+            super::drop_refused_segments(&mut segments, chain.wal_cut);
+            for (name, reason) in super::wal_files::wal_set_problems(&segments, &chain) {
+                problem(&mut report, &name, None, reason);
+            }
         }
-    }
-    if let Ok(Some(intent)) = Intent::read(dir) {
-        report.notes.push(format!(
-            "an interrupted operation ({}) is pending: it is completed (or, an incremental \
-             backup, rolled back) at the next open, backup, restore or prune",
-            intent.op
-        ));
-    }
-    for name in [GRAPH_FILE, GRAPH_COPY] {
-        if let Err(err) = read_bounded(&dir.join(name), 64 << 20) {
-            problem(&mut report, name, None, err.to_string());
+        if let Ok(Some(intent)) = Intent::read(dir) {
+            report.notes.push(format!(
+                "an interrupted operation ({}) is pending: it is completed (or, an incremental \
+                 backup, rolled back) at the next open, backup, restore or prune",
+                intent.op
+            ));
+        }
+        for name in [GRAPH_FILE, GRAPH_COPY] {
+            if let Err(err) = read_bounded(&dir.join(name), 64 << 20) {
+                problem(&mut report, name, None, err.to_string());
+            }
         }
     }
 
-    // Snapshots: every byte, fully decoded (ids in order, ranges, counts).
+    // Snapshots: every checksum of every file (no element is decoded).
     let snapshots = list_snapshots(dir)?;
     let read = ReadOptions::new().with_max_value_depth(4096);
-    for (seq, path) in &snapshots {
+    for (index, (seq, path)) in snapshots.iter().enumerate() {
+        // The newest snapshot is what loading needs; the older ones are donors.
+        if (index + 1 == snapshots.len() && !load) || (index + 1 < snapshots.len() && !rest) {
+            continue;
+        }
         let rel = relative(dir, path);
         // Both copies of the manifest's fixed part must be intact (the load uses one).
         if let Ok(bytes) = read_bounded(&path.join(super::snapshot_dir::MANIFEST_FILE), 256 << 20)
@@ -1238,30 +1248,15 @@ pub(super) fn verify_run(
             })
         } else {
             report.snapshots_checked += 1;
-            let loaded = match kind {
-                VerifyAs::Layer(base) => {
-                    load_layer_snapshot(path, &read, base, options.cancel.clone())
-                }
-                VerifyAs::Plain | VerifyAs::Either => DirSnapshotReader::open(path)
-                    .and_then(|reader| {
-                        read_snapshot(
-                            verified::CancelRead {
-                                inner: reader,
-                                token: options.cancel.clone(),
-                            },
-                            &read,
-                        )
-                    })
-                    .map(|graph| (graph.last_commit_seq(), graph.graph_id())),
-            };
-            // A layer snapshot without its base (format spec 7.5): checked, not loaded.
-            match (kind, loaded) {
-                (VerifyAs::Either, Err(PersistError::SnapshotKindMismatch { .. })) => {
-                    unloaded_layers += 1;
-                    check_layer_snapshot(path, read.max_value_depth())
-                }
-                (_, loaded) => loaded,
+            // Checksums only (format spec 12.9): no element is decoded, so a verification
+            // needs memory for one chunk, not for the graph. A snapshot the store wrote and
+            // closed cannot hold ids out of order or wrong counts behind valid checksums.
+            let checked =
+                check_snapshot_checksums(path, read.max_value_depth(), kind, &options.cancel);
+            if matches!(kind, VerifyAs::Either) && matches!(checked, Ok((_, _, true))) {
+                unloaded_layers += 1;
             }
+            checked.map(|(commit_seq, graph_id, _)| (commit_seq, graph_id))
         };
         if loaded.is_err() {
             // A load the token stopped is no finding.
@@ -1320,20 +1315,22 @@ pub(super) fn verify_run(
              with its base (Store::verify_layer_dir) to load them"
         ));
     }
-    // The embedding models (format spec 4.5): every file against its manifest's SHA-256.
-    for (path, reason) in super::models::stray_entries(dir) {
-        problem(&mut report, &path, None, reason);
-    }
-    for id in super::models::model_ids(dir)? {
-        report.models_checked += 1;
-        let (model, problems) = super::models::check(dir, &id);
-        for (path, reason) in problems {
+    if rest {
+        // The embedding models (format spec 4.5): every file against its manifest's SHA-256.
+        for (path, reason) in super::models::stray_entries(dir) {
             problem(&mut report, &path, None, reason);
         }
-        if let Some(note) = model.and_then(|m| m.problem) {
-            report
-                .notes
-                .push(format!("{}/{id}: {note}", super::models::MODELS_DIR));
+        for id in super::models::model_ids(dir)? {
+            report.models_checked += 1;
+            let (model, problems) = super::models::check(dir, &id);
+            for (path, reason) in problems {
+                problem(&mut report, &path, None, reason);
+            }
+            if let Some(note) = model.and_then(|m| m.problem) {
+                report
+                    .notes
+                    .push(format!("{}/{id}: {note}", super::models::MODELS_DIR));
+            }
         }
     }
 
@@ -1352,58 +1349,64 @@ pub(super) fn verify_run(
             options,
             skipped: BTreeSet::new(),
         };
-        verify_blobs(dir, &chain.chain(), layer_store, &mut report, &mut blobs);
+        if rest {
+            verify_blobs(dir, &chain.chain(), layer_store, &mut report, &mut blobs);
+        }
         blobs.skipped
     };
     stop_if_cancelled!();
     // The models of the latest state (format spec 4.5): each blob a model tar of the model its
     // definition names (not again for a blob an earlier verification covered).
-    if !layer_store {
+    if rest && !layer_store {
         verify_models(dir, &mut report, &skipped_blobs, options);
         stop_if_cancelled!();
     }
 
-    // The system journal (format spec 4.7): notes, never damage.
-    report.journal_notes = super::system_journal::verify_notes(dir);
-    report.notes.extend(report.journal_notes.iter().cloned());
+    if rest {
+        // The system journal (format spec 4.7): notes, never damage.
+        report.journal_notes = super::system_journal::verify_notes(dir);
+        report.notes.extend(report.journal_notes.iter().cloned());
 
-    // The donor rule (format spec 12.3, 13.1): the newest snapshot shares no segment file with
-    // the previous one, which is the donor of every id range.
-    if let Ok(shared) = files_without_donor(dir, &snapshots) {
-        for (file, seq) in shared {
-            report.notes.push(format!(
-                "warning: {file}: the newest snapshot (commit {seq}) shares this segment file \
-                 with the previous snapshot, so its id range has no independent donor \
-                 (redundancy, not data loss; the next checkpoint writes a copy)"
-            ));
-            report.without_donor.push(file);
+        if rest {
+            // The donor rule (format spec 12.3, 13.1): the newest snapshot shares no segment file with
+            // the previous one, which is the donor of every id range.
+            if let Ok(shared) = files_without_donor(dir, &snapshots) {
+                for (file, seq) in shared {
+                    report.notes.push(format!(
+                        "warning: {file}: the newest snapshot (commit {seq}) shares this segment file \
+                         with the previous snapshot, so its id range has no independent donor \
+                         (redundancy, not data loss; the next checkpoint writes a copy)"
+                    ));
+                    report.without_donor.push(file);
+                }
+            }
         }
-    }
 
-    // Snapshot directories without a manifest hold files newer snapshots use (format spec 4.1):
-    // one no snapshot uses lost its manifest, or a prune left it.
-    let users = snapshots
-        .iter()
-        .map(|(_, path)| path.clone())
-        .chain(super::rollback::attic_snapshot_dirs(dir).unwrap_or_default());
-    if let Ok(retained) = referenced_files(dir, users) {
-        for (_, path) in super::files::list_holders(dir)? {
-            let rel = relative(dir, &path);
-            let prefix = format!("{rel}/");
-            let used = retained
-                .range(prefix.clone()..)
-                .next()
-                .is_some_and(|file| file.starts_with(&prefix));
-            let empty = path.list().map(|e| e.is_empty()).unwrap_or(false);
-            if !used && !empty {
-                problem(
-                    &mut report,
-                    &rel,
-                    None,
-                    "a snapshot directory without a manifest whose files no snapshot uses (its \
-                     manifest is lost, or an interrupted prune left it)"
-                        .into(),
-                );
+        // Snapshot directories without a manifest hold files newer snapshots use (format spec 4.1):
+        // one no snapshot uses lost its manifest, or a prune left it.
+        let users = snapshots
+            .iter()
+            .map(|(_, path)| path.clone())
+            .chain(super::rollback::attic_snapshot_dirs(dir).unwrap_or_default());
+        if let Ok(retained) = referenced_files(dir, users) {
+            for (_, path) in super::files::list_holders(dir)? {
+                let rel = relative(dir, &path);
+                let prefix = format!("{rel}/");
+                let used = retained
+                    .range(prefix.clone()..)
+                    .next()
+                    .is_some_and(|file| file.starts_with(&prefix));
+                let empty = path.list().map(|e| e.is_empty()).unwrap_or(false);
+                if !used && !empty {
+                    problem(
+                        &mut report,
+                        &rel,
+                        None,
+                        "a snapshot directory without a manifest whose files no snapshot uses (its \
+                         manifest is lost, or an interrupted prune left it)"
+                            .into(),
+                    );
+                }
             }
         }
     }
@@ -1412,16 +1415,27 @@ pub(super) fn verify_run(
     // refused record (format spec 9.7) ends the valid WAL; the next open removes the rest.
     let mut segments = list_wal(dir)?;
     if let Some((segment, offset)) = chain.wal_cut {
-        report.notes.push(format!(
-            "a refused WAL record from segment {segment}, byte {offset} on is ignored and cut at \
-             the next open"
-        ));
+        if load {
+            report.notes.push(format!(
+                "a refused WAL record from segment {segment}, byte {offset} on is ignored and cut \
+                 at the next open"
+            ));
+        }
         super::drop_refused_segments(&mut segments, chain.wal_cut);
     }
     let mut previous_commit: Option<u64> = None;
     let mut wal_marks: Vec<String> = Vec::new();
+    // The segments a load replays are those holding a commit after the newest snapshot (the
+    // last ones); the segments before them are history only.
+    let newest_snapshot = snapshots.last().map_or(0, |(seq, _)| *seq);
+    let replay_from = (0..segments.len())
+        .find(|&i| i + 1 == segments.len() || segments[i + 1].0 > newest_snapshot + 1)
+        .unwrap_or(0);
     for (index, (first, path)) in segments.iter().enumerate() {
         stop_if_cancelled!();
+        if (index >= replay_from && !load) || (index < replay_from && !rest) {
+            continue;
+        }
         let rel = relative(dir, path);
         let last_segment = index + 1 == segments.len();
         let limit = durable
@@ -1611,7 +1625,8 @@ pub(super) fn verify_run(
     }
 
     // The WAL must continue the oldest snapshot (every target after it is reachable).
-    if let Some((oldest, path)) = snapshots.first()
+    if rest
+        && let Some((oldest, path)) = snapshots.first()
         && report.last_commit > *oldest
         && report.first_commit > oldest + 1
     {
@@ -1625,7 +1640,8 @@ pub(super) fn verify_run(
 
     // A clean close recorded its last commit: the files must still reach it (format spec 9.8).
     let newest = snapshots.last().map_or(0, |(seq, _)| *seq);
-    if chain.clean
+    if load
+        && chain.clean
         && let Some(closed_at) = chain.closed_at
         && report.last_commit.max(newest) < closed_at
     {
@@ -1639,73 +1655,66 @@ pub(super) fn verify_run(
     // The attic (format spec 11.2): every entry's history rebuilds (its base snapshot or its
     // own newest one, and the WAL after it), and every snapshot of an entry verifies (a
     // restore brings it back into the store).
-    match super::rollback::attic_list(dir) {
-        Ok(entries) => {
-            for entry in entries {
-                stop_if_cancelled!();
-                let at = format!("attic/{}", entry.id);
-                let files = verified::tree_stamps(dir, &dir.join(&at), collect);
-                if let (Some(previous), Some(files)) = (&previous, &files)
-                    && previous.unchanged(&at, files).is_some()
-                {
-                    report.files_skipped += files.len();
-                    record.units.insert(
-                        at,
-                        Unit {
-                            kind: UnitKind::AtticEntry,
-                            files: files.clone(),
-                            wal: None,
-                        },
-                    );
-                    continue;
-                }
-                report.files_checked += files.as_ref().map_or(0, Vec::len);
-                // A layer store's entry rebuilds over its base (format spec 7.5); without the
-                // base its snapshots are checked below, its history is not rebuilt.
-                let rebuilt = match kind {
-                    VerifyAs::Layer(base) => crate::graph::LayeredGraph::over_base(base)
-                        .map_err(PersistError::from)
-                        .and_then(|empty| {
-                            super::rollback::attic_state_in(dir, &entry.id, &read, empty)
-                        })
-                        .map(|_| ()),
-                    VerifyAs::Either if unloaded_layers > 0 => Ok(()),
-                    VerifyAs::Plain | VerifyAs::Either => {
-                        super::rollback::attic_state(dir, &entry.id, &read).map(|_| ())
+    if rest {
+        match super::rollback::attic_list(dir) {
+            Ok(entries) => {
+                for entry in entries {
+                    stop_if_cancelled!();
+                    let at = format!("attic/{}", entry.id);
+                    let files = verified::tree_stamps(dir, &dir.join(&at), collect);
+                    if let (Some(previous), Some(files)) = (&previous, &files)
+                        && previous.unchanged(&at, files).is_some()
+                    {
+                        report.files_skipped += files.len();
+                        record.units.insert(
+                            at,
+                            Unit {
+                                kind: UnitKind::AtticEntry,
+                                files: files.clone(),
+                                wal: None,
+                            },
+                        );
+                        continue;
                     }
-                };
-                if let Err(err) = rebuilt {
-                    problem(
-                        &mut report,
-                        &at,
-                        None,
-                        format!("its history cannot be rebuilt: {err}"),
-                    );
-                }
-                let path = dir.join(&at);
-                for (seq, snapshot) in list_snapshots(&path).unwrap_or_default() {
-                    if let Err(err) = verify_snapshot_dir(&snapshot) {
+                    report.files_checked += files.as_ref().map_or(0, Vec::len);
+                    // The history is checked from the files (no graph is built, whatever the kind
+                    // of store): its WAL read, its lineage and its commits consecutive.
+                    let rebuilt = super::rollback::attic_history_check(dir, &entry.id, &|| {
+                        options.cancelled()
+                    });
+                    if let Err(err) = rebuilt {
                         problem(
                             &mut report,
-                            &format!("{at}/snapshots/{seq:020}"),
+                            &at,
                             None,
-                            err.to_string(),
+                            format!("its history cannot be replayed: {err}"),
+                        );
+                    }
+                    let path = dir.join(&at);
+                    for (seq, snapshot) in list_snapshots(&path).unwrap_or_default() {
+                        if let Err(err) = verify_snapshot_dir(&snapshot) {
+                            problem(
+                                &mut report,
+                                &format!("{at}/snapshots/{seq:020}"),
+                                None,
+                                err.to_string(),
+                            );
+                        }
+                    }
+                    if collect && let Some(files) = files {
+                        record.units.insert(
+                            at,
+                            Unit {
+                                kind: UnitKind::AtticEntry,
+                                files,
+                                wal: None,
+                            },
                         );
                     }
                 }
-                if collect && let Some(files) = files {
-                    record.units.insert(
-                        at,
-                        Unit {
-                            kind: UnitKind::AtticEntry,
-                            files,
-                            wal: None,
-                        },
-                    );
-                }
             }
+            Err(err) => problem(&mut report, "attic", None, err.to_string()),
         }
-        Err(err) => problem(&mut report, "attic", None, err.to_string()),
     }
 
     // The marks file: derived, so damage is a note (it is rebuilt), a mark of the WAL that is
@@ -1732,6 +1741,14 @@ pub(super) fn verify_run(
         Err(_) => {}
     }
     stop_if_cancelled!();
+    // A run of one part keeps what the record knows of the other part.
+    if options.scope != super::VerifyScope::All
+        && let Some(previous) = previous
+    {
+        let mut merged = previous;
+        merged.units.extend(record.units);
+        record = merged;
+    }
     Ok(VerifyOutcome {
         record: record_after(record, &report.problems),
         report,
@@ -2148,41 +2165,52 @@ fn full_report(plan: &BackupPlan) -> BackupReport {
     }
 }
 
-/// A snapshot directory of a layer store loaded over `base` (format spec 7.5): its commit
-/// position and lineage id.
-fn load_layer_snapshot(
+/// A snapshot directory checked by its checksums alone (format spec 12.9): every file against
+/// its manifest ([`verify_snapshot_dir`], streamed one chunk at a time, stopping at `cancel`).
+/// A layer snapshot (format spec 7.5) has its layer file decoded as well and compared with
+/// the base its manifest row names, which must be the base of a `VerifyAs::Layer`. Returns its
+/// commit position, its lineage id (both from the manifest) and whether it is a layer
+/// snapshot.
+fn check_snapshot_checksums(
     path: &DirPath,
-    read: &ReadOptions,
-    base: &crate::graph::LayerBase,
-    cancel: Option<crate::traversal::CancelToken>,
-) -> Result<(u64, u128), PersistError> {
-    let layer = crate::graph::LayeredGraph::over_base(base)?;
-    let reader = super::verified::CancelRead {
-        inner: DirSnapshotReader::open(path)?,
-        token: cancel,
-    };
-    let layer = super::super::snapshot::read_snapshot_into(reader, read, layer)?;
-    Ok((
-        crate::graph::GraphStorage::last_commit_seq(&layer)?,
-        layer.graph_id(),
-    ))
-}
-
-/// A layer snapshot directory checked without its base (format spec 7.5): every checksum
-/// ([`verify_snapshot_dir`]) and its layer file decoded, naming the base its manifest row
-/// names. Its commit position and lineage id come from the manifest.
-fn check_layer_snapshot(path: &DirPath, max_depth: usize) -> Result<(u64, u128), PersistError> {
-    verify_snapshot_dir(path)?;
+    max_depth: usize,
+    kind: VerifyAs<'_>,
+    cancel: &Option<crate::traversal::CancelToken>,
+) -> Result<(u64, u128, bool), PersistError> {
+    super::snapshot_dir::verify_snapshot_dir_cancellable(path, cancel.as_ref())?;
     let (_, manifest) = read_manifest(path)?;
-    let file = super::super::layer::LAYER_FILE;
-    let location = format!("{}/{file}", path.display());
-    let Some(row_base) = super::super::layer::layer_row(&manifest.segments)? else {
+    // A schema of a newer version behind a valid checksum is a note, never damage (format
+    // spec 16): the one piece of content a checksum cannot vouch for, and a small file.
+    let schema_file = path.join(super::snapshot_dir::SCHEMA_FILE);
+    let schema = read_bounded(&schema_file, 256 << 20)
+        .map_err(|err| PersistError::io("reading a snapshot's schema.json", err))?;
+    if let Ok(text) = std::str::from_utf8(&schema) {
+        super::super::snapshot::parse_stored_schema(text, 0, None)
+            .map_err(|err| err.at(&schema_file.display(), 0))?;
+    }
+    let commit = (manifest.fixed.commit_seq, manifest.fixed.graph_id);
+    let row_base = super::super::layer::layer_row(&manifest.segments)?;
+    let Some(row_base) = row_base else {
+        if matches!(kind, VerifyAs::Layer(_)) {
+            return Err(PersistError::corrupt(
+                path.display(),
+                0,
+                "a whole-graph snapshot in a layer store",
+            ));
+        }
+        return Ok((commit.0, commit.1, false));
+    };
+    if let VerifyAs::Layer(base) = kind
+        && base.base_ref() != Some(&row_base)
+    {
         return Err(PersistError::corrupt(
             path.display(),
             0,
-            "a layer snapshot without its layer row",
+            "the layer snapshot names another base than the store's base",
         ));
-    };
+    }
+    let file = super::super::layer::LAYER_FILE;
+    let location = format!("{}/{file}", path.display());
     let entry = manifest
         .segments
         .iter()
@@ -2201,7 +2229,7 @@ fn check_layer_snapshot(path: &DirPath, max_depth: usize) -> Result<(u64, u128),
             "the layer file names another base than its manifest row",
         ));
     }
-    Ok((manifest.fixed.commit_seq, manifest.fixed.graph_id))
+    Ok((commit.0, commit.1, true))
 }
 
 /// Copies exactly `len` bytes of `source` to `out`.

@@ -1200,14 +1200,18 @@ pub(super) fn attic_state(
     attic_state_in(dir, id, read, crate::graph::TraversalGraph::new())
 }
 
-/// [`attic_state`] loaded into `empty`, an empty storage of any type (a layer over its base
-/// for a layer store's entry: format spec 7.5).
-pub(super) fn attic_state_in<S: PersistentStorage>(
-    dir: &DirPath,
-    id: &str,
-    read: &super::super::snapshot::ReadOptions,
-    empty: S,
-) -> Result<(AtticEntry, GraphFile, S), PersistError> {
+/// What an attic entry's history is made of (format spec 11.2): the entry, the chain as it was
+/// before the rollback, the snapshot the history continues (its commit and directory) and the
+/// WAL segments to replay after it, in order.
+struct AtticSources {
+    entry: AtticEntry,
+    old: GraphFile,
+    base: u64,
+    snapshot: DirPath,
+    journals: Vec<DirPath>,
+}
+
+fn attic_sources(dir: &DirPath, id: &str) -> Result<AtticSources, PersistError> {
     let (entry, attic_segments) = attic_segments(dir, id)?;
     let entry_dir = entry_path(dir, id)?;
     let graph_file = read_graph_file(dir)?.file;
@@ -1230,7 +1234,7 @@ pub(super) fn attic_state_in<S: PersistentStorage>(
     // spec 11.2; the store's newest snapshot at or before the target may be of the new
     // lineage).
     let own = entry_snapshots(&entry_dir)?.pop();
-    let (base, path, in_attic) = match own {
+    let (base, snapshot, in_attic) = match own {
         Some((seq, path)) => (seq, path, true),
         None => {
             let path = dir
@@ -1266,16 +1270,83 @@ pub(super) fn attic_state_in<S: PersistentStorage>(
                 .map(|(_, p)| p.clone()),
         );
     }
+    Ok(AtticSources {
+        entry,
+        old,
+        base,
+        snapshot,
+        journals,
+    })
+}
+
+/// [`attic_state`] loaded into `empty`, an empty storage of any type (a layer over its base
+/// for a layer store's entry: format spec 7.5).
+pub(super) fn attic_state_in<S: PersistentStorage>(
+    dir: &DirPath,
+    id: &str,
+    read: &super::super::snapshot::ReadOptions,
+    empty: S,
+) -> Result<(AtticEntry, GraphFile, S), PersistError> {
+    let sources = attic_sources(dir, id)?;
     let mut recovery = Recovery::new_in(empty)
-        .snapshot(DirSnapshotReader::open(&path)?)
+        .snapshot(DirSnapshotReader::open(&sources.snapshot)?)
         .options(read.clone())
         .target(RecoveryTarget::Latest)
-        .chain(old.chain());
-    for path in &journals {
+        .chain(sources.old.chain());
+    for path in &sources.journals {
         recovery = recovery.journal(open_segment_reader(path, None)?);
     }
     let recovered = recovery.run()?;
-    Ok((entry, old, recovered.graph))
+    Ok((sources.entry, sources.old, recovered.graph))
+}
+
+/// Whether the history of attic entry `id` can be replayed, worked out from the files alone
+/// (what a verification reads: no graph is built, no commit applied): its WAL read record by
+/// record (every checksum), every segment on the entry's lineage chain, the commits after the
+/// base snapshot consecutive. The base snapshot's own checksums are the caller's
+/// ([`super::snapshot_dir::verify_snapshot_dir_cancellable`]). `stop` ends it early.
+pub(super) fn attic_history_check(
+    dir: &DirPath,
+    id: &str,
+    stop: &dyn Fn() -> bool,
+) -> Result<(), PersistError> {
+    let sources = attic_sources(dir, id)?;
+    let chain = &sources.old;
+    let mut last = sources.base;
+    for path in &sources.journals {
+        let location = path.display();
+        let mut reader = JournalReader::open(open_segment_reader(path, None)?, 0, 4096)
+            .map_err(|err| PersistError::corrupt(&location, 0, err.to_string()))?;
+        if !chain.on_chain(reader.graph_id()) {
+            return Err(PersistError::corrupt(
+                &location,
+                12,
+                "a lineage not on the entry's chain",
+            ));
+        }
+        let mut records = 0u64;
+        while let Some((offset, _, record)) = reader.next_record()? {
+            records += 1;
+            if records.is_multiple_of(64) && stop() {
+                return Ok(());
+            }
+            if let JournalRecord::Commit(changes) = record {
+                let seq = changes.commit_seq();
+                if seq <= sources.base || seq <= last {
+                    continue;
+                }
+                if seq != last + 1 {
+                    return Err(PersistError::corrupt(
+                        &location,
+                        offset,
+                        format!("commit {seq} follows commit {last} (a gap)"),
+                    ));
+                }
+                last = seq;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A new store in `new_dir` from the end of attic entry `id`: a new lineage whose parent is

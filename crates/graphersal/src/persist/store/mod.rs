@@ -90,7 +90,7 @@ pub use packed_load::read_snapshot_file;
 pub use rollback::{AtticEntry, ForkReport, RollbackMode, RollbackReport};
 pub(crate) use upgrade::upgradable_from;
 pub use upgrade::{ConvertedModel, MissingModel, UpgradeReport, VectorWithoutRule};
-pub use verified::VerifyOptions;
+pub use verified::{VerifyOptions, VerifyScope};
 pub use workload::{NotScheduledJob, UserJobs};
 
 pub(crate) use files::STORE_VERSION;
@@ -1820,9 +1820,12 @@ impl<S: PersistentStorage + Default> Store<S> {
         self.core.compaction_advice_with(policy)
     }
 
-    /// Scrubs the whole store: every checksum of `GRAPH`, every snapshot (fully decoded: ids
-    /// in order, ranges), every WAL record, commit continuity, lineage, the `marks` file
-    /// (format spec 12.9). Run it regularly: it reports damage while donors still exist.
+    /// Scrubs the whole store: every checksum of `GRAPH`, every snapshot (every file against
+    /// its manifest; no element is decoded, so it needs memory for one chunk, not for the
+    /// graph), every WAL record, commit continuity, lineage, the `marks` file (format spec
+    /// 12.9). Run it regularly: it reports damage while donors still exist. A host that wants
+    /// to serve the store as soon as it can be opened verifies in two parts
+    /// ([`VerifyOptions::with_scope`]).
     ///
     /// Damage it finds in an open store is damage found while the store is open: with the
     /// damage policy `maintenance` the store turns read-only ([`Store::damage_found`]).
