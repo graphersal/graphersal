@@ -2186,7 +2186,7 @@ fn check_snapshot_checksums(
         .map_err(|err| PersistError::io("reading a snapshot's schema.json", err))?;
     if let Ok(text) = std::str::from_utf8(&schema) {
         super::super::snapshot::parse_stored_schema(text, 0, None)
-            .map_err(|err| err.at(&schema_file.display(), 0))?;
+            .map_err(|err| err.at(schema_file.display(), 0))?;
     }
     let commit = (manifest.fixed.commit_seq, manifest.fixed.graph_id);
     let row_base = super::super::layer::layer_row(&manifest.segments)?;
