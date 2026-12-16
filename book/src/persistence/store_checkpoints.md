@@ -55,7 +55,14 @@ and land after its position (the next checkpoint picks them up).
    final name. A Checkpoint record goes to the WAL and the next commit starts a new WAL segment.
 
 **Memory** is proportional to the changes since the last snapshot (the delta graph, one decoded
-chunk, one chunk being written), not to the graph. Beyond a bound,
+chunk, one chunk being written), not to the graph. A merge is not run when the WAL touches
+more than a tenth of the elements of a graph of 100 000 elements or more (a mass edit): the
+delta graph would then be a large part of the graph itself (measured: a mass edit of every
+vertex of a 1.2 GB graph took 836 MB for the merge and 176 MB for the encode), so the loaded
+graph is encoded instead. Every chunk the encoder writes checks the
+[process memory ceiling](../users_guide/resource_limits.md); a checkpoint that reaches it stops
+with the ceiling's error, nothing visible is written and the store keeps running. Beyond a
+bound,
 `StoreOptions::with_checkpoint_merge_bytes(bytes)` (the WAL bytes after the last snapshot; 1 GiB by
 default, 64 MiB in the browser; `0` = never merge), the checkpoint encodes the graph in memory
 instead, under its read lock (writers wait, readers do not; memory: about 24 bytes per element and

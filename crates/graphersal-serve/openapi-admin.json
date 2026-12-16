@@ -3209,7 +3209,7 @@
           "Store"
         ],
         "summary": "Checkpoint",
-        "description": "Writes a checkpoint (422 with the diagnostic on failure; 409 without a store).",
+        "description": "Writes a checkpoint (422 with the diagnostic on failure; 409 without a store). Allowed while the runtime read-only toggle is on: it changes no data.",
         "operationId": "postApiV1StoreCheckpoint",
         "requestBody": {
           "required": true,
@@ -3254,7 +3254,7 @@
           "Store"
         ],
         "summary": "Mark",
-        "description": "Names the current position.",
+        "description": "Names the current position. Allowed while the runtime read-only toggle is on: it changes no data.",
         "operationId": "postApiV1StoreMark",
         "requestBody": {
           "required": true,

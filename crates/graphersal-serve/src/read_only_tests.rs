@@ -226,8 +226,6 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
             "/api/v1/jobs/schedule",
             br#"{"name": "cp", "schedule": "0 4 1 1 *"}"#,
         ),
-        ("/api/v1/store/checkpoint", br#"{"name": "x"}"#),
-        ("/api/v1/store/mark", br#"{"name": "m"}"#),
         ("/api/v1/store/rollback", br#"{"commit": 0}"#),
         ("/api/v1/store/attic/restore", br#"{"id": "a"}"#),
         ("/api/v1/store/attic/remove", br#"{"id": "a"}"#),
@@ -237,6 +235,17 @@ fn the_toggle_refuses_every_write_and_answers_reads_until_it_is_off() {
         assert_eq!(answer.status(), 409, "{url}: {}", text(&answer));
         assert_eq!(body_json(&answer)["detail"], refusal(), "{url}");
     }
+    // A checkpoint and a mark change no data: allowed while read-only is on.
+    let checkpoint = handle(
+        &context,
+        post("/api/v1/store/checkpoint", br#"{"name": "ro-cp"}"#),
+    );
+    assert_eq!(checkpoint.status(), 200, "{}", text(&checkpoint));
+    let mark = handle(
+        &context,
+        post("/api/v1/store/mark", br#"{"name": "ro-mark"}"#),
+    );
+    assert_eq!(mark.status(), 200, "{}", text(&mark));
     // Reads, views and verify stay allowed; nothing changed.
     assert_eq!(vertices(&context), 6);
     assert_eq!(handle(&context, get("/api/v1/graph")).status(), 200);

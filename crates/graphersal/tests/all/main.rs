@@ -320,6 +320,7 @@ mod temporal_v3_format_tests;
 mod temporal_value_tests;
 mod temporal_zoned_tests;
 mod test_serde;
+mod wide_checkpoint_tests;
 // The storage selection of the TinkerPop / openCypher harnesses, included by path for its
 // layered setups (`layered_storage_tests.rs`: `layer_over`, `copy_into_delta`).
 #[allow(dead_code)]

@@ -46,15 +46,16 @@ pub(crate) fn route(
             own_store(context)?;
             value(json!({ "details": session_call(context, |s| s.store_details())? }))
         }
+        // A checkpoint and a mark change no data (a snapshot file and a journal record beside
+        // the graph), so they are allowed while the runtime read-only toggle is on: a graph
+        // nobody may change is exactly the one to snapshot.
         (Method::Post, "store/checkpoint") => {
             own_store(context)?;
-            context.refuse_runtime_writes()?;
             let name = body_text(&request.json_body()?, "name");
             value(session_call(context, move |s| s.store_checkpoint(&name))?)
         }
         (Method::Post, "store/mark") => {
             own_store(context)?;
-            context.refuse_runtime_writes()?;
             let name = body_text(&request.json_body()?, "name");
             value(session_call(context, move |s| s.store_mark(&name))?)
         }

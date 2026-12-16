@@ -1032,7 +1032,10 @@ impl Store {
                     )),
                 }
             }
-            merge::Merged::TooLarge { .. } | merge::Merged::NoBase | merge::Merged::Layer => {
+            merge::Merged::TooLarge { .. }
+            | merge::Merged::Wide { .. }
+            | merge::Merged::NoBase
+            | merge::Merged::Layer => {
                 let recovered = StoreCore::load_at(&dir, RecoveryTarget::Latest, &options.read)?;
                 encode_closed_checkpoint(&dir, &recovered.graph, &write, name)
             }
@@ -5082,6 +5085,14 @@ impl Shared {
                         self.dir
                     );
                 }
+                self.checkpoint_from_graph(&write, name)?
+            }
+            merge::Merged::Wide { touched, elements } => {
+                tracing::info!(
+                    "checkpoint of {}: the WAL touches {touched} of {elements} elements, more \
+                     than a merge may hold; the loaded graph is encoded instead",
+                    self.dir
+                );
                 self.checkpoint_from_graph(&write, name)?
             }
             merge::Merged::NoBase | merge::Merged::Layer => {

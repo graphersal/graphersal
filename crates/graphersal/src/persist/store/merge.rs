@@ -134,6 +134,11 @@ pub(super) enum Merged {
     Current { commit_seq: u64 },
     /// The WAL after the base exceeds [`MergeRequest::max_wal_bytes`]: nothing was read.
     TooLarge { wal_bytes: u64 },
+    /// The WAL after the base touches more than [`WIDE_PERCENT`] of the base's elements (a
+    /// graph of at least [`WIDE_MIN_ELEMENTS`]): the delta graph would be a large part of the
+    /// graph itself, so the caller encodes the loaded graph instead (about 24 bytes per
+    /// element, whatever the WAL touched). Nothing was written.
+    Wide { touched: u64, elements: u64 },
     /// The store has no snapshot to merge into.
     NoBase,
     /// The newest snapshot is a layer snapshot (format spec 7.5): a merge works on whole
@@ -288,7 +293,26 @@ struct Touched {
     /// The last commit read (the new snapshot's position).
     last: u64,
     commits: u64,
+    /// The collection stopped: more ids than the merge may hold ([`WIDE_PERCENT`]).
+    wide: bool,
 }
+
+impl Touched {
+    /// The elements named so far: vertices, edges and the edge endpoints.
+    fn count(&self) -> u64 {
+        (self.vertices.len() + self.edges.len() + self.endpoints.len()) as u64
+    }
+}
+
+/// A merge whose WAL touches more than this share (percent) of the base's elements is not
+/// run: its delta graph (the touched elements decoded, without the live graph's compression)
+/// would take a large part of the graph's own memory, while encoding the loaded graph takes a
+/// few dozen bytes per element. Measured: a mass edit of every vertex of a 1.2 GB graph took
+/// 836 MB for the merge and 176 MB for the encode.
+pub(super) const WIDE_PERCENT: u64 = 10;
+
+/// A base with fewer elements always merges: its delta is small in any case.
+pub(super) const WIDE_MIN_ELEMENTS: u64 = 100_000;
 
 /// Runs a merge checkpoint (see the module documentation).
 pub(super) fn merge_checkpoint(request: &MergeRequest<'_>) -> Result<Merged, PersistError> {
@@ -328,8 +352,24 @@ pub(super) fn merge_checkpoint(request: &MergeRequest<'_>) -> Result<Merged, Per
     let depth = request.read.max_value_depth();
     let stop = request.durable.map(|d| d.commit_seq);
 
-    // 1. Collect.
-    let touched = collect(&journals, base_seq, stop, depth)?;
+    // 1. Collect (stops as soon as the WAL touches more than the merge may hold).
+    let elements = base
+        .manifest
+        .fixed
+        .vertex_count
+        .saturating_add(base.manifest.fixed.edge_count);
+    let max_touched = if elements >= WIDE_MIN_ELEMENTS {
+        elements / 100 * WIDE_PERCENT
+    } else {
+        u64::MAX
+    };
+    let touched = collect(&journals, base_seq, stop, depth, max_touched)?;
+    if touched.wide {
+        return Ok(Merged::Wide {
+            touched: touched.count(),
+            elements,
+        });
+    }
     let target = touched.last.max(base_seq);
     if let Some((_, path)) = list_snapshots(dir)?
         .into_iter()
@@ -543,7 +583,7 @@ pub(super) fn merge_packed(
     let journals = journals(request, base_seq)?;
     let depth = request.read.max_value_depth();
     let stop = request.durable.map(|d| d.commit_seq);
-    let touched = collect(&journals, base_seq, stop, depth)?;
+    let touched = collect(&journals, base_seq, stop, depth, u64::MAX)?;
     if touched.commits == 0 {
         return Ok(PackedMerge::Current);
     }
@@ -647,7 +687,7 @@ impl ForkMerge {
         // Every commit after the base is collected, also those after the target: their ids
         // join the delta unchanged, which the replay (stopping at the target) leaves as the
         // base holds them.
-        let touched = collect(&journals, seq, None, depth)?;
+        let touched = collect(&journals, seq, None, depth, u64::MAX)?;
         let delta = replay(
             &base,
             &journals,
@@ -760,11 +800,13 @@ fn collect(
     base_seq: u64,
     stop: Option<u64>,
     depth: usize,
+    max_touched: u64,
 ) -> Result<Touched, PersistError> {
     let mut touched = Touched {
         last: base_seq,
         ..Touched::default()
     };
+    let mut noted = 0u32;
     'journals: for (index, (_, path, limit)) in journals.iter().enumerate() {
         let mut reader = JournalReader::open(open_segment_reader(path, *limit)?, index, depth)?;
         while let Some((_, _, record)) = reader.next_record()? {
@@ -782,6 +824,20 @@ fn collect(
             touched.commits += 1;
             for mutation in changes.mutations() {
                 note(&mut touched, mutation);
+                // The ids are held in memory: checked every 4096 mutations, against the
+                // merge's share and the process ceiling (one commit may hold millions).
+                noted += 1;
+                if noted & 4095 == 0 {
+                    if touched.count() > max_touched {
+                        touched.wide = true;
+                        return Ok(touched);
+                    }
+                    crate::traversal::memory_budget::ensure_room(CHECKPOINT_OPERATION, 0, 0)?;
+                }
+            }
+            if touched.count() > max_touched {
+                touched.wide = true;
+                return Ok(touched);
             }
         }
     }

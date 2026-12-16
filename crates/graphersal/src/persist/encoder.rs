@@ -120,6 +120,8 @@ pub(crate) struct SnapshotEncoder<'g, S: PersistentStorage + ?Sized> {
     layer: Option<(crate::graph::BaseRef, Vec<crate::graph::BasePatch>)>,
     peak: Cell<usize>,
     chunks_encoded: Cell<usize>,
+    /// What the memory ceiling's error names (`"checkpoint"`, `"snapshot write"`, ...).
+    operation: &'static str,
 }
 
 /// What the plan pass of one kind counted.
@@ -205,6 +207,7 @@ impl<'g, S: PersistentStorage + ?Sized> SnapshotEncoder<'g, S> {
             layer,
             peak: Cell::new(0),
             chunks_encoded: Cell::new(0),
+            operation,
         })
     }
 
@@ -260,12 +263,18 @@ impl<'g, S: PersistentStorage + ?Sized> SnapshotEncoder<'g, S> {
         }
     }
 
-    fn note(&self, encoder: &ChunkEncoder, chunk: &EncodedChunk) {
+    /// Counts one finished chunk and checks the process memory ceiling: a snapshot of a large
+    /// graph runs for a while, other work in the process may have grown in the meantime, so
+    /// the write stops with the ceiling's error (nothing visible is written) instead of the
+    /// process being killed by the operating system.
+    fn note(&self, encoder: &ChunkEncoder, chunk: &EncodedChunk) -> Result<(), PersistError> {
         self.chunks_encoded.set(self.chunks_encoded.get() + 1);
         let held = encoder.held_bytes() + chunk.stored.capacity() + chunk.header.len();
         if held > self.peak.get() {
             self.peak.set(held);
         }
+        crate::traversal::memory_budget::ensure_room(self.operation, 0, 0)?;
+        Ok(())
     }
 
     fn chunk_encoder(&self, kind: u8) -> ChunkEncoder {
@@ -288,7 +297,7 @@ impl<'g, S: PersistentStorage + ?Sized> SnapshotEncoder<'g, S> {
             let (closed, properties) = self.add(&mut encoder, kind, position)?;
             property_count += properties;
             if let Some(chunk) = closed {
-                self.note(&encoder, &chunk);
+                self.note(&encoder, &chunk)?;
                 if let Some(done) = builder.push(chunk_start..position + 1, &chunk)? {
                     segment(done)?;
                 }
@@ -296,7 +305,7 @@ impl<'g, S: PersistentStorage + ?Sized> SnapshotEncoder<'g, S> {
             }
         }
         if let Some(chunk) = encoder.finish() {
-            self.note(&encoder, &chunk);
+            self.note(&encoder, &chunk)?;
             if let Some(done) = builder.push(chunk_start..total, &chunk)? {
                 segment(done)?;
             }
@@ -329,7 +338,7 @@ impl<'g, S: PersistentStorage + ?Sized> SnapshotEncoder<'g, S> {
                 Some(chunk) => chunk,
                 None => encoder.finish().ok_or_else(changed)?,
             };
-            self.note(&encoder, &chunk);
+            self.note(&encoder, &chunk)?;
             if chunk.crc != chunk_plan.entry.crc || chunk.byte_len() != chunk_plan.byte_len {
                 return Err(changed());
             }

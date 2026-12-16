@@ -12,10 +12,11 @@
 //!   the Store's journal, so nothing reaches the disk. The hook is registered the first time
 //!   read-only is turned on (no change capture before that) and stays (hooks are never
 //!   removed): while read-only is off it lets every commit through;
-//! - the HTTP API refuses the writes that are no commit (store checkpoint, mark, rollback,
-//!   attic restore and remove, compaction; the scheduled jobs' define, drop, enable, schedule
-//!   and run; save to file) with `409` and the same text, and the job ticker starts no
-//!   scheduled job.
+//! - the HTTP API refuses the writes that are no commit (store rollback, attic restore and
+//!   remove, compaction; the scheduled jobs' define, drop, enable, schedule and run; save to
+//!   file) with `409` and the same text, and the job ticker starts no scheduled job. A store
+//!   checkpoint and a mark change no data, so they stay allowed: a graph nobody may change is
+//!   the one to snapshot.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

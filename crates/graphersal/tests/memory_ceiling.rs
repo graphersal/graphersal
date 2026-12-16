@@ -253,6 +253,48 @@ fn a_store_open_over_the_process_ceiling_names_the_minimum_needed() {
     store.close().unwrap();
 }
 
+/// A checkpoint that runs into the process ceiling stops with the ceiling's error, writes
+/// nothing visible and leaves the store working: the snapshot of a large graph runs for a
+/// while, so the encoder checks the ceiling at every chunk, not only before it starts.
+#[test]
+#[cfg(feature = "persist")]
+fn a_checkpoint_over_the_process_ceiling_stops_and_leaves_the_store_working() {
+    // The live heap is measured only with the tracking allocator (feature `alloc-tracking`).
+    if !tracked() || skip_on_ci("memory") {
+        return;
+    }
+    use graphersal::persist::{MemDir, Store, StoreDir, StoreOptions};
+    let _guard = exclusive();
+    let dir: std::sync::Arc<dyn StoreDir> =
+        std::sync::Arc::new(MemDir::named("ceiling-checkpoint"));
+    let store = Store::create(&dir, StoreOptions::new().with_checkpoint_after_bytes(0)).unwrap();
+    for i in 0..3000 {
+        store
+            .graph()
+            .write()
+            .traversal_mut()
+            .add_v("person")
+            .property("name", format!("person {i}"))
+            .iterate()
+            .unwrap();
+    }
+    let before = store.snapshots().unwrap().len();
+    // Just above what the process holds: not even the id index of the encoder fits.
+    let live = graphersal::exec::memory_room()
+        .unwrap()
+        .live_bytes()
+        .unwrap();
+    exec::set_memory_limit(MemoryLimit::Bytes(live + 1000)).unwrap();
+    let err = store.checkpoint(Some("too big")).unwrap_err();
+    assert!(err.to_string().contains("memory.limit"), "{err}");
+    assert_eq!(store.snapshots().unwrap().len(), before);
+    // The ceiling lifted: the same store checkpoints.
+    exec::set_memory_limit(MemoryLimit::Bytes(live * 4 + (64 << 20))).unwrap();
+    let info = store.checkpoint(Some("fits")).unwrap();
+    assert_eq!(info.vertex_count, 3000);
+    store.close().unwrap();
+}
+
 /// The per-query limit `traversal.max_materialized_bytes` counts the LIVE bytes the query holds
 /// at once (tracked: the live heap of its thread since it started; estimated: the engine's
 /// count), never a sum of allocations: a chain of twenty `fold().unfold()` holds no more at
