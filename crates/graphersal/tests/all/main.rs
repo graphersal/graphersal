@@ -209,6 +209,7 @@ mod overload_forms_tests;
 mod packed_models_tests;
 mod paged_barrier_tests;
 mod paged_reduce_tests;
+mod paged_segments_tests;
 mod paged_start_scan_tests;
 mod paged_start_tests;
 mod path_tests;

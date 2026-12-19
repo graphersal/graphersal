@@ -60,6 +60,28 @@ impl Default for ProfileType {
     }
 }
 
+/// How a paged segment of the top level ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StopKind {
+    /// A `count()`: the pages' counts are added.
+    Count,
+    /// A barrier that takes its input in pieces (`BarrierFeed`): fed page by page.
+    Feed,
+    /// The end of a run of per-traverser steps that fans out and is followed by a step that
+    /// cannot take pages (or the end of the plan): the pages' outputs are collected.
+    Collect,
+}
+
+/// One paged segment of the top-level plan: the per-traverser steps from physical position
+/// `first` up to the step at `position`, which ends it (`Count`/`Feed`: the step itself belongs
+/// to the segment; `Collect`: the step at `position` does not, it runs after the segment).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PagedStop {
+    pub(crate) first: usize,
+    pub(crate) position: usize,
+    pub(crate) kind: StopKind,
+}
+
 pub(crate) struct TraverserContext<'a, S: GraphStorage> {
     pub(crate) storage: &'a mut S,
     pub(crate) strategy: TraversalStrategy,
@@ -123,10 +145,11 @@ pub(crate) struct TraverserContext<'a, S: GraphStorage> {
     /// effects; `false` until known). Only then does a `within` index over a side effect hash a
     /// lazily read property value by its value: it cannot change during the run.
     pub(crate) reads_only: bool,
-    /// The position of the step that ends the paged start of the top-level plan (a `count()` or
-    /// a reducing barrier that takes its input in pieces), set by `execute_steps` when the
-    /// plan qualifies, taken by the top-level step loop (`traversal/paged.rs`, issue #37).
-    pub(crate) paged_terminal: Option<usize>,
+    /// The paged segments of the top-level plan (the first ends in a `count()` or a reducing
+    /// barrier that takes its input in pieces; empty: the plan does not page), set by
+    /// `execute_steps` when the plan qualifies, taken by the top-level step loop
+    /// (`traversal/source/paged.rs`, issue #37).
+    pub(crate) paged_stops: Vec<PagedStop>,
     /// Whether a merge actually merged something. Invariant: no traverser has a bulk above 1
     /// unless this is `true`, so count and expansion fast paths may use `len()` while it is
     /// `false`.
@@ -260,7 +283,7 @@ impl<'a, S: GraphStorage> TraverserContext<'a, S> {
             loop_persist: false,
             bulk_merge: false,
             reads_only: false,
-            paged_terminal: None,
+            paged_stops: Vec::new(),
             bulk_active: false,
             sack_merge: None,
             bulk_one: false,

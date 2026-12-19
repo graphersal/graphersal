@@ -14,11 +14,30 @@
 //! at once as before and its output goes on in pieces of a page, so what the
 //! steps after it build is still bounded by a page.
 //!
-//! Which steps qualify ([`terminal`]): filters, maps, `as()`, modulators and the flat maps that
+//! Which steps qualify ([`stops`]): filters, maps, `as()`, modulators and the flat maps that
 //! take one traverser at a time (not `is_batch()`, not a start step), none with an effect (a
 //! write or a side effect, its own or in a child traversal: a later step could read what an
 //! earlier page wrote). Their result for a traverser does not depend on the other traversers,
 //! so the pages give what the whole stream gives, in the same order.
+//!
+//! Segments (S6). A barrier's output is one `Vec`; the per-traverser steps after it, up to the
+//! next `count()` or feeding barrier, are a segment again whose source is that `Vec` handed on in
+//! pages ([`Pages::Chunks`]), so a plan with several barriers (`gql:aggregate`, then
+//! `gql:distinct`, then `gql:order`; Gremlin `dedup().order()`) pages through every one of them.
+//! [`stops`] lists them once per execution: [`StopKind::Count`], [`StopKind::Feed`], and
+//! [`StopKind::Collect`] for a run that fans out (a flat map) before a step that takes no pages
+//! (or the end of the plan): its pages' outputs are appended to one `Vec` (the final output,
+//! charged per page), so what the steps build in between stays bounded by a page. A step that
+//! takes no pages (a slicing barrier, `lazy_barrier()`, a batch flat map such as
+//! `OPTIONAL MATCH`/`CALL` bodies and `shortest_path`, an effect, `repeat()`) runs at once
+//! between the segments. The first segment must end in a terminal and start at the source: a
+//! `v()`/`e()` scan (storage pages), or a source that runs once (ids, an index, several labels,
+//! an `inject` of a list, GQL's unit row) whose output is paged. A segment whose input is at most
+//! one page runs at once (the profile unchanged), and its output decides the next segment. A
+//! one-row source that fans out (`UNWIND range(1, n)` is `inject(0)` then `gql:for`) is one page:
+//! the flat map's expansion is not cut, the barriers after it are paged. While a chunked source
+//! is consumed, its rows are given back from the run's charge page by page (the block itself is
+//! freed when the segment ends).
 //!
 //! The profile shows the same steps; a paged step's `Call` column counts its pages, its `In` and
 //! `Out` columns add up over them. A scan that fits one page runs as before (the profile is
@@ -37,6 +56,7 @@
 
 use super::*;
 use crate::BarrierFeed;
+use crate::traversal::context::{PagedStop, StopKind};
 use crate::traversal::step::PropertyFilter;
 
 /// The fewest elements of a page.
@@ -60,19 +80,38 @@ fn page_size<S: GraphStorage>(limit: u64) -> usize {
         .clamp(PAGE_MIN, PAGE_MAX)
 }
 
-/// The position of the step that ends a paged start of `steps` (the top level of a reading
-/// plan), `None` when the plan does not qualify (see the module docs).
-pub(super) fn terminal<'g, S: GraphStorage + 'g>(steps: &mut [GraphStep<'g, S>]) -> Option<usize> {
+/// The paged segments of `steps` (the top level of a reading plan), empty when the plan does not
+/// qualify (see the module docs).
+///
+/// The first segment starts at the source (step 0: a `v()`/`e()` that is not `count_only`, a
+/// `group_count_by_label` or bounded by a `SourceWindow`, or the `inject` of a list or of GQL's
+/// unit row) and must end in a `count()` or a feeding barrier. After a barrier every following
+/// run of per-traverser steps is a segment again: it ends at the next `count()` or feeding
+/// barrier ([`StopKind::Count`], [`StopKind::Feed`]), or, when it fans out (a flat map) and a
+/// step that takes no pages (or the end of the plan) follows, it is collected
+/// ([`StopKind::Collect`]). A step that takes no pages (a slicing barrier, a batch flat map, an
+/// effect, `repeat()`) is run at once between the segments.
+pub(super) fn stops<'g, S: GraphStorage + 'g>(steps: &mut [GraphStep<'g, S>]) -> Vec<PagedStop> {
     // A source bounded by the `limit()`/`range()` after it (`SourceWindow`, issue #39) stops at
     // its bound by itself; the slice step after it is a barrier anyway, so the start never pages.
-    match steps.first() {
+    match steps.first_mut() {
         Some(GraphStep::Init(_, init))
             if !init.is_count_only()
                 && !init.is_group_count_by_label()
                 && init.window().is_none() => {}
-        _ => return None,
+        Some(step @ GraphStep::Append(_, _)) => {
+            if step.has_effects() {
+                return Vec::new();
+            }
+        }
+        _ => return Vec::new(),
     }
-    for position in 1..steps.len() {
+    let mut stops: Vec<PagedStop> = Vec::new();
+    // The first step of the run being collected, and whether the run fans out.
+    let mut first = 1;
+    let mut fans_out = false;
+    let mut position = 1;
+    while position < steps.len() {
         // Whether a `count()` follows (modulators between): a seeded reducer before it is
         // never run, the fused count reads 1.
         let counted_next = steps[position + 1..]
@@ -80,27 +119,70 @@ pub(super) fn terminal<'g, S: GraphStorage + 'g>(steps: &mut [GraphStep<'g, S>])
             .find(|step| !matches!(step, GraphStep::Modulator(_, _)))
             .is_some_and(|step| matches!(step, GraphStep::Count(_, _)));
         let step = &mut steps[position];
-        if step.has_effects() {
-            return None;
-        }
-        match step {
-            GraphStep::Count(_, _) => return Some(position),
-            GraphStep::FlatBarrier(_, barrier) => {
-                return barrier.feed().is_some().then_some(position);
+        let kind = if step.has_effects() {
+            None
+        } else {
+            match step {
+                GraphStep::Count(_, _) => Some(StopKind::Count),
+                GraphStep::FlatBarrier(_, barrier) => {
+                    barrier.feed().is_some().then_some(StopKind::Feed)
+                }
+                GraphStep::Barrier(_, barrier) => (barrier.feed().is_some()
+                    && !(counted_next && barrier.always_emits()))
+                .then_some(StopKind::Feed),
+                GraphStep::Filter(_, _)
+                | GraphStep::Map(_, _)
+                | GraphStep::As(_, _)
+                | GraphStep::Modulator(_, _) => {
+                    position += 1;
+                    continue;
+                }
+                GraphStep::FlatMap(_, step) if !step.is_batch() && !step.is_start() => {
+                    fans_out = true;
+                    position += 1;
+                    continue;
+                }
+                _ => None,
             }
-            GraphStep::Barrier(_, barrier) => {
-                return (barrier.feed().is_some() && !(counted_next && barrier.always_emits()))
-                    .then_some(position);
+        };
+        // The step ends the run: a terminal, or a step that takes no pages.
+        match kind {
+            Some(kind) => stops.push(PagedStop {
+                first,
+                position,
+                kind,
+            }),
+            None => {
+                // The first segment must end in a terminal.
+                if stops.is_empty() {
+                    return Vec::new();
+                }
+                if fans_out && position > first {
+                    stops.push(PagedStop {
+                        first,
+                        position,
+                        kind: StopKind::Collect,
+                    });
+                }
             }
-            GraphStep::Filter(_, _)
-            | GraphStep::Map(_, _)
-            | GraphStep::As(_, _)
-            | GraphStep::Modulator(_, _) => {}
-            GraphStep::FlatMap(_, step) if !step.is_batch() && !step.is_start() => {}
-            _ => return None,
         }
+        // The next run starts after the step and its modulators.
+        position += 1;
+        while matches!(steps.get(position), Some(GraphStep::Modulator(_, _))) {
+            position += 1;
+        }
+        first = position;
+        fans_out = false;
     }
-    None
+    // The run at the end of the plan.
+    if !stops.is_empty() && fans_out && steps.len() > first {
+        stops.push(PagedStop {
+            first,
+            position: steps.len(),
+            kind: StopKind::Collect,
+        });
+    }
+    stops
 }
 
 /// The logical position (modulators not counted) of the step at physical position `physical`.
@@ -396,6 +478,10 @@ struct Consumer<'a, 'g, S: GraphStorage + 'g> {
     /// The source elements in all, when known: with the first page's rows per element, an
     /// estimate of the rows a feeding barrier will take (`BarrierFeed::expect`, E7).
     source_total: Option<usize>,
+    /// The pages' outputs so far, when the segment is collected (`StopKind::Collect`).
+    collected: Option<Vec<Traverser<S>>>,
+    /// What the collected rows have charged to the run's memory.
+    collected_charge: u64,
 }
 
 impl<'a, 'g, S: GraphStorage + 'g> Consumer<'a, 'g, S> {
@@ -415,6 +501,34 @@ impl<'a, 'g, S: GraphStorage + 'g> Consumer<'a, 'g, S> {
         let terminal = segment.terminal;
         let terminal_step = segment.steps.get(terminal);
         let terminal_at = segment.terminal_at();
+        if let Some(collected) = self.collected.as_mut() {
+            // The page's rows join the output (room first, then the charge and the checks of the
+            // output's size, so the ceiling is met at the page boundary).
+            let steps = segment.steps;
+            let last = steps
+                .iter()
+                .take(terminal)
+                .rposition(|step| !matches!(step, GraphStep::Modulator(_, _)))
+                .unwrap_or(0);
+            let last_at = LevelAt::TOP.step(logical_of(steps, last));
+            let mut rows = ran.source;
+            let grown = crate::traversal::capacity::grow_held(context, collected, rows.len())
+                .and_then(|()| {
+                    collected.append(&mut rows);
+                    crate::traversal::step::charge_held_rows(
+                        context,
+                        &mut self.collected_charge,
+                        collected.len(),
+                        std::mem::size_of::<Traverser<S>>(),
+                    )
+                })
+                .and_then(|()| context.check_traverser_limit(collected.len()));
+            return grown.with_step_frame(
+                || steps[last].get_name(),
+                last_at,
+                || plan_frame(steps, segment.level, last_at.index),
+            );
+        }
         match self.feed.as_mut() {
             None => {
                 let page_count = match ran.counted_in {
@@ -491,19 +605,17 @@ impl<'a, 'g, S: GraphStorage + 'g> Consumer<'a, 'g, S> {
 }
 
 impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
-    /// Runs the paged start of the top level up to `terminal` (see the module docs) and answers
-    /// the stream and the place the step loop goes on from: at the `count()` (with the count
-    /// as its input) or after the barrier (with its output). `None`: the start runs as usual
-    /// (a scan that fits one page).
+    /// Runs the paged segments `stops` of the top level (see the module docs) and answers the
+    /// stream and the place the step loop goes on from. `None`: the plan runs as usual (a scan
+    /// that fits one page).
     pub(super) fn execute_paged(
         steps: &[GraphStep<'g, S>],
         context: &mut TraverserContext<'_, S>,
         level: Option<&LevelPlan<'g, S>>,
         path_modes: &[PathMode],
-        terminal: usize,
+        stops: &[PagedStop],
     ) -> TraverserResult<Option<(Vec<Traverser<S>>, SpanStart)>> {
-        let at = LevelAt::TOP;
-        let Some(GraphStep::Init(_, init)) = steps.first() else {
+        let Some(&first) = stops.first() else {
             return Ok(None);
         };
         let page_size = page_size::<S>(context.memory.limit());
@@ -514,39 +626,33 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             untracked: source_mode.is_none(),
             ..SpanStart::default()
         };
-        // The source elements in all, when known: with the first page's rows per element, an
-        // estimate of the rows a feeding barrier will take (`BarrierFeed::expect`, E7).
-        let mut source_total: Option<usize> = None;
-        let mut pages = match Self::scan_of(&**init, context) {
-            Some((kind, label)) => {
-                // A plain scan with the `count()` right after it (its folded `has()`s, if any,
-                // checked while scanning) is counted while it scans: no page, no traverser.
-                if terminal == 1 && matches!(steps.get(1), Some(GraphStep::Count(_, _))) {
-                    let counted = Self::stream_count(
-                        steps,
-                        level,
-                        context,
-                        kind,
-                        label.as_deref(),
-                        source_mode,
-                    )?;
-                    return Self::resume_at_count(
-                        steps,
-                        context,
-                        path_modes,
-                        terminal,
-                        counted,
-                        SpanStart::default(),
-                    )
-                    .map(Some);
-                }
+        // The stream, the place the loop goes on from, and the first segment still to run.
+        let mut state: Option<(Vec<Traverser<S>>, SpanStart, usize)> = None;
+        if let Some(GraphStep::Init(_, init)) = steps.first()
+            && let Some((kind, label)) = Self::scan_of(&**init, context)
+        {
+            // A plain scan with the `count()` right after it (its folded `has()`s, if any,
+            // checked while scanning) is counted while it scans: no page, no traverser.
+            if first.position == 1 && matches!(steps.get(1), Some(GraphStep::Count(_, _))) {
+                let counted =
+                    Self::stream_count(steps, level, context, kind, label.as_deref(), source_mode)?;
+                let (stream, start) = Self::resume_at_count(
+                    steps,
+                    context,
+                    path_modes,
+                    first.position,
+                    counted,
+                    SpanStart::default(),
+                )?;
+                state = Some((stream, start, 1));
+            } else {
                 // A scan the storage knows to fit one page runs as before, unread here.
-                source_total = Self::scan_size(steps, level, context, kind, label.as_deref())?;
+                let source_total = Self::scan_size(steps, level, context, kind, label.as_deref())?;
                 if source_total.is_some_and(|count| count <= page_size) {
                     return Ok(None);
                 }
                 let mut ids = PageIds::new();
-                match Self::scan_page(
+                if let Some((page, next)) = Self::scan_page(
                     steps,
                     level,
                     context,
@@ -557,46 +663,168 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                     &mut ids,
                 )? {
                     // A first page that ends the scan is not read again: it runs as the one
-                    // page of the paged start.
-                    Some((first, next)) => Pages::Storage {
+                    // page of the first segment.
+                    let pages = Pages::Storage {
                         kind,
                         label,
                         next,
-                        first: Some(first),
+                        first: Some(page),
                         ids,
-                    },
-                    None => Pages::Chunks(Vec::new().into_iter()),
+                    };
+                    let (stream, start) = Self::run_segment(
+                        steps,
+                        context,
+                        level,
+                        path_modes,
+                        first,
+                        pages,
+                        (SpanStart::default(), after_source, source_total),
+                        (page_size, source_mode),
+                    )?;
+                    state = Some((stream, start, 1));
                 }
             }
-            None => Pages::Chunks(Vec::new().into_iter()),
+        }
+        let (mut stream, mut start, from) = match state {
+            Some(state) => state,
+            None => {
+                // The source runs at once (ids, an index, several labels, a storage that does
+                // not page, an `inject`): its output goes on through the segments.
+                let ran = Self::execute_span(
+                    steps,
+                    Vec::new(),
+                    context,
+                    LevelAt::TOP,
+                    level,
+                    path_modes,
+                    SpanStart::default(),
+                    1,
+                )?;
+                let resumed = SpanStart {
+                    counted_in: ran.counted_in,
+                    buffer_charge: ran.buffer_charge,
+                    values_charge: ran.values_charge,
+                    ..after_source
+                };
+                (ran.source, resumed, 0)
+            }
         };
-        // The source runs at once: through the step loop, then its output in pieces.
-        let mut held = SpanStart::default();
-        if matches!(&pages, Pages::Chunks(_)) {
-            let ran = Self::execute_span(
+        for stop in &stops[from..] {
+            (stream, start) = Self::run_stop(
                 steps,
-                Vec::new(),
                 context,
-                at,
                 level,
                 path_modes,
-                SpanStart::default(),
-                1,
+                *stop,
+                (stream, start),
+                page_size,
             )?;
-            let resumed = SpanStart {
-                counted_in: ran.counted_in,
-                buffer_charge: ran.buffer_charge,
-                values_charge: ran.values_charge,
-                ..after_source
-            };
-            if ran.source.len() <= page_size {
-                return Ok(Some((ran.source, resumed)));
-            }
-            held = resumed;
-            source_total = Some(ran.source.len());
-            pages = Pages::Chunks(ran.source.into_iter());
         }
+        Ok(Some((stream, start)))
+    }
 
+    /// The place the step loop goes on from at position `physical`, after the steps before it
+    /// ran at once and left `ran`.
+    fn resumed_at(
+        steps: &[GraphStep<'g, S>],
+        path_modes: &[PathMode],
+        physical: usize,
+        ran: &SpanEnd<S>,
+    ) -> SpanStart {
+        let before = steps
+            .iter()
+            .take(physical)
+            .rposition(|step| !matches!(step, GraphStep::Modulator(_, _)))
+            .unwrap_or(0);
+        SpanStart {
+            physical,
+            logical: logical_of(steps, physical),
+            untracked: path_mode_at(path_modes, before).is_none(),
+            counted_in: ran.counted_in,
+            buffer_charge: ran.buffer_charge,
+            values_charge: ran.values_charge,
+        }
+    }
+
+    /// Runs one segment `stop` after the first on the stream `stream` (`start`: where the loop
+    /// is): the steps between the segments that take no pages run at once; the segment pages
+    /// its input when it is larger than a page, else it runs at once too (as an unpaged plan
+    /// does). Answers the stream and the place the loop goes on from.
+    fn run_stop(
+        steps: &[GraphStep<'g, S>],
+        context: &mut TraverserContext<'_, S>,
+        level: Option<&LevelPlan<'g, S>>,
+        path_modes: &[PathMode],
+        stop: PagedStop,
+        (mut stream, mut start): (Vec<Traverser<S>>, SpanStart),
+        page_size: usize,
+    ) -> TraverserResult<(Vec<Traverser<S>>, SpanStart)> {
+        let at = LevelAt::TOP;
+        if start.physical < stop.first {
+            let ran = Self::execute_span(
+                steps, stream, context, at, level, path_modes, start, stop.first,
+            )?;
+            start = Self::resumed_at(steps, path_modes, stop.first, &ran);
+            stream = ran.source;
+        }
+        // The first step after the segment's own steps (a terminal belongs to the segment).
+        let mut end = stop.position;
+        if stop.kind != StopKind::Collect {
+            end += 1;
+            while matches!(steps.get(end), Some(GraphStep::Modulator(_, _))) {
+                end += 1;
+            }
+        }
+        if stream.len() <= page_size {
+            if end > start.physical {
+                let stop_at = if stop.kind == StopKind::Collect {
+                    stop.position
+                } else {
+                    stop.position + 1
+                };
+                let ran = Self::execute_span(
+                    steps, stream, context, at, level, path_modes, start, stop_at,
+                )?;
+                start = Self::resumed_at(steps, path_modes, end, &ran);
+                stream = ran.source;
+            }
+            return Ok((stream, start));
+        }
+        let after_source = SpanStart {
+            physical: start.physical,
+            logical: start.logical,
+            untracked: start.untracked,
+            ..SpanStart::default()
+        };
+        let total = stream.len();
+        Self::run_segment(
+            steps,
+            context,
+            level,
+            path_modes,
+            stop,
+            Pages::Chunks(stream.into_iter()),
+            (start, after_source, Some(total)),
+            (page_size, path_mode_at(path_modes, 0)),
+        )
+    }
+
+    /// Runs the segment `stop` over `pages` and answers its output and the place the step loop
+    /// goes on from: at the `count()` (with the count as its input), after the barrier (with
+    /// its output), or at the step after a collected run. `held` is what the segment's source
+    /// charged to the run's memory (released with the output built).
+    #[allow(clippy::too_many_arguments)]
+    fn run_segment(
+        steps: &[GraphStep<'g, S>],
+        context: &mut TraverserContext<'_, S>,
+        level: Option<&LevelPlan<'g, S>>,
+        path_modes: &[PathMode],
+        stop: PagedStop,
+        mut pages: Pages<S>,
+        (held, after_source, source_total): (SpanStart, SpanStart, Option<usize>),
+        (page_size, source_mode): (usize, &PathMode),
+    ) -> TraverserResult<(Vec<Traverser<S>>, SpanStart)> {
+        let terminal = stop.position;
         let is_profile = context.strategy.contains(TraversalStrategy::ProfileEnabled);
         let segment = Segment {
             steps,
@@ -612,35 +840,92 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         let terminal_step = steps.get(terminal);
         let mut consumer = Consumer {
             feed: match terminal_step {
-                Some(GraphStep::FlatBarrier(_, barrier)) => barrier.feed(),
-                Some(GraphStep::Barrier(_, barrier)) => barrier.feed(),
+                Some(GraphStep::FlatBarrier(_, barrier)) if stop.kind == StopKind::Feed => {
+                    barrier.feed()
+                }
+                Some(GraphStep::Barrier(_, barrier)) if stop.kind == StopKind::Feed => {
+                    barrier.feed()
+                }
                 _ => None,
             },
             counted: 0,
             output: None,
             source_total,
+            collected: (stop.kind == StopKind::Collect).then(Vec::new),
+            collected_charge: 0,
         };
+        // What the source's buffer still has charged: a page's rows are given back as the page
+        // is taken (the block itself is freed when the segment ends: the source stays one
+        // `Vec`, its memory is not returned page by page).
+        let mut held_buffer = held.buffer_charge;
+        let row = std::mem::size_of::<Traverser<S>>() as u64;
         loop {
             let run = segment.run_page(context, &mut pages)?;
-            let last = run.last;
+            let (last, page_len) = (run.last, run.page_len);
             consumer.take(&segment, context, run)?;
+            if matches!(pages, Pages::Chunks(_)) {
+                let given = held_buffer.min(page_len.saturating_mul(row));
+                context.memory.release(given);
+                held_buffer -= given;
+            }
             if last {
                 break;
             }
         }
+        // The source's buffer goes with the last page it handed out.
+        drop(pages);
+        let held = SpanStart {
+            buffer_charge: held_buffer,
+            ..held
+        };
         let Consumer {
             counted,
             mut output,
+            collected,
+            collected_charge,
             ..
         } = consumer;
 
-        if !matches!(
-            terminal_step,
-            Some(GraphStep::FlatBarrier(_, _) | GraphStep::Barrier(_, _))
-        ) {
+        if stop.kind == StopKind::Count {
             // Resume at the `count()`, which reads the pages' count.
-            return Self::resume_at_count(steps, context, path_modes, terminal, counted, held)
-                .map(Some);
+            return Self::resume_at_count(steps, context, path_modes, terminal, counted, held);
+        }
+        if let Some(rows) = collected {
+            // Resume at the step after the run, with the collected rows as the stream.
+            let before = steps
+                .iter()
+                .take(terminal)
+                .rposition(|step| !matches!(step, GraphStep::Modulator(_, _)))
+                .unwrap_or(0);
+            let mode = path_mode_at(path_modes, before);
+            context.memory.release(
+                held.buffer_charge
+                    .saturating_add(held.values_charge)
+                    .saturating_add(collected_charge),
+            );
+            let buffer =
+                (rows.capacity() as u64).saturating_mul(std::mem::size_of::<Traverser<S>>() as u64);
+            context.memory.charge(buffer);
+            let last_at = LevelAt::TOP.step(logical_of(steps, before));
+            context
+                .check_traverser_limit(rows.len())
+                .and_then(|()| context.check_memory_boundary())
+                .with_step_frame(
+                    || steps[before].get_name(),
+                    last_at,
+                    || plan_frame(steps, level, last_at.index),
+                )?;
+            return Ok((
+                rows,
+                SpanStart {
+                    physical: terminal,
+                    logical: logical_of(steps, terminal),
+                    untracked: mode.is_none(),
+                    counted_in: None,
+                    buffer_charge: buffer,
+                    values_charge: 0,
+                },
+            ));
         }
         // Resume after the barrier, with its output as the stream.
         let mut result = output.take().unwrap_or_default();
@@ -690,7 +975,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 .check_traverser_limit(result.len())
                 .and_then(|()| context.check_memory_boundary()),
         )?;
-        Ok(Some((
+        Ok((
             result,
             SpanStart {
                 physical,
@@ -700,7 +985,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 buffer_charge: buffer,
                 values_charge: 0,
             },
-        )))
+        ))
     }
 
     /// The stream and the place the step loop goes on from at the `count()` at `terminal`,

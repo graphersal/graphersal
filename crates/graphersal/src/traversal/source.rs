@@ -3583,10 +3583,10 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         context.bulk_merge = context.options.bulk_merge && !effects.mutates;
         context.reads_only = !effects.mutates;
         // A reading plan whose start can run page by page (issue #37, `source/paged.rs`).
-        context.paged_terminal = if context.reads_only {
-            paged::terminal(steps)
+        context.paged_stops = if context.reads_only {
+            paged::stops(steps)
         } else {
-            None
+            Vec::new()
         };
         // A sack merge operator or `bulk.one` makes merging visible: only an explicit barrier
         // merges then, so the result never depends on where the optimizer put a merge point.
@@ -4516,7 +4516,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
     }
 
     /// The step loop of [`Self::execute_optimized_steps`]. At the top level of a reading plan
-    /// whose start qualifies (`execute_steps` set `paged_terminal`), the start runs page by page
+    /// whose start qualifies (`execute_steps` set `paged_stops`), the start runs page by page
     /// first (`source/paged.rs`, issue #37); the loop continues after it.
     fn execute_level(
         steps: &[GraphStep<'g, S>],
@@ -4530,9 +4530,10 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         let mut start = SpanStart::default();
         if at == LevelAt::TOP
             && source.is_empty()
-            && let Some(terminal) = context.paged_terminal.take()
+            && !context.paged_stops.is_empty()
+            && let stops = std::mem::take(&mut context.paged_stops)
             && let Some((paged, resumed)) =
-                Self::execute_paged(steps, context, level, path_modes, terminal)?
+                Self::execute_paged(steps, context, level, path_modes, &stops)?
         {
             source = paged;
             start = resumed;
