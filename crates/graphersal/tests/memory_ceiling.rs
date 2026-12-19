@@ -556,7 +556,7 @@ const OVERSHOOT_QUERIES: [(&str, &str, i64); 3] = [
     (
         "group",
         "MATCH (a)-[r]->(b) RETURN a.name AS x, b.name AS y, count(*) AS n",
-        10,
+        2,
     ),
 ];
 
@@ -748,10 +748,10 @@ const PARALLEL_THREADS: usize = 8;
 /// resource-limits page. Each running query can overshoot independently, so the bound for a host
 /// is about the thread count times the single-thread figure, but the pages and the checks before
 /// growth keep it small. Measured over five runs (debug build): order 0-1, distinct 1-2, group
-/// 6-8 MiB over the ceiling, all 8 queries stopped by it; the ratchets are the largest value plus
+/// 6-8 MiB over the ceiling (S9: the capped reserve and the checked growth of the group table: -1 to 1), all 8 queries stopped by it; the ratchets are the largest value plus
 /// about 25 % (a whole MiB at least). `(name, most MiB over the ceiling)`.
 #[cfg(all(feature = "alloc-tracking", feature = "gql"))]
-const PARALLEL_RATCHETS: [(&str, i64); 3] = [("order", 16), ("distinct", 16), ("group", 64)];
+const PARALLEL_RATCHETS: [(&str, i64); 3] = [("order", 16), ("distinct", 16), ("group", 8)];
 
 #[test]
 #[cfg(all(feature = "alloc-tracking", feature = "gql"))]
@@ -768,7 +768,7 @@ fn parallel_queries_overshoot_the_ceiling_by_no_more_than_their_ratchet() {
         exec::set_memory_limit(MemoryLimit::Bytes((start + (ROOM_MIB << 20)) as u64)).unwrap();
         peak::PEAK.store(start, Relaxed);
         let barrier = std::sync::Barrier::new(PARALLEL_THREADS);
-        let results: Vec<Result<usize, TraverserError>> = std::thread::scope(|s| {
+        let results: Vec<Result<usize, Box<TraverserError>>> = std::thread::scope(|s| {
             let runs: Vec<_> = (0..PARALLEL_THREADS)
                 .map(|_| {
                     s.spawn(|| {
@@ -780,7 +780,6 @@ fn parallel_queries_overshoot_the_ceiling_by_no_more_than_their_ratchet() {
                             .gql(query)
                             .to_list()
                             .map(|rows| rows.len())
-                            .map_err(|e| *e)
                     })
                 })
                 .collect();
@@ -812,4 +811,60 @@ fn parallel_queries_overshoot_the_ceiling_by_no_more_than_their_ratchet() {
             "{name}: {over} MiB over the ceiling, ratchet {most}"
         );
     }
+}
+
+/// The room of the group-presizing test, MiB: more than the parallel test's, so that the
+/// up-front reserve of the group table of every thread passes the memory check (S9).
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+const PRESIZE_ROOM_MIB: usize = 400;
+
+/// Most MiB over the ceiling for [`PRESIZE_ROOM_MIB`] with 8 threads (S9: before the reserve was
+/// capped at 8 MiB, each thread reserved its whole estimate after all had passed the check).
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+const PRESIZE_RATCHET: i64 = 16;
+
+/// Eight threads group the same rows in a room that fits each thread's check but not all of
+/// their reserves: the peak stays near the ceiling (S9, issue: 249..1021 MiB over at 1000 MiB).
+#[test]
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+fn parallel_group_presizing_does_not_overshoot_a_large_room() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if skip_on_ci("memory") {
+        return;
+    }
+    let _guard = exclusive();
+    let graph = overshoot_graph();
+    let query = OVERSHOOT_QUERIES[2].1;
+    let start = peak::LIVE.load(Relaxed);
+    exec::set_memory_limit(MemoryLimit::Bytes(
+        (start + (PRESIZE_ROOM_MIB << 20)) as u64,
+    ))
+    .unwrap();
+    peak::PEAK.store(start, Relaxed);
+    let barrier = std::sync::Barrier::new(PARALLEL_THREADS);
+    let results: Vec<Result<usize, Box<TraverserError>>> = std::thread::scope(|s| {
+        let runs: Vec<_> = (0..PARALLEL_THREADS)
+            .map(|_| {
+                s.spawn(|| {
+                    barrier.wait();
+                    graph
+                        .traversal()
+                        .with("evaluationTimeout", 300_000_i64)
+                        .with("traversal.max_materialized_bytes", i64::MAX)
+                        .gql(query)
+                        .to_list()
+                        .map(|rows| rows.len())
+                })
+            })
+            .collect();
+        runs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let over = (peak::PEAK.load(Relaxed) - start) as i64 / (1 << 20) - PRESIZE_ROOM_MIB as i64;
+    exec::set_memory_limit(MemoryLimit::Auto).unwrap();
+    let failed = results.iter().filter(|r| r.is_err()).count();
+    eprintln!("presize group: {over} MiB over a {PRESIZE_ROOM_MIB} MiB room, {failed} stopped");
+    assert!(
+        over <= PRESIZE_RATCHET,
+        "{over} MiB over the ceiling, ratchet {PRESIZE_RATCHET}"
+    );
 }

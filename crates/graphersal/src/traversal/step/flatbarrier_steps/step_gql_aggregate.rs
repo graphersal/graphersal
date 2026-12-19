@@ -106,6 +106,19 @@ type Groups<S> = IndexMap<Keys<GqlElement<S>>, Group<S>, FnvBuildHasher>;
 /// The rows a run reads before it may pre-size its groups ([`AggregateFeed::presize`]).
 const PRESIZE_PROBE: u64 = 1024;
 
+/// The most bytes one run reserves up front for its groups ([`AggregateFeed::presize`]). The
+/// reserve is not charged to the run before it happens, so every thread of a parallel query
+/// would pass the memory check at once and then reserve its whole estimate (8 threads at
+/// 128 MiB each overshot a 1000 MiB room by up to 1 GiB). The table grows past this cap by
+/// its own doubling, and the page boundary checks the memory before the next page.
+const PRESIZE_MAX_BYTES: u64 = 8 << 20;
+
+/// The groups [`AggregateFeed::presize`] may reserve: `extra`, at most [`PRESIZE_MAX_BYTES`]
+/// worth at `per_group` bytes each.
+fn presize_groups(extra: u64, per_group: u64) -> u64 {
+    extra.min(PRESIZE_MAX_BYTES / per_group.max(1))
+}
+
 /// Groups the stream by the values of the key columns under GQL grouping equality (`1` and
 /// `1.0` are one key, `NULL`s group together: `gql::aggregate::GroupKey`, decision C3), runs
 /// the aggregate calls per group, and emits one row map per group in the order the groups first
@@ -339,8 +352,9 @@ impl<'g, S: GraphStorage + 'g> StepGqlAggregate<'g, S> {
 /// the scan's size), the run looks at its first [`PRESIZE_PROBE`] rows once: when at least half
 /// of them started a group of their own (keys that hardly repeat, `RETURN p.id, count(*)`
 /// grouping one row per person), it reserves room for the groups that rate gives over the
-/// expected rows, at most one per row and only within the memory the run may still use, so
-/// the group map does not grow (and rehash) a dozen times on the way to a million groups. A
+/// expected rows, at most one per row, at most [`PRESIZE_MAX_BYTES`] worth and only within the
+/// memory the run may still use, so the group map does not grow (and rehash) a dozen times on
+/// the way to a million groups (the rest of its growth is the table's own doubling). A
 /// capacity only: the groups, their order and every result are the same.
 struct AggregateFeed<'s, 'g, S: GraphStorage + 'g> {
     step: &'s StepGqlAggregate<'g, S>,
@@ -393,6 +407,7 @@ impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
         let extra = estimate.saturating_sub(groups);
         // The room for one group: its entry and its slot in the hash index.
         let per_group = self.group_bytes() + std::mem::size_of::<usize>() as u64;
+        let extra = presize_groups(extra, per_group);
         let fits = context
             .check_memory(extra.saturating_mul(per_group))
             .is_ok();
@@ -434,6 +449,7 @@ impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
         }
         let failed = |error| Box::new(eval_error(&step.query, error));
         let group_bytes = self.group_bytes();
+        let slot = (group_bytes as usize).saturating_add(std::mem::size_of::<usize>());
         let mut added: u64 = 0;
         for traverser in source {
             context.tick()?;
@@ -458,6 +474,18 @@ impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
             let index = match self.groups.get_index_of(&KeyRef(self.key.as_slice())) {
                 Some(index) => index,
                 None => {
+                    // The growth of the group table is checked before it happens (S9): the
+                    // up-front reserve is capped, so the table grows by its own doubling, and a
+                    // ceiling the new block would cross fails here. Tracked, the new block lives
+                    // beside the old one; estimated, the groups are charged at the page's end.
+                    if self.groups.len() == self.groups.capacity() {
+                        let slots = if context.memory.is_tracked() {
+                            self.groups.capacity().saturating_mul(2).max(4)
+                        } else {
+                            1
+                        };
+                        context.check_memory((slots as u64).saturating_mul(slot as u64))?;
+                    }
                     let group = Group {
                         first: traverser.clone(),
                         accumulators: step.fresh(),
@@ -780,5 +808,23 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepGqlAggregate<
 
     fn clone_box(&self) -> Box<dyn GraphStepFlatBarrier<'g, S> + 'g> {
         Box::new(self.clone())
+    }
+}
+
+#[cfg(test)]
+mod presize_tests {
+    use super::*;
+
+    #[test]
+    fn the_up_front_reserve_never_exceeds_its_byte_cap() {
+        for per_group in [0u64, 1, 24, 100, 4096, 1 << 30] {
+            for extra in [0u64, 1, 1_000, 10_000_000, u64::MAX] {
+                let groups = presize_groups(extra, per_group);
+                assert!(groups <= extra);
+                assert!(groups.saturating_mul(per_group.max(1)) <= PRESIZE_MAX_BYTES);
+            }
+        }
+        // Small estimates are reserved whole.
+        assert_eq!(presize_groups(1_000, 100), 1_000);
     }
 }
