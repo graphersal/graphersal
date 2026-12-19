@@ -39,6 +39,14 @@
 //! is consumed, its rows are given back from the run's charge page by page (the block itself is
 //! freed when the segment ends).
 //!
+//! Adaptive page size (S7). The size above is the CEILING of a page; at every page boundary (the
+//! one place for it: [`Segment::current_page`]) it is lowered by the process's memory pressure,
+//! when a tracking allocator gives the exact live heap and a process ceiling is set
+//! ([`pressured_page`]: halved at 50 %, 70 % and 85 % of the ceiling, down to 256). Without a
+//! ceiling or in estimated mode nothing is read (the static size). Cursors and chunk takes are
+//! free of the size, so pages of different sizes cut the same stream: rows, order, errors and
+//! bulk are the same as with a fixed size, only the profile's `Call` counts change.
+//!
 //! The profile shows the same steps; a paged step's `Call` column counts its pages, its `In` and
 //! `Out` columns add up over them. A scan that fits one page runs as before (the profile is
 //! unchanged).
@@ -78,6 +86,24 @@ fn page_size<S: GraphStorage>(limit: u64) -> usize {
     usize::try_from(fits)
         .unwrap_or(PAGE_MAX)
         .clamp(PAGE_MIN, PAGE_MAX)
+}
+
+/// The process ceiling's use (percent) from which a page is halved, and the next two steps
+/// (quartered, an eighth): the page size under pressure, see [`pressured_page`].
+const PRESSURE_STEPS: [u64; 3] = [50, 70, 85];
+
+/// The elements of the next page when the process uses `used` percent of its ceiling (`None`:
+/// no ceiling or no exact measure): `base` below [`PRESSURE_STEPS`]`[0]`, then halved at each
+/// step (16 384 -> 8 192 at 50 %, 4 096 at 70 %, 2 048 at 85 %), never below [`PAGE_MIN`]. The
+/// paged start asks at every page boundary, so a run that starts calm and meets a heap that
+/// grows (its own barrier state, other queries) shrinks its pages as it goes and widens them
+/// again when the pressure falls; the rows, their order and the errors do not depend on it.
+fn pressured_page(base: usize, used: Option<u64>) -> usize {
+    let Some(used) = used else {
+        return base;
+    };
+    let halvings = PRESSURE_STEPS.iter().filter(|&&step| used >= step).count();
+    (base >> halvings).max(PAGE_MIN.min(base))
 }
 
 /// The paged segments of `steps` (the top level of a reading plan), empty when the plan does not
@@ -332,6 +358,12 @@ impl<'a, 'g, S: GraphStorage + 'g> Segment<'a, 'g, S> {
         )
     }
 
+    /// The size of the page to cut now: the segment's size under the process pressure.
+    #[inline]
+    fn current_page(&self, context: &TraverserContext<'_, S>) -> usize {
+        pressured_page(self.page_size, context.memory.process_pressure())
+    }
+
     /// The next page of `pages`, whether it is the last, and the source elements it was cut from.
     fn next_page(
         &self,
@@ -368,7 +400,7 @@ impl<'a, 'g, S: GraphStorage + 'g> Segment<'a, 'g, S> {
                                 context,
                                 *kind,
                                 label.as_deref(),
-                                (cursor, self.page_size),
+                                (cursor, self.current_page(context)),
                                 self.source_mode,
                                 ids,
                             )? {
@@ -428,7 +460,8 @@ impl<'a, 'g, S: GraphStorage + 'g> Segment<'a, 'g, S> {
                 Ok((page, next.is_none(), scanned as u64))
             }
             Pages::Chunks(rest) => {
-                let page: Vec<Traverser<S>> = rest.by_ref().take(self.page_size).collect();
+                let page: Vec<Traverser<S>> =
+                    rest.by_ref().take(self.current_page(context)).collect();
                 let last = rest.len() == 0;
                 let len = page.len() as u64;
                 Ok((page, last, len))
@@ -658,7 +691,10 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                     context,
                     kind,
                     label.as_deref(),
-                    (0, page_size),
+                    (
+                        0,
+                        pressured_page(page_size, context.memory.process_pressure()),
+                    ),
                     source_mode,
                     &mut ids,
                 )? {
@@ -1215,5 +1251,35 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             }
         }
         Ok(Some((page, next)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_is_halved_at_each_pressure_step_down_to_the_floor() {
+        let base = PAGE_MAX;
+        assert_eq!(pressured_page(base, None), base);
+        assert_eq!(pressured_page(base, Some(0)), base);
+        assert_eq!(pressured_page(base, Some(49)), base);
+        assert_eq!(pressured_page(base, Some(50)), base / 2);
+        assert_eq!(pressured_page(base, Some(69)), base / 2);
+        assert_eq!(pressured_page(base, Some(70)), base / 4);
+        assert_eq!(pressured_page(base, Some(84)), base / 4);
+        assert_eq!(pressured_page(base, Some(85)), base / 8);
+        assert_eq!(pressured_page(base, Some(u64::MAX)), base / 8);
+        // Never below the floor, and a base at the floor stays there.
+        assert_eq!(pressured_page(512, Some(99)), PAGE_MIN);
+        assert_eq!(pressured_page(PAGE_MIN, Some(99)), PAGE_MIN);
+        assert_eq!(pressured_page(100, Some(99)), 100);
+    }
+
+    #[test]
+    fn the_pressure_never_widens_a_page() {
+        for used in [0, 50, 70, 85, 120] {
+            assert!(pressured_page(PAGE_MAX, Some(used)) <= PAGE_MAX);
+        }
     }
 }

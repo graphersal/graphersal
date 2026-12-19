@@ -111,6 +111,13 @@ impl RunMemory {
         self.tracked
     }
 
+    /// How much of the process ceiling is in use now, in percent: the paged start sizes its
+    /// pages by it. `None` without a ceiling or without a tracking allocator.
+    #[inline]
+    pub(crate) fn process_pressure(&self) -> Option<u64> {
+        self.process.as_ref()?.used_percent()
+    }
+
     /// `traversal.max_materialized_bytes` of this run.
     #[inline]
     pub(crate) fn limit(&self) -> u64 {

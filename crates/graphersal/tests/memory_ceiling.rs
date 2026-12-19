@@ -681,3 +681,59 @@ fn the_peak_of_the_unlimited_queries_does_not_grow() {
         );
     }
 }
+
+/// Paged-pipeline plan, S7: the pages of a paged start shrink with the process's use of its
+/// ceiling (halved at 50 %, 70 % and 85 %, `paged::pressured_page`), and the answer is the one of
+/// the calm run. The ceiling is set so the live heap sits at the given share of it; the source
+/// step's `Call` count of the profile is the number of pages.
+#[test]
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+fn pages_shrink_under_process_pressure_and_the_result_is_equal() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if skip_on_ci("memory") {
+        return;
+    }
+    let _guard = exclusive();
+    let graph = overshoot_graph();
+    let query = "MATCH (a)-[r]->(b) RETURN a.name = b.name AS same, count(*) AS n ORDER BY same";
+    let run = |used_percent: Option<usize>| {
+        match used_percent {
+            Some(p) => {
+                let live = peak::LIVE.load(Relaxed);
+                exec::set_memory_limit(MemoryLimit::Bytes((live * 100 / p) as u64)).unwrap();
+            }
+            None => exec::set_memory_limit(MemoryLimit::Unlimited).unwrap(),
+        }
+        let source = || {
+            graph
+                .traversal()
+                .with("evaluationTimeout", 300_000_i64)
+                .with("traversal.max_materialized_bytes", i64::MAX)
+                .gql(query)
+        };
+        let rows = source()
+            .to_list()
+            .unwrap_or_else(|e| panic!("{used_percent:?}: {e}"));
+        let profile = source().profile().unwrap();
+        let pages = profile.metrics()[0].calls();
+        exec::set_memory_limit(MemoryLimit::Auto).unwrap();
+        (format!("{rows:?}"), pages)
+    };
+    let (calm_rows, calm_pages) = run(None);
+    assert!(
+        calm_pages > 1,
+        "the scan must be paged, got {calm_pages} pages"
+    );
+    // A share well inside each rung (the live figure moves a little between the steps).
+    let mut previous = calm_pages;
+    for (share, divisor) in [(60, 2), (78, 4), (87, 8)] {
+        let (rows, pages) = run(Some(share));
+        eprintln!("{share} %: {pages} pages (calm {calm_pages}, rung /{divisor})");
+        assert_eq!(rows, calm_rows, "{share} %: the result must not change");
+        assert!(
+            pages > previous,
+            "{share} %: {pages} pages, the rung before had {previous}"
+        );
+        previous = pages;
+    }
+}
