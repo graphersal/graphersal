@@ -72,7 +72,14 @@ pub(super) fn terminal<'g, S: GraphStorage + 'g>(steps: &mut [GraphStep<'g, S>])
                 && init.window().is_none() => {}
         _ => return None,
     }
-    for (position, step) in steps.iter_mut().enumerate().skip(1) {
+    for position in 1..steps.len() {
+        // Whether a `count()` follows (modulators between): a seeded reducer before it is
+        // never run, the fused count reads 1.
+        let counted_next = steps[position + 1..]
+            .iter()
+            .find(|step| !matches!(step, GraphStep::Modulator(_, _)))
+            .is_some_and(|step| matches!(step, GraphStep::Count(_, _)));
+        let step = &mut steps[position];
         if step.has_effects() {
             return None;
         }
@@ -80,6 +87,10 @@ pub(super) fn terminal<'g, S: GraphStorage + 'g>(steps: &mut [GraphStep<'g, S>])
             GraphStep::Count(_, _) => return Some(position),
             GraphStep::FlatBarrier(_, barrier) => {
                 return barrier.feed().is_some().then_some(position);
+            }
+            GraphStep::Barrier(_, barrier) => {
+                return (barrier.feed().is_some() && !(counted_next && barrier.always_emits()))
+                    .then_some(position);
             }
             GraphStep::Filter(_, _)
             | GraphStep::Map(_, _)
@@ -443,6 +454,7 @@ impl<'a, 'g, S: GraphStorage + 'g> Consumer<'a, 'g, S> {
                     sink.expect(u64::try_from(estimate).unwrap_or(u64::MAX));
                 }
                 context.path_mode = path_mode_at(segment.path_modes, terminal).clone();
+                let drops_paths = sink.drops_paths();
                 let added = segment.located(sink.add(context, ran.source));
                 // The last page also finishes the barrier, in the same call.
                 let fed = match added {
@@ -454,6 +466,10 @@ impl<'a, 'g, S: GraphStorage + 'g> Consumer<'a, 'g, S> {
                     },
                     other => other,
                 };
+                if drops_paths && fed.is_ok() {
+                    context.paths.truncate(paths);
+                    context.memory.set_arena(context.paths.value_bytes());
+                }
                 if segment.is_profile {
                     let produced = self.output.as_deref().unwrap_or(&[]);
                     let memory = terminal_step.and_then(|step| {
@@ -597,6 +613,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         let mut consumer = Consumer {
             feed: match terminal_step {
                 Some(GraphStep::FlatBarrier(_, barrier)) => barrier.feed(),
+                Some(GraphStep::Barrier(_, barrier)) => barrier.feed(),
                 _ => None,
             },
             counted: 0,
@@ -617,13 +634,51 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             ..
         } = consumer;
 
-        if !matches!(terminal_step, Some(GraphStep::FlatBarrier(_, _))) {
+        if !matches!(
+            terminal_step,
+            Some(GraphStep::FlatBarrier(_, _) | GraphStep::Barrier(_, _))
+        ) {
             // Resume at the `count()`, which reads the pages' count.
             return Self::resume_at_count(steps, context, path_modes, terminal, counted, held)
                 .map(Some);
         }
         // Resume after the barrier, with its output as the stream.
-        let result = output.take().unwrap_or_default();
+        let mut result = output.take().unwrap_or_default();
+        let mut physical = terminal + 1;
+        while matches!(steps.get(physical), Some(GraphStep::Modulator(_, _))) {
+            physical += 1;
+        }
+        let mode = path_mode_at(path_modes, terminal);
+        // A `count()` right after the barrier reads one row that the barrier's step made (the
+        // fused count of the step loop): the rows' total, or for a reducer 1 (0 without a row).
+        let count_next = Self::is_count_step(steps.get(physical));
+        let mut counted_in = None;
+        if count_next {
+            if matches!(terminal_step, Some(GraphStep::Barrier(_, _))) {
+                let rows = if result.is_empty() { 0 } else { 1 };
+                result = vec![Traverser::start(
+                    context,
+                    TraverserValue::Computed(ElementProperty::Number(rows.into()), None),
+                )];
+            } else {
+                let total = bulk::total_bulk(context, &result, "count")?;
+                counted_in = Some(usize::try_from(total).unwrap_or(usize::MAX));
+                result = vec![
+                    Traverser::start(
+                        context,
+                        TraverserValue::Computed(bulk::count_property(total, "count")?, None),
+                    )
+                    .start_path(&mut context.paths, mode)?,
+                ];
+            }
+        } else if matches!(terminal_step, Some(GraphStep::Barrier(_, _))) {
+            // A reducing barrier's row starts its path here, as the step loop does.
+            let mut started = Vec::with_capacity(result.len());
+            for traverser in result {
+                started.push(traverser.start_path(&mut context.paths, mode)?);
+            }
+            result = started;
+        }
         context
             .memory
             .release(held.buffer_charge.saturating_add(held.values_charge));
@@ -635,17 +690,13 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
                 .check_traverser_limit(result.len())
                 .and_then(|()| context.check_memory_boundary()),
         )?;
-        let mut physical = terminal + 1;
-        while matches!(steps.get(physical), Some(GraphStep::Modulator(_, _))) {
-            physical += 1;
-        }
         Ok(Some((
             result,
             SpanStart {
                 physical,
                 logical: logical_of(steps, terminal) + 1,
-                untracked: path_mode_at(path_modes, terminal).is_none(),
-                counted_in: None,
+                untracked: mode.is_none(),
+                counted_in,
                 buffer_charge: buffer,
                 values_charge: 0,
             },

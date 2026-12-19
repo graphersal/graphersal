@@ -1,5 +1,6 @@
 use super::numeric::{MeanAccumulator, handle_key_cache, resolve_number};
 use crate::graph::GraphStorage;
+use crate::traversal::step::BarrierFeed;
 use crate::*;
 
 #[derive(Default, Clone)]
@@ -33,6 +34,45 @@ impl<'g, S: GraphStorage + 'g> AnonymousTraversal<'g, S> {
     }
 }
 
+/// `mean()` fed page by page (`GraphStepBarrier::feed`): the accumulator of `process`.
+struct MeanFeed {
+    mean: MeanAccumulator,
+    keys: crate::value::property_map::KeyPositionCache,
+}
+
+impl<'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for MeanFeed {
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        for traverser in source {
+            let bulk = traverser.bulk;
+            if let Some((number, _)) = resolve_number(context, traverser, &mut self.keys)? {
+                self.mean.push_n(number, bulk)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(
+        self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        Ok(Some(
+            self.mean
+                .finish()
+                .map(|value| Traverser::start(context, TraverserValue::Computed(value, None)))
+                .into_iter()
+                .collect(),
+        ))
+    }
+
+    fn drops_paths(&self) -> bool {
+        true
+    }
+}
+
 impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepMean {
     /// Builds an aggregation/materialization buffer (D3 of the memory-inspection spec) — reported
     /// to `.profile()` as a non-zero `bytes_materialized`.
@@ -59,6 +99,13 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepMean {
         Ok(mean
             .finish()
             .map(|value| Traverser::start(context, TraverserValue::Computed(value, None))))
+    }
+
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
+        Some(Box::new(MeanFeed {
+            mean: MeanAccumulator::new(),
+            keys: handle_key_cache(),
+        }))
     }
 
     fn clone_box(&self) -> Box<dyn GraphStepBarrier<'g, S> + 'g> {

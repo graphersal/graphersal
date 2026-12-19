@@ -1,5 +1,6 @@
 use super::numeric::{Extremum, ExtremumAccumulator, handle_key_cache, push_extremum_value};
 use crate::graph::GraphStorage;
+use crate::traversal::step::BarrierFeed;
 use crate::*;
 
 #[derive(Default, Clone)]
@@ -41,6 +42,47 @@ impl<'g, S: GraphStorage + 'g> AnonymousTraversal<'g, S> {
     }
 }
 
+/// `min()` fed page by page (`GraphStepBarrier::feed`): the accumulator of `process`.
+struct MinFeed {
+    accumulator: ExtremumAccumulator,
+    keys: crate::value::property_map::KeyPositionCache,
+}
+
+impl<'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for MinFeed {
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        for traverser in source {
+            push_extremum_value(
+                &mut self.accumulator,
+                context,
+                traverser.value,
+                &mut self.keys,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn finish(
+        self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        Ok(Some(
+            self.accumulator
+                .finish()
+                .map(|value| Traverser::start(context, TraverserValue::Computed(value, None)))
+                .into_iter()
+                .collect(),
+        ))
+    }
+
+    fn drops_paths(&self) -> bool {
+        true
+    }
+}
+
 impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepMin {
     #[inline]
     fn process(
@@ -59,6 +101,13 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepMin {
         Ok(accumulator
             .finish()
             .map(|value| Traverser::start(context, TraverserValue::Computed(value, None))))
+    }
+
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
+        Some(Box::new(MinFeed {
+            accumulator: ExtremumAccumulator::new(Extremum::Min),
+            keys: handle_key_cache(),
+        }))
     }
 
     fn clone_box(&self) -> Box<dyn GraphStepBarrier<'g, S> + 'g> {
