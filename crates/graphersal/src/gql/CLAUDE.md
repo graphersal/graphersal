@@ -146,7 +146,9 @@ Files appear as their stage lands; this table is the target layout.
   wave 3 E7: one key value and one accumulator are held in place (`Few`, looked up as a
   `KeyRef` to the reused key buffer), the group map is pre-sized once after `PRESIZE_PROBE` rows
   when at least half of them started a group and the caller expected more rows
-  (`BarrierFeed::expect`, `process`'s input length), within the memory budget; never a change of
+  (`BarrierFeed::expect`, `process`'s input length), within the memory budget and at most
+  `PRESIZE_MAX_BYTES` (8 MiB; S9: an uncharged reserve per thread overshot the ceiling), and the
+  table's growth past it is checked per page (`capacity::check_growth`); never a change of
   rows or order),
   `gql:distinct` (FlatBarrier, GQL equality via
   `aggregate::GroupKey`), `gql:bind` (FlatMap, continues a pattern from a `Label` / `RowColumn`
