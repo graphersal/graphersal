@@ -36,6 +36,7 @@
 //! - otherwise the first page is read, and when it ends the scan it runs as the only page.
 
 use super::*;
+use crate::BarrierFeed;
 use crate::traversal::step::PropertyFilter;
 
 /// The fewest elements of a page.
@@ -181,6 +182,298 @@ enum Pages<S: GraphStorage> {
     Chunks(std::vec::IntoIter<Traverser<S>>),
 }
 
+/// What stays the same for every page of one paged segment: the plan, the place of the
+/// terminal that ends the segment, and the profile switches. A segment is the run from a
+/// source (the scan, or an output that ran at once) through per-traverser steps up to one
+/// terminal; [`Pages`] produces its pages, [`Segment::run_page`] runs one page through the
+/// steps, and a [`Consumer`] takes the page output into the terminal.
+struct Segment<'a, 'g, S: GraphStorage + 'g> {
+    steps: &'a [GraphStep<'g, S>],
+    level: Option<&'a LevelPlan<'g, S>>,
+    path_modes: &'a [PathMode],
+    /// The physical position of the terminal step.
+    terminal: usize,
+    page_size: usize,
+    is_profile: bool,
+    profile_memory: bool,
+    /// The path mode of the source step.
+    source_mode: &'a PathMode,
+    /// Where the step loop goes on after the source step.
+    after_source: SpanStart,
+}
+
+/// One page run through the steps up to the terminal.
+struct PageRun<S: GraphStorage> {
+    /// The page's output.
+    ran: SpanEnd<S>,
+    /// Whether this was the segment's last page.
+    last: bool,
+    /// The source elements the page was cut from (a storage page: the elements scanned, before
+    /// the folded `has()`s).
+    page_len: u64,
+    /// The path arena's node count before the page, to drop what the page recorded.
+    paths: usize,
+}
+
+impl<'a, 'g, S: GraphStorage + 'g> Segment<'a, 'g, S> {
+    fn init_at(&self) -> StepAt {
+        LevelAt::TOP.step(0)
+    }
+
+    fn terminal_at(&self) -> StepAt {
+        LevelAt::TOP.step(logical_of(self.steps, self.terminal))
+    }
+
+    /// An error of the terminal step, located.
+    fn located(&self, result: TraverserResult<()>) -> TraverserResult<()> {
+        let terminal_at = self.terminal_at();
+        result.with_step_frame(
+            || {
+                self.steps
+                    .get(self.terminal)
+                    .map(GraphStep::get_name)
+                    .unwrap_or_default()
+            },
+            terminal_at,
+            || plan_frame(self.steps, self.level, terminal_at.index),
+        )
+    }
+
+    /// The next page of `pages`, whether it is the last, and the source elements it was cut from.
+    fn next_page(
+        &self,
+        context: &mut TraverserContext<'_, S>,
+        pages: &mut Pages<S>,
+    ) -> TraverserResult<(Vec<Traverser<S>>, bool, u64)> {
+        let steps = self.steps;
+        let level = self.level;
+        let init_at = self.init_at();
+        match pages {
+            Pages::Storage {
+                kind,
+                label,
+                next,
+                first,
+                ids,
+            } => {
+                let started = Instant::now();
+                if self.is_profile {
+                    context
+                        .profile
+                        .enter_step(init_at.child, init_at.index, || {
+                            profile_step(&steps[0], self.source_mode)
+                        });
+                }
+                let alloc_before = AllocSnapshot::capture(self.profile_memory);
+                let page = match first.take() {
+                    Some(page) => page,
+                    None => match *next {
+                        Some(cursor) => {
+                            match crate::GraphTraversalSource::scan_page(
+                                steps,
+                                level,
+                                context,
+                                *kind,
+                                label.as_deref(),
+                                (cursor, self.page_size),
+                                self.source_mode,
+                                ids,
+                            )? {
+                                Some((page, after)) => {
+                                    *next = after;
+                                    page
+                                }
+                                // The storage stopped paging halfway: nothing to resume.
+                                None => {
+                                    let operation = match kind {
+                                        GraphNodeType::Vertex => "vertex_scan_page",
+                                        GraphNodeType::Edge => "edge_scan_page",
+                                    };
+                                    return Err(Box::new(TraverserError::from(
+                                        crate::error::GraphError::unsupported(operation),
+                                    )))
+                                    .with_step_frame(
+                                        || steps[0].get_name(),
+                                        init_at,
+                                        || plan_frame(steps, level, 0),
+                                    );
+                                }
+                            }
+                        }
+                        None => Vec::new(),
+                    },
+                };
+                if self.is_profile {
+                    let memory = crate::GraphTraversalSource::step_memory_metrics(
+                        &steps[0],
+                        &page,
+                        alloc_before,
+                        self.profile_memory,
+                    );
+                    context
+                        .profile
+                        .exit_step(started.elapsed(), 0, page.len(), 0, memory);
+                }
+                // The page is what the source holds: charged (until the page is done) and
+                // checked like a step's output at its boundary.
+                context.memory.charge(
+                    (page.capacity() as u64)
+                        .saturating_mul(std::mem::size_of::<Traverser<S>>() as u64),
+                );
+                context
+                    .check_traverser_limit(page.len())
+                    .and_then(|()| context.check_memory_boundary())
+                    .with_step_frame(
+                        || steps[0].get_name(),
+                        init_at,
+                        || plan_frame(steps, level, 0),
+                    )?;
+                let scanned = match kind {
+                    GraphNodeType::Vertex => ids.vertices.len(),
+                    GraphNodeType::Edge => ids.edges.len(),
+                };
+                Ok((page, next.is_none(), scanned as u64))
+            }
+            Pages::Chunks(rest) => {
+                let page: Vec<Traverser<S>> = rest.by_ref().take(self.page_size).collect();
+                let last = rest.len() == 0;
+                let len = page.len() as u64;
+                Ok((page, last, len))
+            }
+        }
+    }
+
+    /// Produces the next page of `pages` and runs it through the steps up to the terminal. What
+    /// the page charges (its scan, then its steps) is given back when the steps are done.
+    fn run_page(
+        &self,
+        context: &mut TraverserContext<'_, S>,
+        pages: &mut Pages<S>,
+    ) -> TraverserResult<PageRun<S>> {
+        let mark = context.memory.mark();
+        let paths = context.paths.node_count();
+        let (page, last, page_len) = self.next_page(context, pages)?;
+        let ran = crate::GraphTraversalSource::execute_span(
+            self.steps,
+            page,
+            context,
+            LevelAt::TOP,
+            self.level,
+            self.path_modes,
+            self.after_source,
+            self.terminal,
+        );
+        context.memory.restore(mark);
+        Ok(PageRun {
+            ran: ran?,
+            last,
+            page_len,
+            paths,
+        })
+    }
+}
+
+/// What takes the pages' output at the segment's terminal: a `count()` adds up, a barrier is fed
+/// ([`BarrierFeed::add`]) and finished with the last page.
+struct Consumer<'a, 'g, S: GraphStorage + 'g> {
+    /// The barrier's feed (`None` for a `count()`, and after the barrier is finished).
+    feed: Option<Box<dyn BarrierFeed<'g, S> + 'a>>,
+    /// The total of the pages' counts.
+    counted: u64,
+    /// The barrier's output, once finished.
+    output: Option<Vec<Traverser<S>>>,
+    /// The source elements in all, when known: with the first page's rows per element, an
+    /// estimate of the rows a feeding barrier will take (`BarrierFeed::expect`, E7).
+    source_total: Option<usize>,
+}
+
+impl<'a, 'g, S: GraphStorage + 'g> Consumer<'a, 'g, S> {
+    /// Takes one page's output into the terminal.
+    fn take(
+        &mut self,
+        segment: &Segment<'_, 'g, S>,
+        context: &mut TraverserContext<'_, S>,
+        run: PageRun<S>,
+    ) -> TraverserResult<()> {
+        let PageRun {
+            ran,
+            last,
+            page_len,
+            paths,
+        } = run;
+        let terminal = segment.terminal;
+        let terminal_step = segment.steps.get(terminal);
+        let terminal_at = segment.terminal_at();
+        match self.feed.as_mut() {
+            None => {
+                let page_count = match ran.counted_in {
+                    Some(count) => count as u64,
+                    None => bulk::total_bulk(context, &ran.source, "count")?,
+                };
+                self.counted = self.counted.checked_add(page_count).ok_or_else(|| {
+                    Box::new(TraverserError::BulkOverflow {
+                        step: "count".to_string(),
+                    })
+                })?;
+                // Nothing refers to the page's paths now: the count is a number.
+                drop(ran);
+                context.paths.truncate(paths);
+                context.memory.set_arena(context.paths.value_bytes());
+                Ok(())
+            }
+            Some(sink) => {
+                let started = Instant::now();
+                if segment.is_profile
+                    && let Some(step) = terminal_step
+                {
+                    context
+                        .profile
+                        .enter_step(terminal_at.child, terminal_at.index, || {
+                            profile_step(step, path_mode_at(segment.path_modes, terminal))
+                        });
+                }
+                let alloc_before = AllocSnapshot::capture(segment.profile_memory);
+                let rows = ran.source.len();
+                // Before the first page: the rows of every page, as this one's per element.
+                if let Some(total) = self.source_total.take()
+                    && page_len > 0
+                    && !last
+                {
+                    let estimate = total as u128 * rows as u128 / u128::from(page_len);
+                    sink.expect(u64::try_from(estimate).unwrap_or(u64::MAX));
+                }
+                context.path_mode = path_mode_at(segment.path_modes, terminal).clone();
+                let added = segment.located(sink.add(context, ran.source));
+                // The last page also finishes the barrier, in the same call.
+                let fed = match added {
+                    Ok(()) if last => match self.feed.take() {
+                        Some(sink) => segment.located(sink.finish(context).map(|result| {
+                            self.output = Some(result.unwrap_or_default());
+                        })),
+                        None => Ok(()),
+                    },
+                    other => other,
+                };
+                if segment.is_profile {
+                    let produced = self.output.as_deref().unwrap_or(&[]);
+                    let memory = terminal_step.and_then(|step| {
+                        crate::GraphTraversalSource::step_memory_metrics(
+                            step,
+                            produced,
+                            alloc_before,
+                            segment.profile_memory,
+                        )
+                    });
+                    context
+                        .profile
+                        .exit_step(started.elapsed(), rows, produced.len(), 0, memory);
+                }
+                fed
+            }
+        }
+    }
+}
+
 impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
     /// Runs the paged start of the top level up to `terminal` (see the module docs) and answers
     /// the stream and the place the step loop goes on from: at the `count()` (with the count
@@ -205,7 +498,6 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
             untracked: source_mode.is_none(),
             ..SpanStart::default()
         };
-        let init_at = at.step(0);
         // The source elements in all, when known: with the first page's rows per element, an
         // estimate of the rows a feeding barrier will take (`BarrierFeed::expect`, E7).
         let mut source_total: Option<usize> = None;
@@ -290,202 +582,40 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         }
 
         let is_profile = context.strategy.contains(TraversalStrategy::ProfileEnabled);
-        let profile_memory = is_profile && context.profile_type.contains(ProfileType::Memory);
-        let terminal_at = at.step(logical_of(steps, terminal));
+        let segment = Segment {
+            steps,
+            level,
+            path_modes,
+            terminal,
+            page_size,
+            is_profile,
+            profile_memory: is_profile && context.profile_type.contains(ProfileType::Memory),
+            source_mode,
+            after_source,
+        };
         let terminal_step = steps.get(terminal);
-        let mut feed = match terminal_step {
-            Some(GraphStep::FlatBarrier(_, barrier)) => barrier.feed(),
-            _ => None,
+        let mut consumer = Consumer {
+            feed: match terminal_step {
+                Some(GraphStep::FlatBarrier(_, barrier)) => barrier.feed(),
+                _ => None,
+            },
+            counted: 0,
+            output: None,
+            source_total,
         };
-        let located = |result: TraverserResult<()>| {
-            result.with_step_frame(
-                || terminal_step.map(GraphStep::get_name).unwrap_or_default(),
-                terminal_at,
-                || plan_frame(steps, level, terminal_at.index),
-            )
-        };
-        let mut counted: u64 = 0;
-        let mut output: Option<Vec<Traverser<S>>> = None;
         loop {
-            // What the page charges (its scan, then its steps) is given back when it is done,
-            // and so are the paths it recorded once only a count is kept.
-            let mark = context.memory.mark();
-            let paths = context.paths.node_count();
-            // The next page, whether it is the last, and the source elements it was cut from
-            // (a storage page: the elements scanned, before the folded `has()`s).
-            let (page, last, page_len) = match &mut pages {
-                Pages::Storage {
-                    kind,
-                    label,
-                    next,
-                    first,
-                    ids,
-                } => {
-                    let started = Instant::now();
-                    if is_profile {
-                        context
-                            .profile
-                            .enter_step(init_at.child, init_at.index, || {
-                                profile_step(&steps[0], source_mode)
-                            });
-                    }
-                    let alloc_before = AllocSnapshot::capture(profile_memory);
-                    let page = match first.take() {
-                        Some(page) => page,
-                        None => match *next {
-                            Some(cursor) => {
-                                match Self::scan_page(
-                                    steps,
-                                    level,
-                                    context,
-                                    *kind,
-                                    label.as_deref(),
-                                    (cursor, page_size),
-                                    source_mode,
-                                    ids,
-                                )? {
-                                    Some((page, after)) => {
-                                        *next = after;
-                                        page
-                                    }
-                                    // The storage stopped paging halfway: nothing to resume.
-                                    None => {
-                                        let operation = match kind {
-                                            GraphNodeType::Vertex => "vertex_scan_page",
-                                            GraphNodeType::Edge => "edge_scan_page",
-                                        };
-                                        return Err(Box::new(TraverserError::from(
-                                            crate::error::GraphError::unsupported(operation),
-                                        )))
-                                        .with_step_frame(
-                                            || steps[0].get_name(),
-                                            init_at,
-                                            || plan_frame(steps, level, 0),
-                                        );
-                                    }
-                                }
-                            }
-                            None => Vec::new(),
-                        },
-                    };
-                    if is_profile {
-                        let memory = Self::step_memory_metrics(
-                            &steps[0],
-                            &page,
-                            alloc_before,
-                            profile_memory,
-                        );
-                        context
-                            .profile
-                            .exit_step(started.elapsed(), 0, page.len(), 0, memory);
-                    }
-                    // The page is what the source holds: charged (until the page is done) and
-                    // checked like a step's output at its boundary.
-                    context.memory.charge(
-                        (page.capacity() as u64)
-                            .saturating_mul(std::mem::size_of::<Traverser<S>>() as u64),
-                    );
-                    context
-                        .check_traverser_limit(page.len())
-                        .and_then(|()| context.check_memory_boundary())
-                        .with_step_frame(
-                            || steps[0].get_name(),
-                            init_at,
-                            || plan_frame(steps, level, 0),
-                        )?;
-                    let scanned = match kind {
-                        GraphNodeType::Vertex => ids.vertices.len(),
-                        GraphNodeType::Edge => ids.edges.len(),
-                    };
-                    (page, next.is_none(), scanned as u64)
-                }
-                Pages::Chunks(rest) => {
-                    let page: Vec<Traverser<S>> = rest.by_ref().take(page_size).collect();
-                    let last = rest.len() == 0;
-                    let len = page.len() as u64;
-                    (page, last, len)
-                }
-            };
-            // The page through the steps up to the terminal.
-            let ran = Self::execute_span(
-                steps,
-                page,
-                context,
-                at,
-                level,
-                path_modes,
-                after_source,
-                terminal,
-            );
-            context.memory.restore(mark);
-            let ran = ran?;
-            match feed.as_mut() {
-                None => {
-                    let page_count = match ran.counted_in {
-                        Some(count) => count as u64,
-                        None => bulk::total_bulk(context, &ran.source, "count")?,
-                    };
-                    counted = counted.checked_add(page_count).ok_or_else(|| {
-                        Box::new(TraverserError::BulkOverflow {
-                            step: "count".to_string(),
-                        })
-                    })?;
-                    // Nothing refers to the page's paths now: the count is a number.
-                    drop(ran);
-                    context.paths.truncate(paths);
-                    context.memory.set_arena(context.paths.value_bytes());
-                }
-                Some(sink) => {
-                    let started = Instant::now();
-                    if is_profile && let Some(step) = terminal_step {
-                        context
-                            .profile
-                            .enter_step(terminal_at.child, terminal_at.index, || {
-                                profile_step(step, path_mode_at(path_modes, terminal))
-                            });
-                    }
-                    let alloc_before = AllocSnapshot::capture(profile_memory);
-                    let rows = ran.source.len();
-                    // Before the first page: the rows of every page, as this one's per element.
-                    if let Some(total) = source_total.take()
-                        && page_len > 0
-                        && !last
-                    {
-                        let estimate = total as u128 * rows as u128 / u128::from(page_len);
-                        sink.expect(u64::try_from(estimate).unwrap_or(u64::MAX));
-                    }
-                    context.path_mode = path_mode_at(path_modes, terminal).clone();
-                    let added = located(sink.add(context, ran.source));
-                    // The last page also finishes the barrier, in the same call.
-                    let fed = match added {
-                        Ok(()) if last => match feed.take() {
-                            Some(sink) => located(sink.finish(context).map(|result| {
-                                output = Some(result.unwrap_or_default());
-                            })),
-                            None => Ok(()),
-                        },
-                        other => other,
-                    };
-                    if is_profile {
-                        let produced = output.as_deref().unwrap_or(&[]);
-                        let memory = terminal_step.and_then(|step| {
-                            Self::step_memory_metrics(step, produced, alloc_before, profile_memory)
-                        });
-                        context.profile.exit_step(
-                            started.elapsed(),
-                            rows,
-                            produced.len(),
-                            0,
-                            memory,
-                        );
-                    }
-                    fed?;
-                }
-            }
+            let run = segment.run_page(context, &mut pages)?;
+            let last = run.last;
+            consumer.take(&segment, context, run)?;
             if last {
                 break;
             }
         }
+        let Consumer {
+            counted,
+            mut output,
+            ..
+        } = consumer;
 
         if !matches!(terminal_step, Some(GraphStep::FlatBarrier(_, _))) {
             // Resume at the `count()`, which reads the pages' count.
@@ -500,7 +630,7 @@ impl<'g, S: GraphStorage + 'g> crate::GraphTraversalSource<'g, S> {
         let buffer =
             (result.capacity() as u64).saturating_mul(std::mem::size_of::<Traverser<S>>() as u64);
         context.memory.charge(buffer);
-        located(
+        segment.located(
             context
                 .check_traverser_limit(result.len())
                 .and_then(|()| context.check_memory_boundary()),
