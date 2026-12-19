@@ -2575,6 +2575,15 @@ pub(crate) trait GraphStepBarrier<'g, S: GraphStorage + 'g>:
     ) {
         let _ = visit;
     }
+    /// The same step fed in pieces, like [`GraphStepFlatBarrier::feed`]: `Some` for a reducer
+    /// whose answer does not depend on how its input is cut, so the paged start of a plan
+    /// hands it one page at a time and holds only its state. `finish` answers the one output
+    /// traverser (or none) as a list of at most one row. `None` (the default): it needs the
+    /// whole stream. The feed owns what it needs of the step (a clone): a barrier's state lives
+    /// as long as the step's `'g`, not as long as one borrow of it.
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + 'g>> {
+        None
+    }
     fn clone_box(&self) -> Box<dyn GraphStepBarrier<'g, S> + 'g>;
 }
 
@@ -2595,6 +2604,12 @@ pub(crate) trait BarrierFeed<'g, S: GraphStorage + 'g> {
     /// About how many rows the pages will hold in all (an estimate, called before the first
     /// page): a capacity hint, never a bound (perf wave 3 E7). Default: ignored.
     fn expect(&mut self, _rows: u64) {}
+    /// Whether nothing this feed keeps refers to the path records of the pages it was given
+    /// (a number, a count: the paged start then drops each page's records, as it does for a
+    /// `count()`). Default `false`: a feed keeping rows or values keeps their paths.
+    fn drops_paths(&self) -> bool {
+        false
+    }
 }
 
 /// Charges the rows a feeding barrier holds until its `finish` (`rows` of `row` bytes) to the

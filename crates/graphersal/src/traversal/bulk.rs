@@ -240,6 +240,39 @@ pub(crate) fn expand_in<S: GraphStorage>(
     )
 }
 
+/// The bulk a feeding barrier has seen over its pages, so that `bulk.max_expansion` is checked
+/// against the whole input as [`expand`] checks it (only once some traverser has a bulk above
+/// 1). A failure reports the total read so far (the one-piece run reports the whole input's).
+#[derive(Default)]
+pub(crate) struct BulkRun {
+    total: u64,
+    expands: bool,
+}
+
+impl BulkRun {
+    /// Adds one page and checks the total against the expansion limit.
+    pub(crate) fn add<S: GraphStorage>(
+        &mut self,
+        context: &TraverserContext<'_, S>,
+        items: &[Traverser<S>],
+        step: &str,
+    ) -> TraverserResult<()> {
+        for item in items {
+            self.expands |= item.bulk > 1;
+            self.total = self.total.checked_add(item.bulk).ok_or_else(|| {
+                Box::new(TraverserError::BulkOverflow {
+                    step: step.to_string(),
+                })
+            })?;
+        }
+        let limits = ExpansionLimits::of(&context.options);
+        if self.expands && self.total > limits.max_values {
+            return Err(limits.too_many(self.total, step));
+        }
+        Ok(())
+    }
+}
+
 /// Like [`expand_in`], for the values of `items` only.
 pub(crate) fn expand_values_in<S: GraphStorage>(
     context: &mut TraverserContext<'_, S>,

@@ -1,4 +1,5 @@
 use crate::graph::GraphStorage;
+use crate::traversal::step::{BarrierFeed, charge_held_rows};
 use crate::*;
 
 #[derive(Default, Clone)]
@@ -81,6 +82,64 @@ impl<'g, S: GraphStorage + 'g> AnonymousTraversal<'g, S> {
     }
 }
 
+/// `fold()` fed page by page (`GraphStepBarrier::feed`): the list collects the values (held until
+/// `finish`, charged per page), `fold(seed, operator)` applies the operator in order as `process`
+/// does and holds one accumulator.
+struct FoldFeed<S: GraphStorage> {
+    reducer: Option<(ElementProperty, Operator)>,
+    accumulator: Option<ElementProperty>,
+    values: Vec<TraverserValue<S>>,
+    bulk: crate::traversal::bulk::BulkRun,
+    /// What the held values charged to the run's estimated memory (released by `finish`).
+    charged: u64,
+}
+
+impl<'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for FoldFeed<S> {
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        self.bulk.add(context, &source, "fold")?;
+        let page = crate::traversal::bulk::expand_values_in(context, source, "fold")?;
+        match &self.reducer {
+            None => {
+                crate::traversal::capacity::grow_held(context, &mut self.values, page.len())?;
+                self.values.extend(page);
+                charge_held_rows(
+                    context,
+                    &mut self.charged,
+                    self.values.len(),
+                    std::mem::size_of::<TraverserValue<S>>(),
+                )
+            }
+            Some((_, operator)) => {
+                for value in page {
+                    crate::traversal::context::tick_deadline(&mut context.deadline)?;
+                    let storage: &S = context.storage;
+                    if let Some(acc) = self.accumulator.take() {
+                        self.accumulator =
+                            Some(operator.apply_owned(acc, value.to_stream_property(storage)?)?);
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn finish(
+        mut self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        context.memory.release(self.charged);
+        let value = match self.accumulator.take() {
+            Some(acc) => TraverserValue::from(acc),
+            None => TraverserValue::Array(std::mem::take(&mut self.values)),
+        };
+        Ok(Some(vec![Traverser::start(context, value)]))
+    }
+}
+
 impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepFold {
     /// Builds an aggregation/materialization buffer (D3 of the memory-inspection spec) — reported
     /// to `.profile()` as a non-zero `bytes_materialized`.
@@ -113,6 +172,16 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepFold {
             acc = operator.apply_owned(acc, value.to_stream_property(storage)?)?;
         }
         Ok(Some(Traverser::start(context, TraverserValue::from(acc))))
+    }
+
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + 'g>> {
+        Some(Box::new(FoldFeed {
+            reducer: self.reducer.clone(),
+            accumulator: self.reducer.as_ref().map(|(seed, _)| seed.clone()),
+            values: Vec::new(),
+            bulk: crate::traversal::bulk::BulkRun::default(),
+            charged: 0,
+        }))
     }
 
     fn clone_box(&self) -> Box<dyn GraphStepBarrier<'g, S> + 'g> {
