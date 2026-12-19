@@ -213,6 +213,12 @@ impl MemoryBudget {
         })
     }
 
+    /// Whether the measure is the exact live heap (a tracking allocator counts).
+    #[inline]
+    pub(crate) fn is_tracked(&self) -> bool {
+        self.tracked
+    }
+
     /// What is in use now by the measure of this budget, before the run's own traversers and
     /// pending allocations: the live heap (tracked) or the graph footprint at the start
     /// (estimated).

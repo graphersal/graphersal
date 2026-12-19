@@ -534,7 +534,9 @@ fn skip_on_ci(what: &str) -> bool {
 const OVERSHOOT_VERTICES: usize = 100_000;
 
 /// How far above its ceiling the peak of one query may go, per query: the BASELINE of
-/// 2026-12-19 measured on main (single thread, room 80 MiB: order 97, distinct 97, group 11) plus a margin of about 25 %. Every
+/// 2026-12-19 measured on main (single thread, room 80 MiB). Main measured order 97, distinct 97, group 11 (ratchets
+/// 120, 120, 15); S1 (the ceiling is compared inside a step, every 1024 units) brought all three
+/// to 5, ratchets 10. Every
 /// task of the paged-pipeline plan that bounds a step's memory lowers these numbers; never raise
 /// one. `(name, query, most MiB over the ceiling)`.
 #[cfg(all(feature = "alloc-tracking", feature = "gql"))]
@@ -542,17 +544,17 @@ const OVERSHOOT_QUERIES: [(&str, &str, i64); 3] = [
     (
         "order",
         "MATCH (a)-[r]->(b) RETURN a.name AS x, b.name AS y ORDER BY x, y",
-        120,
+        10,
     ),
     (
         "distinct",
         "MATCH (a)-[r]->(b) RETURN DISTINCT a.name AS x, b.name AS y",
-        120,
+        10,
     ),
     (
         "group",
         "MATCH (a)-[r]->(b) RETURN a.name AS x, b.name AS y, count(*) AS n",
-        15,
+        10,
     ),
 ];
 
