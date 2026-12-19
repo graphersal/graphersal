@@ -208,12 +208,3 @@ fn an_element_id_list_is_a_point_lookup_with_the_filter_semantics() {
         n(ids_param(&["v5"])) + n(ids_param(&["v6"]))
     );
 }
-
-fn count_with(graph: &TraversalGraph, query: &str, id: &str) -> ElementProperty {
-    graph
-        .traversal()
-        .gql_with(query, [("id", ElementProperty::from(id))])
-        .to_list()
-        .unwrap()
-        .remove(0)
-}
