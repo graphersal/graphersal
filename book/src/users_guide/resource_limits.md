@@ -314,9 +314,9 @@ query, peak of the live heap above the ceiling):
 |---|---|---|
 | `ORDER BY x, y` (no `LIMIT`) | -6 MiB (stopped below the ceiling) | 0 to 1 MiB |
 | `RETURN DISTINCT x, y` | -13 MiB (stopped below the ceiling) | 1 to 2 MiB |
-| `RETURN x, y, count(*)` (grouped) | 0 MiB | 0 to 19 MiB (it varies from run to run) |
+| `RETURN x, y, count(*)` (grouped) | 0 MiB | -1 to 1 MiB |
 
-All eight parallel queries stopped with `memory.limit` in every run (ten runs; the grouped count was the one that varied). The figures are
+All eight parallel queries stopped with `memory.limit` in every run (ten runs). The figures are
 one machine and one graph, a guide and not a guarantee. Before the ceiling was compared inside a
 step (0.12.2), the same single-thread queries went 97 (`ORDER BY`, `DISTINCT`) and 11 (grouped)
 MiB over it on the same test. Cases where the overshoot is larger, because the memory is
@@ -334,7 +334,7 @@ requested in one go and the next check comes after it:
 **Parallel queries.** Every running query can overshoot independently, so plan the headroom for
 the figure of one query times the number of queries that can run at the same time, plus the
 figure of the largest single allocation above. The measured 8-thread figures above are the peak of
-all eight together, and they were from a few MiB to a few tens of MiB on this graph (the grouped count varied most; with a room of 1000 MiB, 300 000 vertices and 1.5 million edges, ten runs went 5 to 98 MiB over, median 54, once all eight stopped well below it), and there is no guarantee that
+all eight together, and they were from 0 to 1 MiB on this graph (with a room of 1000 MiB, 300 000 vertices and 1.5 million edges, ten runs went from 116 MiB below to 3 MiB over the ceiling, median 1 MiB, with one run 102 MiB over), and there is no guarantee that
 the queries do not cross the line at the same moment with their largest buffers.
 
 Parallel queries also **fail together** by design: the ceiling is one number for the whole process

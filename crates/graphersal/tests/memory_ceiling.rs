@@ -556,7 +556,7 @@ const OVERSHOOT_QUERIES: [(&str, &str, i64); 3] = [
     (
         "group",
         "MATCH (a)-[r]->(b) RETURN a.name AS x, b.name AS y, count(*) AS n",
-        10,
+        2,
     ),
 ];
 
@@ -748,10 +748,10 @@ const PARALLEL_THREADS: usize = 8;
 /// resource-limits page. Each running query can overshoot independently, so the bound for a host
 /// is about the thread count times the single-thread figure, but the pages and the checks before
 /// growth keep it small. Measured over five runs (debug build): order 0-1, distinct 1-2, group
-/// 6-8 MiB over the ceiling (S9 after the capped reserve: 0-19), all 8 queries stopped by it; the ratchets are the largest value plus
+/// 6-8 MiB over the ceiling (S9: the capped reserve and the checked growth of the group table: -1 to 1), all 8 queries stopped by it; the ratchets are the largest value plus
 /// about 25 % (a whole MiB at least). `(name, most MiB over the ceiling)`.
 #[cfg(all(feature = "alloc-tracking", feature = "gql"))]
-const PARALLEL_RATCHETS: [(&str, i64); 3] = [("order", 16), ("distinct", 16), ("group", 32)];
+const PARALLEL_RATCHETS: [(&str, i64); 3] = [("order", 16), ("distinct", 16), ("group", 8)];
 
 #[test]
 #[cfg(all(feature = "alloc-tracking", feature = "gql"))]
@@ -836,7 +836,10 @@ fn parallel_group_presizing_does_not_overshoot_a_large_room() {
     let graph = overshoot_graph();
     let query = OVERSHOOT_QUERIES[2].1;
     let start = peak::LIVE.load(Relaxed);
-    exec::set_memory_limit(MemoryLimit::Bytes((start + (PRESIZE_ROOM_MIB << 20)) as u64)).unwrap();
+    exec::set_memory_limit(MemoryLimit::Bytes(
+        (start + (PRESIZE_ROOM_MIB << 20)) as u64,
+    ))
+    .unwrap();
     peak::PEAK.store(start, Relaxed);
     let barrier = std::sync::Barrier::new(PARALLEL_THREADS);
     let results: Vec<Result<usize, Box<TraverserError>>> = std::thread::scope(|s| {

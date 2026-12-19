@@ -449,15 +449,7 @@ impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
         }
         let failed = |error| Box::new(eval_error(&step.query, error));
         let group_bytes = self.group_bytes();
-        // The growth of the group table is checked before it happens (S9): the up-front reserve
-        // is capped, so the table grows by its own doubling, and a ceiling it would cross fails
-        // here, at the page boundary.
-        crate::traversal::capacity::check_growth(
-            context,
-            (self.groups.len(), self.groups.capacity()),
-            source.len(),
-            (group_bytes as usize).saturating_add(std::mem::size_of::<usize>()),
-        )?;
+        let slot = (group_bytes as usize).saturating_add(std::mem::size_of::<usize>());
         let mut added: u64 = 0;
         for traverser in source {
             context.tick()?;
@@ -482,6 +474,18 @@ impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
             let index = match self.groups.get_index_of(&KeyRef(self.key.as_slice())) {
                 Some(index) => index,
                 None => {
+                    // The growth of the group table is checked before it happens (S9): the
+                    // up-front reserve is capped, so the table grows by its own doubling, and a
+                    // ceiling the new block would cross fails here. Tracked, the new block lives
+                    // beside the old one; estimated, the groups are charged at the page's end.
+                    if self.groups.len() == self.groups.capacity() {
+                        let slots = if context.memory.is_tracked() {
+                            self.groups.capacity().saturating_mul(2).max(4)
+                        } else {
+                            1
+                        };
+                        context.check_memory((slots as u64).saturating_mul(slot as u64))?;
+                    }
                     let group = Group {
                         first: traverser.clone(),
                         accumulators: step.fresh(),

@@ -212,6 +212,9 @@ struct GqlOrderAll<'s, 'g, S: GraphStorage + 'g> {
     row: Vec<OrderValue>,
     /// What the held rows charged to the run's estimated memory (released by `finish`).
     charged: u64,
+    /// The rows the caller expects in all ([`BarrierFeed::expect`]), taken by the first page:
+    /// the room is made once (checked) instead of by a move per growth step.
+    expected: usize,
 }
 
 impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GqlOrderAll<'s, 'g, S> {
@@ -221,11 +224,12 @@ impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GqlOrderAll<'s, 'g, S>
         source: Vec<Traverser<S>>,
     ) -> TraverserResult<()> {
         let width = self.step.keys.len();
-        crate::traversal::capacity::grow_held(context, &mut self.keyed, source.len())?;
+        let room = source.len().max(std::mem::take(&mut self.expected));
+        crate::traversal::capacity::grow_held(context, &mut self.keyed, room)?;
         crate::traversal::capacity::grow_held(
             context,
             &mut self.values,
-            source.len().saturating_mul(width),
+            room.saturating_mul(width),
         )?;
         for traverser in source {
             context.tick()?;
@@ -241,6 +245,10 @@ impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GqlOrderAll<'s, 'g, S>
             self.keyed.len(),
             std::mem::size_of::<Traverser<S>>(),
         )
+    }
+
+    fn expect(&mut self, rows: u64) {
+        self.expected = usize::try_from(rows).unwrap_or(usize::MAX);
     }
 
     fn finish(
@@ -401,6 +409,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepGqlOrder<'g, 
                 keyed: Vec::new(),
                 row: Vec::with_capacity(self.keys.len()),
                 charged: 0,
+                expected: 0,
             })),
         }
     }
