@@ -277,6 +277,7 @@ impl<S: GraphStorage> Instr<S> {
             Instr::Unit => Instr::Unit,
             Instr::HasLabel(labels) => Instr::HasLabel(labels.clone()),
             Instr::HasId(id, slot) => Instr::HasId(point_id(id, slot, binder)?, slot.clone()),
+            Instr::HasIds(ids) => Instr::HasIds(ids.clone()),
             Instr::Has(key, predicate, slot) => {
                 Instr::Has(key.clone(), pushed(predicate, slot, binder)?, slot.clone())
             }

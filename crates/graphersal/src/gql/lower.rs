@@ -15,6 +15,7 @@
 //! |---|---|
 //! | node scan `(p:A {k: v})` | `v()`, then `has_label(A)` (the scan labels first, so `SourceFilterPushdown` folds them into `v(labels: ..)`), the other label factors, the pushed conjuncts as `has(k, P..)`, the residual ones as `gql:filter`, then `as("p")` only when a label is needed |
 //! | `element_id(n) = e` on a scan, `e` a string constant or string `$param` (`Lowering::scan_id`) | `has_id(e)` right after `v()` (folded by `has_id_pushdown` into `v("e")`, a point lookup), the conjunct's `gql:filter` still after it; any other value: the scan with the `gql:filter` |
+//! | `element_id(n) IN e` on a scan, `e` a list of string constants or a `$param` list (`Lowering::scan_ids`) | `has_id(ids)` (the strings, distinct), folded into `v(ids)`; no string in the list: the scan with the `gql:filter` |
 //! | label factor `A`, `A\|B` | `has_label("A")`, `has_label("A", "B")`; `:A&B` is one `has_label` per factor |
 //! | label factor with `!`, `%`, or `&` under `\|` | `gql:filter("A\|!B")` (`IS LABELED` on the current element) |
 //! | pushed conjunct (`plan::classify`) | `has(k, P.eq(v))` (never the bare value), `P.lt` / `P.lte` / `P.gt` / `P.gte`, `P.within([..])` (`NULL`s dropped), `TextP.starting_with` / `ending_with` / `containing`, `IS NOT NULL` as `has(k, P.neq(()))` |
@@ -510,6 +511,10 @@ enum Instr<S: GraphStorage> {
     /// conjunct's own `gql:filter` still follows. In a template (perf wave 3 E3) the id of a
     /// `$parameter` is a slot: the parameter's name.
     HasId(String, Option<CompactString>),
+    /// `has_id(ids)` right after the scan for an `element_id(n) IN e` conjunct (`e` a list of
+    /// string constants or a `$parameter` holding such a list, read exactly by a template); the
+    /// conjunct's own `gql:filter` still follows.
+    HasIds(Vec<String>),
     /// `has(key, predicate)`; in a template a predicate of a `$parameter` is a slot
     /// ([`PushSlot`]).
     Has(String, P<PValue>, Option<PushSlot>),
@@ -1158,6 +1163,7 @@ impl<S: GraphStorage> Lowered<S> {
                 Instr::Unit => g.inject(vec![ElementProperty::from(0_i64)]),
                 Instr::HasLabel(labels) => g.has_label(labels),
                 Instr::HasId(id, _) => g.has_id(id),
+                Instr::HasIds(ids) => g.has_ids(ids),
                 Instr::Has(key, predicate, _) => g.has_p(key, predicate),
                 Instr::Filter {
                     condition,
@@ -1754,6 +1760,7 @@ impl<S: GraphStorage> Lowered<S> {
         match instr {
             Instr::HasLabel(labels) => t.has_label(labels),
             Instr::HasId(id, _) => t.has_id(id),
+            Instr::HasIds(ids) => t.has_ids(ids),
             Instr::Has(key, predicate, _) => t.gql_has(key, predicate),
             Instr::Filter {
                 condition,
@@ -1827,6 +1834,7 @@ trait Sink<'g, S: GraphStorage + 'g>: Sized {
     fn inject(self, values: Vec<ElementProperty>) -> Self;
     fn has_label(self, labels: Vec<String>) -> Self;
     fn has_id(self, id: String) -> Self;
+    fn has_ids(self, ids: Vec<String>) -> Self;
     fn has_p(self, key: String, predicate: P<PValue>) -> Self;
     fn gql_filter(
         self,
@@ -1986,6 +1994,9 @@ macro_rules! sink {
             }
             fn has_id(self, id: String) -> Self {
                 self.has_id(id)
+            }
+            fn has_ids(self, ids: Vec<String>) -> Self {
+                self.has_id(ids)
             }
             fn has_p(self, key: String, predicate: P<PValue>) -> Self {
                 self.gql_has(key, predicate)
@@ -3449,6 +3460,8 @@ impl<'q> Lowering<'q> {
                     instrs.push(Instr::Scan);
                     if let Some((id, slot)) = self.scan_id(scan) {
                         instrs.push(Instr::HasId(id, slot));
+                    } else if let Some(ids) = self.scan_ids(scan) {
+                        instrs.push(Instr::HasIds(ids));
                     }
                     let (labels, steps, exists) =
                         self.element(scan.binding, &scan.filters, Vec::new())?;
@@ -3575,6 +3588,57 @@ impl<'q> Lowering<'q> {
                     }
                     _ => None,
                 }
+            })
+    }
+
+    /// The ids of a scan's `element_id(n) IN e` conjunct when `e` is a list of string constants
+    /// or a `$parameter` holding a list of strings: the scan becomes a point lookup of those
+    /// ids (distinct, in order; other items never equal an element id). `None` for another
+    /// value, and when no string is left (the scan and the conjunct's `gql:filter` answer).
+    /// A parameter's list is read exactly, so a template is kept for that value only.
+    fn scan_ids(&self, scan: &super::plan::Scan) -> Option<Vec<String>> {
+        let key = self
+            .bound
+            .binding(scan.binding)
+            .and_then(|b| b.key.as_deref());
+        scan.filters
+            .residual
+            .iter()
+            .chain(&scan.filters.pushed)
+            .filter_map(|&c| self.bound.conjuncts.get(c))
+            .find_map(|conjunct| {
+                let value = super::plan::id_in_form(conjunct, scan.binding, key)?;
+                let mut ids: Vec<String> = Vec::new();
+                let mut add = |id: &str| {
+                    if !ids.iter().any(|i| i == id) {
+                        ids.push(id.to_string());
+                    }
+                };
+                match &value.kind {
+                    ExprKind::List(items) => {
+                        for item in items {
+                            match &item.kind {
+                                ExprKind::Literal(Literal::String(id)) => add(id),
+                                ExprKind::Literal(_) => {}
+                                _ => return None,
+                            }
+                        }
+                    }
+                    ExprKind::Parameter(name) => {
+                        let value = parameter(self.params, name)?;
+                        slots::exact(name, value);
+                        let ElementProperty::Array(items) = value else {
+                            return None;
+                        };
+                        for item in items {
+                            if let ElementProperty::String(id) = item {
+                                add(id);
+                            }
+                        }
+                    }
+                    _ => return None,
+                }
+                (!ids.is_empty()).then_some(ids)
             })
     }
 
@@ -4893,6 +4957,7 @@ impl<'q> Lowering<'q> {
                 | Instr::CallQuery(_)
                 | Instr::HasLabel(_)
                 | Instr::HasId(..)
+                | Instr::HasIds(..)
                 | Instr::Has(..)
                 | Instr::Label(_)
                 | Instr::RowLabel(_)
@@ -5756,6 +5821,7 @@ fn mark_reads<S: GraphStorage>(instrs: &[Instr<S>], marks: &mut Marks<'_>) {
             | Instr::CallQuery(_)
             | Instr::HasLabel(_)
             | Instr::HasId(..)
+            | Instr::HasIds(..)
             | Instr::Has(..)
             | Instr::Label(_)
             | Instr::RowLabel(_)
@@ -5843,6 +5909,7 @@ fn in_part<S: GraphStorage>(instrs: &mut [Instr<S>], segment: usize) {
             | Instr::CallQuery(_)
             | Instr::HasLabel(_)
             | Instr::HasId(..)
+            | Instr::HasIds(..)
             | Instr::Has(..)
             | Instr::RowCheck(..)
             | Instr::Label(_)
@@ -5937,6 +6004,7 @@ fn mentions<S: GraphStorage>(instrs: &[Instr<S>], ids: &[BindingId]) -> bool {
         | Instr::Unit
         | Instr::HasLabel(_)
         | Instr::HasId(..)
+        | Instr::HasIds(..)
         | Instr::Has(..)
         | Instr::Filter { .. }
         | Instr::RowCheck(..)

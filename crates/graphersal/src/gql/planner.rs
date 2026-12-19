@@ -70,10 +70,11 @@
 //! Every node binding of the component is a candidate, ranked by (lower wins):
 //!
 //! 1. its level: `0` an `element_id(n) = e` conjunct with a string constant or `$parameter`
-//!    `e` (a point lookup, at most one vertex; the issue of 2026-12-16); `1` an equality conjunct
-//!    (`=` or `IN`, pushable) on a key that a property index serves for every one of its scan
-//!    labels ([`Scan::scan_labels`]); `2` scan labels and a pushable equality conjunct; `3` scan
-//!    labels; `4` anything else;
+//!    `e` (a point lookup, at most one vertex; the issue of 2026-12-16); `1` an
+//!    `element_id(n) IN e` conjunct with a list of string constants or a `$parameter`; `2` an
+//!    equality conjunct (`=` or `IN`, pushable) on a key that a property index serves for every
+//!    one of its scan labels ([`Scan::scan_labels`]); `3` scan labels and a pushable equality
+//!    conjunct; `4` scan labels; `5` anything else;
 //! 2. its estimated size from the label counts (unknown: last);
 //! 3. its binding id (the pattern's first node wins a tie).
 //!
@@ -209,8 +210,8 @@ use super::plan::{
     BodyHop, CallStage, CompositePlan, EdgeLabels, ElementFilters, Expand, ForStage, GroupExpand,
     GroupRef, Labelling, LogicalPlan, Lookup, LookupBy, Materialize, Op, PipelinePlan, Pushdown,
     ResultOp, Resume, RowsStage, Scan, Stage, SubqueryPlan, SubqueryUse, UnionPlan, WriteStage,
-    and_factors, classify_all, element_filters, lookup_form, scan_labels, subqueries_in,
-    subquery_start,
+    and_factors, classify_all, element_filters, id_in_form, lookup_form, scan_labels,
+    subqueries_in, subquery_start,
 };
 use crate::graph::ElementKind;
 use crate::graph::GraphStatistics;
@@ -1069,33 +1070,48 @@ impl<'q> Planner<'q> {
             .iter()
             .any(|key| self.indexed(labels.as_deref(), key));
         let level = match &labels {
-            _ if self.pinned_by_id(id) => 0,
-            _ if indexed => 1,
-            Some(_) if !equality_keys.is_empty() => 2,
-            Some(_) => 3,
-            None => 4,
+            _ if self.pinned_by_id(id, false) => 0,
+            _ if self.pinned_by_id(id, true) => 1,
+            _ if indexed => 2,
+            Some(_) if !equality_keys.is_empty() => 3,
+            Some(_) => 4,
+            None => 5,
         };
         (level, id)
     }
 
-    /// Whether node `id` has an `element_id(n) = e` conjunct whose `e` is a string constant or
-    /// a `$parameter`: the lowering turns its scan into a point lookup
-    /// (`Lowering::scan_id`), so it matches at most one vertex.
-    fn pinned_by_id(&self, id: BindingId) -> bool {
+    /// Whether node `id` has an `element_id(n) = e` conjunct (`list` false) or an
+    /// `element_id(n) IN e` one (`list` true) whose `e` is a string constant (a list of them)
+    /// or a `$parameter`: the lowering turns its scan into a point lookup
+    /// (`Lowering::scan_id` / `scan_ids`), so it matches only the ids it names.
+    fn pinned_by_id(&self, id: BindingId, list: bool) -> bool {
+        use super::ast::{ExprKind, Literal};
         let Some(binding) = self.bound.binding(id) else {
             return false;
         };
         binding.predicates.iter().any(|&c| {
-            self.bound.conjuncts.get(c).is_some_and(|conjunct| {
+            let Some(conjunct) = self.bound.conjuncts.get(c) else {
+                return false;
+            };
+            if list {
+                id_in_form(conjunct, id, binding.key.as_deref()).is_some_and(|value| {
+                    match &value.kind {
+                        ExprKind::Parameter(_) => true,
+                        ExprKind::List(items) => items
+                            .iter()
+                            .all(|i| matches!(&i.kind, ExprKind::Literal(Literal::String(_)))),
+                        _ => false,
+                    }
+                })
+            } else {
                 lookup_form(conjunct, id, binding.key.as_deref()).is_some_and(|(by, value)| {
                     by == LookupBy::Id
                         && matches!(
                             &value.kind,
-                            super::ast::ExprKind::Parameter(_)
-                                | super::ast::ExprKind::Literal(super::ast::Literal::String(_))
+                            ExprKind::Parameter(_) | ExprKind::Literal(Literal::String(_))
                         )
                 })
-            })
+            }
         })
     }
 

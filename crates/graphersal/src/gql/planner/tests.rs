@@ -2769,3 +2769,29 @@ fn start_prefers_a_node_pinned_by_element_id() {
         assert_eq!(start(&b, &p), "c", "{q}");
     }
 }
+
+#[test]
+fn start_prefers_a_node_pinned_by_an_element_id_list_after_a_single_id() {
+    let facts = Facts {
+        counts: vec![("method", 300_000), ("owner", 10)],
+        ..Facts::default()
+    };
+    for q in [
+        "MATCH (c:method)-[:calls]->(m) WHERE element_id(m) IN $ids RETURN c",
+        "MATCH (c:method)-[:calls]->(m) WHERE element_id(m) IN ['a', 'b'] RETURN c",
+    ] {
+        let (b, p) = plan_with(q, &facts);
+        assert_eq!(start(&b, &p), "m", "{q}");
+    }
+    // A single id beats a list; a list of non-constants or an expression is not pinned.
+    let q = "MATCH (a)-[:calls]->(m) WHERE element_id(m) IN $ids AND element_id(a) = $id RETURN a";
+    let (b, p) = plan_with(q, &facts);
+    assert_eq!(start(&b, &p), "a");
+    for q in [
+        "MATCH (c:method)-[:calls]->(m) WHERE element_id(m) IN [c.x] RETURN c",
+        "MATCH (c:method)-[:calls]->(m) WHERE element_id(m) IN keys(c) RETURN c",
+    ] {
+        let (b, p) = plan_with(q, &facts);
+        assert_eq!(start(&b, &p), "c", "{q}");
+    }
+}
