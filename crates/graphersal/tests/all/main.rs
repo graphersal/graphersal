@@ -110,6 +110,7 @@ mod gql_columns_tests;
 mod gql_compat_forms_tests;
 mod gql_composite_tests;
 mod gql_count_pushdown_tests;
+mod gql_element_id_start_tests;
 mod gql_exists_tests;
 mod gql_expression_tests;
 mod gql_for_tests;
