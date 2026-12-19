@@ -536,7 +536,9 @@ const OVERSHOOT_VERTICES: usize = 100_000;
 /// How far above its ceiling the peak of one query may go, per query: the BASELINE of
 /// 2026-12-19 measured on main (single thread, room 80 MiB). Main measured order 97, distinct 97, group 11 (ratchets
 /// 120, 120, 15); S1 (the ceiling is compared inside a step, every 1024 units) brought all three
-/// to 5, ratchets 10. Every
+/// to 5, ratchets 10; S4 (`order` and `distinct` take their input in pages and check the growth of
+/// what they hold before it happens) brought those two to -6 and -7 (they stop below the ceiling),
+/// ratchets 2. Every
 /// task of the paged-pipeline plan that bounds a step's memory lowers these numbers; never raise
 /// one. `(name, query, most MiB over the ceiling)`.
 #[cfg(all(feature = "alloc-tracking", feature = "gql"))]
@@ -544,12 +546,12 @@ const OVERSHOOT_QUERIES: [(&str, &str, i64); 3] = [
     (
         "order",
         "MATCH (a)-[r]->(b) RETURN a.name AS x, b.name AS y ORDER BY x, y",
-        10,
+        2,
     ),
     (
         "distinct",
         "MATCH (a)-[r]->(b) RETURN DISTINCT a.name AS x, b.name AS y",
-        10,
+        2,
     ),
     (
         "group",
@@ -637,6 +639,45 @@ fn a_step_overshoots_the_ceiling_by_no_more_than_its_ratchet() {
         assert!(
             over <= most,
             "{name}: {over} MiB over the ceiling, ratchet {most}"
+        );
+    }
+}
+
+/// The PEAK of the unlimited queries of [`OVERSHOOT_QUERIES`] (no ceiling, no per-query limit),
+/// in MiB above the live heap at the start, with the result held: the barrier's state is
+/// inherent (every row of `ORDER BY`, every distinct key), so paging (S4) lowers the peak by the
+/// intermediate copies only. Measured on main before S4: order 260, distinct 300, group 407; after:
+/// 255, 266, 407 (the ratchets leave 8 MiB of noise). `(name, most MiB)`.
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+const PEAK_RATCHETS: [(&str, i64); 3] = [("order", 263), ("distinct", 274), ("group", 415)];
+
+#[test]
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+fn the_peak_of_the_unlimited_queries_does_not_grow() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if skip_on_ci("memory") {
+        return;
+    }
+    let _guard = exclusive();
+    exec::set_memory_limit(MemoryLimit::Unlimited).unwrap();
+    let graph = overshoot_graph();
+    for ((name, query, _), (_, most)) in OVERSHOOT_QUERIES.iter().zip(PEAK_RATCHETS) {
+        let start = peak::LIVE.load(Relaxed);
+        peak::PEAK.store(start, Relaxed);
+        let result = graph
+            .traversal()
+            .with("evaluationTimeout", 300_000_i64)
+            .with("traversal.max_materialized_bytes", i64::MAX)
+            .gql(query)
+            .to_list()
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let peak_mib = (peak::PEAK.load(Relaxed) - start) as i64 / (1 << 20);
+        let held_mib = (peak::LIVE.load(Relaxed) - start) as i64 / (1 << 20);
+        drop(result);
+        eprintln!("peak {name}: {peak_mib} MiB above the start, {held_mib} MiB held by the result");
+        assert!(
+            peak_mib <= most,
+            "{name}: peak {peak_mib} MiB, ratchet {most}"
         );
     }
 }
