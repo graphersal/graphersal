@@ -2597,6 +2597,23 @@ pub(crate) trait BarrierFeed<'g, S: GraphStorage + 'g> {
     fn expect(&mut self, _rows: u64) {}
 }
 
+/// Charges the rows a feeding barrier holds until its `finish` (`rows` of `row` bytes) to the
+/// run's memory, as far as they exceed what `charged` already holds, and checks the run's
+/// budget (the per-query limit and the process ceiling) at this page boundary.
+pub(crate) fn charge_held_rows<S: GraphStorage>(
+    context: &mut TraverserContext<'_, S>,
+    charged: &mut u64,
+    rows: usize,
+    row: usize,
+) -> TraverserResult<()> {
+    let held = (rows as u64).saturating_mul(row as u64);
+    if held > *charged {
+        context.memory.charge(held - *charged);
+        *charged = held;
+    }
+    context.check_memory_boundary()
+}
+
 pub(crate) trait GraphStepFlatBarrier<'g, S: GraphStorage + 'g>:
     Send + Sync + fmt::Display
 {
@@ -2605,7 +2622,7 @@ pub(crate) trait GraphStepFlatBarrier<'g, S: GraphStorage + 'g>:
         context: &mut TraverserContext<'_, S>,
         source: Vec<Traverser<S>>,
     ) -> TraverserResult<Option<Vec<Traverser<S>>>>;
-    /// The same reduction fed in pieces: `Some` for a reducing barrier whose result does not
+    /// The same step fed in pieces: `Some` for a barrier whose result does not
     /// depend on how its input is cut (`gql:aggregate`), so the paged start of a plan
     /// (`traversal/source/paged.rs`, issue #37) hands it one page of rows at a time and holds
     /// only its state (the groups), never every row. `None` (the default): it needs the whole

@@ -9,7 +9,7 @@ use crate::gql::runtime::{
 use crate::graph::GraphStorage;
 use crate::traversal::optimizer::path_analysis::PathRequirement;
 use crate::traversal::step::top_k::TopK;
-use crate::traversal::step::{BarrierFeed, TopKBound};
+use crate::traversal::step::{BarrierFeed, TopKBound, charge_held_rows};
 use crate::*;
 
 /// One `ORDER BY` item.
@@ -200,6 +200,75 @@ impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GqlOrderTopK<'s, 'g, S
     }
 }
 
+/// The unbounded `gql:order` fed in pieces: every row with its keys (in one flat buffer, row `i`
+/// owns the `width` keys from `i * width`, as in [`GraphStepFlatBarrier::process`]), sorted once
+/// at `finish` by the same stable sort. The rows are held until then, charged to the run per
+/// page.
+struct GqlOrderAll<'s, 'g, S: GraphStorage + 'g> {
+    step: &'s StepGqlOrder<'g, S>,
+    values: Vec<OrderValue>,
+    keyed: Vec<(usize, Traverser<S>)>,
+    /// Reused key buffer of one row.
+    row: Vec<OrderValue>,
+    /// What the held rows charged to the run's estimated memory (released by `finish`).
+    charged: u64,
+}
+
+impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GqlOrderAll<'s, 'g, S> {
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        let width = self.step.keys.len();
+        crate::traversal::capacity::grow_held(context, &mut self.keyed, source.len())?;
+        crate::traversal::capacity::grow_held(
+            context,
+            &mut self.values,
+            source.len().saturating_mul(width),
+        )?;
+        for traverser in source {
+            context.tick()?;
+            self.step.keys_into(context, &traverser, &mut self.row)?;
+            self.values.append(&mut self.row);
+            self.keyed.push((self.keyed.len(), traverser));
+        }
+        // Charged as the stream buffer of the full sort charges a row (its traverser; the keys
+        // are not counted there either).
+        charge_held_rows(
+            context,
+            &mut self.charged,
+            self.keyed.len(),
+            std::mem::size_of::<Traverser<S>>(),
+        )
+    }
+
+    fn finish(
+        mut self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        context.memory.release(self.charged);
+        let width = self.step.keys.len();
+        let values = std::mem::take(&mut self.values);
+        let row_keys = |row: usize| {
+            let start = row.saturating_mul(width);
+            values
+                .get(start..start.saturating_add(width))
+                .unwrap_or(&[])
+        };
+        let step = self.step;
+        self.keyed
+            .sort_by(|(a, _), (b, _)| step.compare(row_keys(*a), row_keys(*b)));
+        context.check_deadline()?;
+        Ok(Some(
+            self.keyed
+                .into_iter()
+                .map(|(_, traverser)| traverser)
+                .collect(),
+        ))
+    }
+}
+
 impl<'g, S: GraphStorage + 'g> GraphTraversalSource<'g, S> {
     /// Appends `gql:order(keys)`; see [`StepGqlOrder`].
     #[cfg_attr(not(test), allow(dead_code, reason = "used by the tests"))]
@@ -274,7 +343,9 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepGqlOrder<'g, 
         context: &mut TraverserContext<'_, S>,
         source: Vec<Traverser<S>>,
     ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
-        if let Some(mut feed) = self.feed() {
+        if self.top.is_some()
+            && let Some(mut feed) = self.feed()
+        {
             feed.add(context, source)?;
             return feed.finish(context);
         }
@@ -314,16 +385,24 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepGqlOrder<'g, 
         ))
     }
 
-    /// Bounded by the slice after it, the step takes its input in pieces: it holds only the
-    /// rows it keeps.
+    /// The step takes its input in pieces: bounded by the slice after it, it holds only the rows
+    /// it keeps; unbounded, every row with its keys ([`GqlOrderAll`]).
     fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
-        let top = self.top?;
-        Some(Box::new(GqlOrderTopK {
-            step: self,
-            top: TopK::new(top.keep),
-            values: Vec::with_capacity(self.keys.len()),
-            charged: 0,
-        }))
+        match self.top {
+            Some(top) => Some(Box::new(GqlOrderTopK {
+                step: self,
+                top: TopK::new(top.keep),
+                values: Vec::with_capacity(self.keys.len()),
+                charged: 0,
+            })),
+            None => Some(Box::new(GqlOrderAll {
+                step: self,
+                values: Vec::new(),
+                keyed: Vec::new(),
+                row: Vec::with_capacity(self.keys.len()),
+                charged: 0,
+            })),
+        }
     }
 
     fn set_top_k(&mut self, bound: TopKBound) -> bool {

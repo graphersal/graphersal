@@ -54,6 +54,59 @@ pub(crate) fn try_reserve_exact<T>(items: &mut Vec<T>, additional: usize) -> Tra
         .map_err(|_| allocation_error(additional))
 }
 
+/// Makes room for `additional` more rows in `buffer`, a buffer a feeding barrier holds until its
+/// `finish` (a sort's keyed rows), BEFORE they are pushed: when the buffer must grow, the budget
+/// is checked for the new block (tracked: all of it, which lives while the old one is moved into
+/// it; estimated: the rows about to be added), so a ceiling
+/// that the growth would cross fails here, at a page boundary, not by the allocation's size after
+/// it. Growth is by a fresh block and a move (never `realloc`, see [`reserve_out_of_place`]), by
+/// at least half the capacity, so the moves stay few.
+pub(crate) fn grow_held<T, S: GraphStorage>(
+    context: &mut TraverserContext<'_, S>,
+    buffer: &mut Vec<T>,
+    additional: usize,
+) -> TraverserResult<()> {
+    let needed = buffer.len().saturating_add(additional);
+    if buffer.capacity() >= needed {
+        return Ok(());
+    }
+    let capacity = needed.max(buffer.capacity().saturating_add(buffer.capacity() / 2));
+    // Tracked, the new block lives beside the old one while the rows move: it is all new live
+    // heap. Estimated, the rows are charged by the caller as they are held (the figure the
+    // unpaged sort charged too): only the rows about to be added are pending.
+    let slots = if context.memory.is_tracked() {
+        capacity
+    } else {
+        additional
+    };
+    context.check_memory((slots as u64).saturating_mul(size_of::<T>() as u64))?;
+    let mut next = Vec::new();
+    try_reserve_exact(&mut next, capacity)?;
+    next.append(buffer);
+    *buffer = next;
+    Ok(())
+}
+
+/// The budget check for a buffer that grows by its own doubling (a `Vec` push, a hash table's
+/// resize), BEFORE the rows are added: when `additional` more elements do not fit its `capacity`
+/// (`len` held), the block that growth allocates (tracked: twice the capacity, `element` bytes per
+/// slot; estimated: the rows to add) must fit the run's memory, or it fails here, at the page boundary. The growth itself stays the
+/// container's.
+pub(crate) fn check_growth<S: GraphStorage>(
+    context: &TraverserContext<'_, S>,
+    (len, capacity): (usize, usize),
+    additional: usize,
+    element: usize,
+) -> TraverserResult<()> {
+    if capacity.saturating_sub(len) >= additional {
+        return Ok(());
+    }
+    let slots = capacity
+        .saturating_mul(2)
+        .max(len.saturating_add(additional));
+    context.check_memory((slots as u64).saturating_mul(element as u64))
+}
+
 /// The error of a reservation of `elements` elements the allocator refused.
 #[cold]
 pub(crate) fn allocation_error(elements: usize) -> Box<TraverserError> {

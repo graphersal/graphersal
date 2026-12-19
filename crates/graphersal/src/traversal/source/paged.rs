@@ -5,9 +5,9 @@
 //! `MATCH (a:Person)-[:KNOWS]->(b:Person) WHERE a.age > b.age RETURN count(*)`) held every
 //! scanned element and every match at once. When the top level of a plan that never writes
 //! starts with a source step followed only by steps that treat each traverser on its own and
-//! ends that run in a `count()` or in a reducing barrier that takes its input in pieces
-//! (`gql:aggregate`, [`GraphStepFlatBarrier::feed`]), the run goes page by page instead: the
-//! storage hands the scan out in pages ([`page_size`] elements)
+//! ends that run in a `count()` or in a barrier that takes its input in pieces
+//! (`gql:aggregate`, a sort, `dedup()`, `gql:distinct`: [`GraphStepFlatBarrier::feed`]), the run
+//! goes page by page instead: the storage hands the scan out in pages ([`page_size`] elements)
 //! ([`GraphStorage::vertex_scan_page`]), each page runs through the steps up to that terminal,
 //! and only the count (or the barrier's groups) is kept between the pages. A storage that does
 //! not page, or a source that is not a plain scan (ids, an index access, several labels), runs

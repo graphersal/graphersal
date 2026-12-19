@@ -1,7 +1,7 @@
 use crate::graph::GraphStorage;
 use crate::traversal::step::order_clauses::OrderClauses;
 use crate::traversal::step::top_k::TopK;
-use crate::traversal::step::{BarrierFeed, TopKBound};
+use crate::traversal::step::{BarrierFeed, TopKBound, charge_held_rows};
 use crate::*;
 
 /// `order()`: sorts the whole stream by its [`OrderClauses`] (see that type for how multiple
@@ -116,6 +116,60 @@ impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for OrderTopK<'s, 'g, S> {
     }
 }
 
+/// The unbounded `order()` fed in pieces: every row with its keys, sorted once at `finish` by the
+/// same stable sort as [`GraphStepFlatBarrier::process`] (so same rows, same order, same errors).
+/// The rows are held until then (charged to the run per page); what the paging saves is the
+/// source's traversers and the intermediate copies, which are no longer alive at once.
+struct OrderAll<'s, 'g, S: GraphStorage + 'g> {
+    step: &'s StepOrder<'g, S>,
+    keyed: Vec<(Vec<ElementProperty>, Traverser<S>)>,
+    /// What the held rows charged to the run's estimated memory (released by `finish`).
+    charged: u64,
+}
+
+impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for OrderAll<'s, 'g, S> {
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        let clauses = &self.step.clauses;
+        clauses.check("order")?;
+        crate::traversal::capacity::grow_held(context, &mut self.keyed, source.len())?;
+        for traverser in source {
+            context.tick()?;
+            if let Some(keys) = clauses.keys(context, &traverser)? {
+                self.keyed.push((keys, traverser));
+            }
+        }
+        // Charged as the stream buffer of the full sort charges a row (its traverser; the keys
+        // are not counted there either).
+        charge_held_rows(
+            context,
+            &mut self.charged,
+            self.keyed.len(),
+            std::mem::size_of::<Traverser<S>>(),
+        )
+    }
+
+    fn finish(
+        mut self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        // An empty stream never reached `add`: the clause check is the full sort's first act.
+        self.step.clauses.check("order")?;
+        context.memory.release(self.charged);
+        self.step.clauses.sort(&mut self.keyed, context);
+        context.check_deadline()?;
+        Ok(Some(
+            self.keyed
+                .into_iter()
+                .map(|(_, traverser)| traverser)
+                .collect(),
+        ))
+    }
+}
+
 impl<'g, S: GraphStorage + 'g> GraphTraversalSource<'g, S> {
     /// Sorts the whole stream, per Apache TinkerPop's `order()`.
     ///
@@ -191,7 +245,9 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepOrder<'g, S> 
         context: &mut TraverserContext<'_, S>,
         source: Vec<Traverser<S>>,
     ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
-        if let Some(mut feed) = self.feed() {
+        if self.top.is_some()
+            && let Some(mut feed) = self.feed()
+        {
             feed.add(context, source)?;
             return feed.finish(context);
         }
@@ -215,11 +271,17 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepOrder<'g, S> 
         ))
     }
 
-    /// Bounded by the slice after it, the step takes its input in pieces: it holds only the
-    /// rows it keeps.
+    /// The step takes its input in pieces: bounded by the slice after it, it holds only the rows
+    /// it keeps; unbounded, every row with its keys ([`OrderAll`]).
     fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
-        let top = self.top?;
-        Some(Box::new(OrderTopK::new(self, top.keep)))
+        match self.top {
+            Some(top) => Some(Box::new(OrderTopK::new(self, top.keep))),
+            None => Some(Box::new(OrderAll {
+                step: self,
+                keyed: Vec::new(),
+                charged: 0,
+            })),
+        }
     }
 
     fn set_top_k(&mut self, bound: TopKBound) -> bool {

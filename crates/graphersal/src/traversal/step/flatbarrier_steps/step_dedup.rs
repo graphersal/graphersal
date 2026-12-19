@@ -1,5 +1,6 @@
 use crate::graph::GraphStorage;
 use crate::traversal::optimizer::path_analysis::{PathAnalysis, PathRequirement};
+use crate::traversal::step::{BarrierFeed, charge_held_rows};
 use crate::*;
 use fnv::FnvBuildHasher;
 use indexmap::IndexMap;
@@ -335,6 +336,64 @@ pub(crate) fn dedup_labels_step<'g, S: GraphStorage + 'g>(
     )
 }
 
+/// `dedup()` fed in pieces: the first traverser of each key so far, in stream order. The key of a
+/// traverser depends on that traverser (and its own path) only, so the result is the same for any
+/// cut of the input. Only the top-level form pages: the loop-body form (a seen-set shared by the
+/// iterations of a `repeat()`) never reaches a paged start.
+struct DedupFeed<'s, 'g, S: GraphStorage + 'g> {
+    step: &'s StepDedup<'g, S>,
+    result: IndexMap<DedupKey<S>, Traverser<S>, FnvBuildHasher>,
+    /// What the kept rows charged to the run's estimated memory (released by `finish`).
+    charged: u64,
+}
+
+impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for DedupFeed<'s, 'g, S> {
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        self.step.by_check.check("dedup")?;
+        // The growth of the table is checked before it happens (a slot: its key, its row, its hash).
+        crate::traversal::capacity::check_growth(
+            context,
+            (self.result.len(), self.result.capacity()),
+            source.len(),
+            std::mem::size_of::<(u64, DedupKey<S>, Traverser<S>)>() + 8,
+        )?;
+        for r in source {
+            let Some(key) = self.step.key_of(context, &r)? else {
+                continue;
+            };
+            self.result.entry(key).or_insert(r);
+        }
+        charge_held_rows(
+            context,
+            &mut self.charged,
+            self.result.len(),
+            std::mem::size_of::<Traverser<S>>(),
+        )
+    }
+
+    fn finish(
+        self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        self.step.by_check.check("dedup")?;
+        context.memory.release(self.charged);
+        // Survivors stand for themselves only: TinkerPop's `dedup()` resets the bulk to 1.
+        Ok(Some(
+            self.result
+                .into_values()
+                .map(|mut survivor| {
+                    survivor.bulk = 1;
+                    survivor
+                })
+                .collect(),
+        ))
+    }
+}
+
 impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepDedup<'g, S> {
     fn property_access(
         &self,
@@ -373,6 +432,16 @@ impl<'g, S: GraphStorage + 'g> GraphStepFlatBarrier<'g, S> for StepDedup<'g, S> 
                 })
                 .collect(),
         ))
+    }
+
+    /// A top-level `dedup()` takes its input in pieces; the loop-body form (the plan's top level
+    /// never runs inside a loop) is `process`'s own.
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
+        Some(Box::new(DedupFeed {
+            step: self,
+            result: IndexMap::default(),
+            charged: 0,
+        }))
     }
 
     fn push_modulator_by(&mut self, args: By<'g, S>, _modulator_name: &str) -> ByModulation {
