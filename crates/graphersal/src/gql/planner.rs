@@ -69,9 +69,11 @@
 //!
 //! Every node binding of the component is a candidate, ranked by (lower wins):
 //!
-//! 1. its level: `0` an equality conjunct (`=` or `IN`, pushable) on a key that a property
-//!    index serves for every one of its scan labels ([`Scan::scan_labels`]); `1` scan labels and
-//!    a pushable equality conjunct; `2` scan labels; `3` anything else;
+//! 1. its level: `0` an `element_id(n) = e` conjunct with a string constant or `$parameter`
+//!    `e` (a point lookup, at most one vertex; the issue of 2026-12-16); `1` an equality conjunct
+//!    (`=` or `IN`, pushable) on a key that a property index serves for every one of its scan
+//!    labels ([`Scan::scan_labels`]); `2` scan labels and a pushable equality conjunct; `3` scan
+//!    labels; `4` anything else;
 //! 2. its estimated size from the label counts (unknown: last);
 //! 3. its binding id (the pattern's first node wins a tie).
 //!
@@ -1067,12 +1069,34 @@ impl<'q> Planner<'q> {
             .iter()
             .any(|key| self.indexed(labels.as_deref(), key));
         let level = match &labels {
-            _ if indexed => 0,
-            Some(_) if !equality_keys.is_empty() => 1,
-            Some(_) => 2,
-            None => 3,
+            _ if self.pinned_by_id(id) => 0,
+            _ if indexed => 1,
+            Some(_) if !equality_keys.is_empty() => 2,
+            Some(_) => 3,
+            None => 4,
         };
         (level, id)
+    }
+
+    /// Whether node `id` has an `element_id(n) = e` conjunct whose `e` is a string constant or
+    /// a `$parameter`: the lowering turns its scan into a point lookup
+    /// (`Lowering::scan_id`), so it matches at most one vertex.
+    fn pinned_by_id(&self, id: BindingId) -> bool {
+        let Some(binding) = self.bound.binding(id) else {
+            return false;
+        };
+        binding.predicates.iter().any(|&c| {
+            self.bound.conjuncts.get(c).is_some_and(|conjunct| {
+                lookup_form(conjunct, id, binding.key.as_deref()).is_some_and(|(by, value)| {
+                    by == LookupBy::Id
+                        && matches!(
+                            &value.kind,
+                            super::ast::ExprKind::Parameter(_)
+                                | super::ast::ExprKind::Literal(super::ast::Literal::String(_))
+                        )
+                })
+            })
+        })
     }
 
     /// The estimated size of node `id` as a start: [`Self::estimate`], unknown as the largest.

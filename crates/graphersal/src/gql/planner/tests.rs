@@ -2735,3 +2735,37 @@ fn merge_on_items_read_the_record_and_earlier_bindings() {
     let (b, p) = plan_with(q, &NoFacts);
     assert_eq!(stages(&b, &p), ["write", "match: resume ^n; n-[_2]->m"]);
 }
+
+// ----- start node pinned by element_id (issue of 2026-12-16) -----
+
+#[test]
+fn start_prefers_a_node_pinned_by_element_id() {
+    let facts = Facts {
+        counts: vec![("method", 300_000)],
+        indexes: vec![("method", "name")],
+        ..Facts::default()
+    };
+    // A labelled node no longer wins over the pinned one, whatever the order of the pattern.
+    for q in [
+        "MATCH (m)<-[:calls]-(c:method) WHERE element_id(m) = $id RETURN c",
+        "MATCH (c:method)-[:calls]->(m) WHERE element_id(m) = $id RETURN c",
+        "MATCH (c:method)-[:calls]->(m:method) WHERE element_id(m) = 'v5' RETURN c",
+        "MATCH (c:method)-[:calls]->(m:method) WHERE $id = element_id(m) RETURN c",
+        // An indexed equality on the other node does not win either.
+        "MATCH (c:method {name: 'x'})-[:calls]->(m) WHERE element_id(m) = $id RETURN c",
+    ] {
+        for facts in [&facts as &dyn PlannerFacts, &NoFacts] {
+            let (b, p) = plan_with(q, facts);
+            assert_eq!(start(&b, &p), "m", "{q}");
+        }
+    }
+    // Not pinned: an expression value, a value reading another node, a range comparison.
+    for q in [
+        "MATCH (c:method)-[:calls]->(m) WHERE element_id(m) = c.x RETURN c",
+        "MATCH (c:method)-[:calls]->(m) WHERE element_id(m) = element_id(c) RETURN c",
+        "MATCH (c:method)-[:calls]->(m) WHERE element_id(m) > $id RETURN c",
+    ] {
+        let (b, p) = plan_with(q, &facts);
+        assert_eq!(start(&b, &p), "c", "{q}");
+    }
+}
