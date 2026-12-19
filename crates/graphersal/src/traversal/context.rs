@@ -313,6 +313,10 @@ impl<'a, S: GraphStorage> TraverserContext<'a, S> {
         context.deadline = Deadline::start(
             options.evaluation_timeout,
             crate::traversal::cancel::CancelToken::current(),
+            // Tracked: the process ceiling is compared inside a step too (one relaxed load
+            // per 1024 units of work). Estimated: the engine's charges are checked at its own
+            // check points only.
+            options.memory.filter(MemoryBudget::is_tracked),
         );
         context.memory = crate::traversal::run_memory::RunMemory::new(
             options.max_materialized_bytes,
@@ -1316,6 +1320,10 @@ pub(crate) struct Deadline {
     cancel: Option<crate::CancelToken>,
     /// Counts cheap ticks between real clock reads.
     ticks: u32,
+    /// The process ceiling when its measure is exact (a tracking allocator): compared with the
+    /// live heap at every real check, so a step that builds a large output stops within a
+    /// few thousand units of the ceiling, not at its next boundary.
+    process: Option<MemoryBudget>,
 }
 
 impl Deadline {
@@ -1323,7 +1331,7 @@ impl Deadline {
     /// which is as good as no deadline at all.
     #[cfg(test)]
     pub(crate) fn new(limit: Duration) -> Option<Self> {
-        Self::start(Some(limit), None)
+        Self::start(Some(limit), None, None)
     }
 
     /// The checks of one execution: a budget of `limit` from now (`None`: no budget, or one too
@@ -1331,10 +1339,11 @@ impl Deadline {
     pub(crate) fn start(
         limit: Option<Duration>,
         cancel: Option<crate::CancelToken>,
+        process: Option<MemoryBudget>,
     ) -> Option<Self> {
         let started = Instant::now();
         let at = limit.and_then(|limit| started.checked_add(limit));
-        if at.is_none() && cancel.is_none() {
+        if at.is_none() && cancel.is_none() && process.is_none() {
             return None;
         }
         Some(Self {
@@ -1343,6 +1352,7 @@ impl Deadline {
             limit: limit.unwrap_or_default(),
             cancel,
             ticks: 0,
+            process,
         })
     }
 
@@ -1355,6 +1365,9 @@ impl Deadline {
             return Err(Box::new(TraverserError::Cancelled {
                 elapsed_ms: saturating_millis(self.started.elapsed()),
             }));
+        }
+        if let Some(process) = &self.process {
+            process.check(0)?;
         }
         let Some(at) = self.at else {
             return Ok(());
