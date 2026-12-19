@@ -2,6 +2,7 @@
 //! page "Vectors").
 
 use crate::graph::GraphStorage;
+use crate::traversal::step::BarrierFeed;
 use crate::traversal::step::map_steps::temporal::{describe, held_value};
 use crate::value::VectorError;
 use crate::value::vector::similarity::MeanAccumulator;
@@ -57,6 +58,50 @@ fn add_value<S: GraphStorage>(
     }
 }
 
+/// `vector_mean()` fed page by page (`GraphStepBarrier::feed`): the accumulator of `process`.
+struct VectorMeanFeed {
+    mean: MeanAccumulator,
+}
+
+impl<'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for VectorMeanFeed {
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        for traverser in &source {
+            context.tick()?;
+            add_value(context, &mut self.mean, &traverser.value, traverser.bulk)?;
+        }
+        Ok(())
+    }
+
+    fn finish(
+        self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        let vector = self
+            .mean
+            .finish()
+            .map_err(|error| vector_error("vector_mean", error))?;
+        Ok(Some(
+            vector
+                .map(|vector| {
+                    Traverser::start(
+                        context,
+                        TraverserValue::Computed(ElementProperty::Vector(vector), None),
+                    )
+                })
+                .into_iter()
+                .collect(),
+        ))
+    }
+
+    fn drops_paths(&self) -> bool {
+        true
+    }
+}
+
 impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepVectorMean {
     fn materializes(&self) -> bool {
         true
@@ -81,6 +126,12 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepVectorMean {
                 context,
                 TraverserValue::Computed(ElementProperty::Vector(vector), None),
             )
+        }))
+    }
+
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + 'g>> {
+        Some(Box::new(VectorMeanFeed {
+            mean: MeanAccumulator::new(),
         }))
     }
 

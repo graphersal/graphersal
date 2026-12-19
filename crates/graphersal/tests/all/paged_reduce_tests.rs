@@ -36,6 +36,15 @@ fn graph() -> TraversalGraph {
             if i % 5 == 0 {
                 props.insert("opt", ElementProperty::from((i % 13) as i64));
             }
+            if i % 3 != 0 {
+                let vector = Vector::from_f32(vec![i as f32, 1.5, (i % 7) as f32]).expect("vector");
+                props.insert("vec", ElementProperty::Vector(vector));
+            }
+            if i == 5 || i == 2000 {
+                let dims = if i == 5 { 2 } else { 3 };
+                let vector = Vector::from_f32(vec![1.0; dims]).expect("vector");
+                props.insert("vec_bad", ElementProperty::Vector(vector));
+            }
             if [10, 1500, 2900].contains(&i) {
                 props.insert("big", ElementProperty::from(4_000_000_000_000_000_000_i64));
             }
@@ -331,4 +340,56 @@ fn a_seeded_reducer_before_a_count_is_not_run() {
         let paged = plan(graph.traversal().with(LIMIT, 1_000_000)).to_list();
         assert_eq!(format!("{paged:?}"), "Ok([1])");
     }
+}
+
+/// `median()` (weighted, sorted once at the end) and `vector_mean()` (component-wise mean).
+#[test]
+fn median_and_vector_mean_answer_the_same_paged_and_unpaged() {
+    let graph = graph();
+    check(
+        &graph,
+        vec![
+            ("median ints", |g| g.v(None).values("age").median()),
+            ("median floats", |g| g.v(None).values("score").median()),
+            ("median mix", |g| g.v(None).values("mix").median()),
+            ("median missing", |g| g.v(None).values("opt").median()),
+            ("median after out()", |g| {
+                g.v(None).out(None).values("mix").median()
+            }),
+            ("median nothing", |g| g.v(None).values("nope").median()),
+            ("median of strings", |g| g.v(None).values("name").median()),
+            ("median then is", |g| {
+                g.v(None).values("age").median().is(P::Gt(1))
+            }),
+            ("vector_mean", |g| g.v(None).values("vec").vector_mean()),
+            ("vector_mean after out()", |g| {
+                g.v(None).out(None).values("vec").vector_mean()
+            }),
+            ("vector_mean nothing", |g| {
+                g.v(None).values("nope").vector_mean()
+            }),
+            ("vector_mean of numbers", |g| {
+                g.v(None).values("age").vector_mean()
+            }),
+            ("vector_mean mixed dimensions", |g| {
+                g.v(None).values("vec_bad").vector_mean()
+            }),
+        ],
+    );
+    let median = graph.traversal().v(None).values("mix").median().to_list();
+    assert_eq!(median.expect("median").len(), 1);
+    let mean = graph
+        .traversal()
+        .v(None)
+        .values("vec")
+        .vector_mean()
+        .to_list();
+    assert_eq!(mean.expect("vector_mean").len(), 1);
+    let bad = graph
+        .traversal()
+        .v(None)
+        .values("vec_bad")
+        .vector_mean()
+        .to_list();
+    assert!(bad.is_err(), "{bad:?}");
 }

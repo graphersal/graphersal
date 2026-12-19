@@ -1,5 +1,6 @@
 use super::numeric::{handle_key_cache, resolve_number};
 use crate::graph::GraphStorage;
+use crate::traversal::step::{BarrierFeed, charge_held_rows};
 use crate::*;
 
 #[derive(Default, Clone)]
@@ -37,6 +38,88 @@ impl<'g, S: GraphStorage + 'g> AnonymousTraversal<'g, S> {
     }
 }
 
+/// The weighted median of `values` (each `(value, bulk)` counting `bulk` times, without
+/// expanding the copies; `total` the sum of the bulks), `None` for no values. Sorts `values`.
+fn weighted_median(values: &mut [(f64, u64)], total: u64) -> Option<f64> {
+    // Matches `sum()`/`mean()`/`min()`/`max()`: nothing on an empty (or all-null) numeric
+    // stream, not an error.
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let values = &*values;
+    // The value at position `index` of the sorted, conceptually expanded list.
+    let at = |index: u64| -> f64 {
+        let mut seen: u64 = 0;
+        for (value, bulk) in values {
+            seen += bulk;
+            if index < seen {
+                return *value;
+            }
+        }
+        values.last().map_or(0.0, |(value, _)| *value)
+    };
+    Some(if total.is_multiple_of(2) {
+        (at(total / 2 - 1) + at(total / 2)) / 2_f64
+    } else {
+        at((total - 1) / 2)
+    })
+}
+
+/// `median()` fed page by page (`GraphStepBarrier::feed`): the `(value, bulk)` pairs of `process`
+/// (held until `finish`, charged per page), sorted once at the end.
+struct MedianFeed {
+    values: Vec<(f64, u64)>,
+    total: u64,
+    keys: crate::value::property_map::KeyPositionCache,
+    charged: u64,
+}
+
+impl<'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for MedianFeed {
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        crate::traversal::capacity::grow_held(context, &mut self.values, source.len())?;
+        for traverser in source {
+            let bulk = traverser.bulk;
+            if let Some((number, _)) = resolve_number(context, traverser, &mut self.keys)? {
+                self.total = self.total.checked_add(bulk).ok_or_else(|| {
+                    Box::new(TraverserError::BulkOverflow {
+                        step: "median".to_string(),
+                    })
+                })?;
+                self.values.push((number.as_f64(), bulk));
+            }
+        }
+        charge_held_rows(
+            context,
+            &mut self.charged,
+            self.values.len(),
+            std::mem::size_of::<(f64, u64)>(),
+        )
+    }
+
+    fn finish(
+        mut self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        context.memory.release(self.charged);
+        Ok(Some(
+            weighted_median(&mut self.values, self.total)
+                .map(|median| {
+                    Traverser::start(
+                        context,
+                        TraverserValue::Computed(ElementProperty::Number(median.into()), None),
+                    )
+                })
+                .into_iter()
+                .collect(),
+        ))
+    }
+}
+
 impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepMedian {
     /// Builds an aggregation/materialization buffer (D3 of the memory-inspection spec) — reported
     /// to `.profile()` as a non-zero `bytes_materialized`.
@@ -65,32 +148,22 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepMedian {
                 values.push((number.as_f64(), bulk));
             }
         }
-        // Matches `sum()`/`mean()`/`min()`/`max()`: nothing on an empty (or all-null) numeric
-        // stream, not an error.
-        if values.is_empty() {
+        let Some(median) = weighted_median(&mut values, total) else {
             return Ok(None);
-        }
-        values.sort_by(|a, b| a.0.total_cmp(&b.0));
-        // The value at position `index` of the sorted, conceptually expanded list.
-        let at = |index: u64| -> f64 {
-            let mut seen: u64 = 0;
-            for (value, bulk) in &values {
-                seen += bulk;
-                if index < seen {
-                    return *value;
-                }
-            }
-            values.last().map_or(0.0, |(value, _)| *value)
-        };
-        let median = if total.is_multiple_of(2) {
-            (at(total / 2 - 1) + at(total / 2)) / 2_f64
-        } else {
-            at((total - 1) / 2)
         };
         Ok(Some(Traverser::start(
             context,
             TraverserValue::Computed(ElementProperty::Number(median.into()), None),
         )))
+    }
+
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + 'g>> {
+        Some(Box::new(MedianFeed {
+            values: Vec::new(),
+            total: 0,
+            keys: handle_key_cache(),
+            charged: 0,
+        }))
     }
 
     fn clone_box(&self) -> Box<dyn GraphStepBarrier<'g, S> + 'g> {
