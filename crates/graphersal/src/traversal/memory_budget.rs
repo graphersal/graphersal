@@ -231,6 +231,22 @@ impl MemoryBudget {
         }
     }
 
+    /// How much of the ceiling the process uses now, in percent (rounded down, above 100 when
+    /// over): the exact live heap against the limit. `None` when the measure is only an estimate
+    /// (no tracking allocator): the estimate is too coarse to steer anything with.
+    #[inline]
+    pub(crate) fn used_percent(&self) -> Option<u64> {
+        if !self.tracked {
+            return None;
+        }
+        Some(
+            u128::from(self.in_use())
+                .saturating_mul(100)
+                .checked_div(u128::from(self.limit))
+                .map_or(u64::MAX, |p| u64::try_from(p).unwrap_or(u64::MAX)),
+        )
+    }
+
     /// Fails when what is in use plus `pending` bytes (what the caller is about to allocate, by
     /// the engine's estimate) exceeds the budget.
     #[inline]
