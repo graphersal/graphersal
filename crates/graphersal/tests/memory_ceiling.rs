@@ -737,3 +737,79 @@ fn pages_shrink_under_process_pressure_and_the_result_is_equal() {
         previous = pages;
     }
 }
+
+/// Threads of the parallel overshoot test (the user's report used 8).
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+const PARALLEL_THREADS: usize = 8;
+
+/// How far above its ceiling the peak of ALL running queries together may go when
+/// [`PARALLEL_THREADS`] threads run the same query against one process ceiling that leaves them
+/// 80 MiB (S8, measured on macOS, 100 000 vertices and 500 000 edges): the figures of the book's
+/// resource-limits page. Each running query can overshoot independently, so the bound for a host
+/// is about the thread count times the single-thread figure, but the pages and the checks before
+/// growth keep it small. Measured over five runs (debug build): order 0-1, distinct 1-2, group
+/// 6-8 MiB over the ceiling, all 8 queries stopped by it; the ratchets are the largest value plus
+/// about 25 % (a whole MiB at least). `(name, most MiB over the ceiling)`.
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+const PARALLEL_RATCHETS: [(&str, i64); 3] = [("order", 16), ("distinct", 16), ("group", 64)];
+
+#[test]
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+fn parallel_queries_overshoot_the_ceiling_by_no_more_than_their_ratchet() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if skip_on_ci("memory") {
+        return;
+    }
+    const ROOM_MIB: usize = 80;
+    let _guard = exclusive();
+    let graph = overshoot_graph();
+    for ((name, query, _), (_, most)) in OVERSHOOT_QUERIES.iter().zip(PARALLEL_RATCHETS) {
+        let start = peak::LIVE.load(Relaxed);
+        exec::set_memory_limit(MemoryLimit::Bytes((start + (ROOM_MIB << 20)) as u64)).unwrap();
+        peak::PEAK.store(start, Relaxed);
+        let barrier = std::sync::Barrier::new(PARALLEL_THREADS);
+        let results: Vec<Result<usize, TraverserError>> = std::thread::scope(|s| {
+            let runs: Vec<_> = (0..PARALLEL_THREADS)
+                .map(|_| {
+                    s.spawn(|| {
+                        barrier.wait();
+                        graph
+                            .traversal()
+                            .with("evaluationTimeout", 300_000_i64)
+                            .with("traversal.max_materialized_bytes", i64::MAX)
+                            .gql(query)
+                            .to_list()
+                            .map(|rows| rows.len())
+                            .map_err(|e| *e)
+                    })
+                })
+                .collect();
+            runs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let over = (peak::PEAK.load(Relaxed) - start) as i64 / (1 << 20) - ROOM_MIB as i64;
+        exec::set_memory_limit(MemoryLimit::Auto).unwrap();
+        let failed = results.iter().filter(|r| r.is_err()).count();
+        eprintln!(
+            "parallel {name}: {over} MiB over a {ROOM_MIB} MiB room, {PARALLEL_THREADS} threads, \
+             {failed} stopped"
+        );
+        for result in &results {
+            if let Err(err) = result {
+                match root(err) {
+                    TraverserError::ResourceLimitExceeded { limit, .. } => {
+                        assert_eq!(limit, "memory.limit", "{name}")
+                    }
+                    other => panic!("{name}: expected the memory ceiling, got {other:?}"),
+                }
+            }
+        }
+        assert_eq!(
+            failed, PARALLEL_THREADS,
+            "{name}: the room fits none of them"
+        );
+        assert!(
+            over <= most,
+            "{name}: {over} MiB over the ceiling, ratchet {most}"
+        );
+    }
+}

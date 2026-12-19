@@ -6,6 +6,10 @@
 //! A Rust allocator cannot fail softly, so the ceiling is cooperative: it is compared at the
 //! places that already check `traversal.max_materialized_bytes` (a bulk expansion before it
 //! allocates, a bucket push of copies, every `repeat()` iteration) and at every step boundary.
+//! In tracked mode the ceiling is also compared INSIDE a step, every 1024 units of work, by the
+//! same tick that reads the deadline (`Deadline::check`, `TraverserContext::tick`/`tick_n`); in
+//! estimated mode the engine's charges are checked at its own check points only. The paged start
+//! (`traversal/source/paged.rs`) checks at every page boundary and before a held buffer grows.
 //! What is compared:
 //! - **tracked** (a [`TrackingAllocator`](crate::alloc_tracking::TrackingAllocator) is installed
 //!   and the `alloc-tracking` feature is on): the process's exact live heap bytes
