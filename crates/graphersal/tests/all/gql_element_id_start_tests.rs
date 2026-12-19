@@ -115,3 +115,105 @@ fn the_pinned_node_is_the_point_lookup_start() {
         );
     }
 }
+
+fn ids_param(ids: &[&str]) -> ElementProperty {
+    ElementProperty::Array(ids.iter().map(|i| ElementProperty::from(*i)).collect())
+}
+
+fn ids_rows(graph: &TraversalGraph, query: &str, ids: &[&str]) -> Vec<String> {
+    let mut rows: Vec<String> = graph
+        .traversal()
+        .gql_with(query, [("ids", ids_param(ids))])
+        .to_list()
+        .unwrap_or_else(|e| panic!("{query}: {e}"))
+        .iter()
+        .map(|r| format!("{r:?}"))
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[test]
+fn an_element_id_list_is_a_point_lookup_with_the_filter_semantics() {
+    let graph = fixture();
+    let by_list = "MATCH (m) WHERE element_id(m) IN $ids RETURN element_id(m) AS id";
+    // The same answer as the scan the list replaces (the OR of equalities stays a scan).
+    for ids in [
+        &["v5", "v7"][..],
+        &["v5", "v5", "v5"],
+        &["v5", "missing", "v1999"],
+        &["missing"],
+        &[],
+    ] {
+        let expected: Vec<String> = {
+            let mut e: Vec<String> = ids
+                .iter()
+                .filter(|i| i.starts_with('v'))
+                .filter(|i| i[1..].parse::<usize>().is_ok_and(|n| n < VERTICES))
+                .map(|i| i.to_string())
+                .collect();
+            e.sort();
+            e.dedup();
+            let mut e: Vec<String> = e.iter().map(|i| format!("{{\"id\": \"{i}\"}}")).collect();
+            e.sort();
+            e
+        };
+        // Run twice: the second call takes the cached plan and template.
+        for _ in 0..2 {
+            assert_eq!(ids_rows(&graph, by_list, ids), expected, "{ids:?}");
+        }
+    }
+    // Literal lists, with non-string items and duplicates.
+    for (text, n) in [
+        ("['v1', 'v2', 'v1']", 2),
+        ("['v1', 3, NULL, 'v2']", 2),
+        ("[3, 4]", 0),
+        ("[]", 0),
+    ] {
+        let q = format!("MATCH (m) WHERE element_id(m) IN {text} RETURN count(*) AS n");
+        assert_eq!(
+            format!("{:?}", count(&graph, &q)),
+            format!("{{\"n\": {n}}}"),
+            "{q}"
+        );
+    }
+    // The start of a pattern: the list node first, the walk from it.
+    let q = "MATCH (c:method)-[:calls]->(m) WHERE element_id(m) IN $ids RETURN count(*) AS n";
+    let text = graph
+        .traversal()
+        .gql_with(q, [("ids", ids_param(&["v5", "v6"]))])
+        .profile()
+        .unwrap()
+        .to_string();
+    let first = text
+        .lines()
+        .skip_while(|l| !l.starts_with("====="))
+        .nth(1)
+        .unwrap_or_default();
+    assert!(first.contains("v5") && first.contains("v6"), "{text}");
+    // The list start finds the edges of both nodes: the sum of the two single-id counts.
+    let n = |value: ElementProperty| -> i64 {
+        let row = graph
+            .traversal()
+            .gql_with(q, [("ids", value)])
+            .to_list()
+            .unwrap()
+            .remove(0);
+        let text = format!("{row:?}");
+        let digits = text.trim_start_matches("{\"n\": ").trim_end_matches('}');
+        digits.parse().unwrap_or_else(|e| panic!("{text}: {e}"))
+    };
+    assert_eq!(
+        n(ids_param(&["v5", "v6"])),
+        n(ids_param(&["v5"])) + n(ids_param(&["v6"]))
+    );
+}
+
+fn count_with(graph: &TraversalGraph, query: &str, id: &str) -> ElementProperty {
+    graph
+        .traversal()
+        .gql_with(query, [("id", ElementProperty::from(id))])
+        .to_list()
+        .unwrap()
+        .remove(0)
+}

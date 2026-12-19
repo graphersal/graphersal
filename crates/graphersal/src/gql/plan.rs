@@ -1124,6 +1124,34 @@ pub(crate) fn lookup_form<'c>(
     }
 }
 
+/// The list `e` of an `element_id(n) IN e` conjunct (`n` the node `binding` with the key `key`,
+/// `e` neither reading the node nor holding a subquery), the point lookup of several ids.
+pub(crate) fn id_in_form<'c>(
+    conjunct: &'c Conjunct,
+    binding: BindingId,
+    key: Option<&str>,
+) -> Option<&'c Expr> {
+    let key = key?;
+    let Predicate::Expr(expr) = &conjunct.predicate else {
+        return None;
+    };
+    if !conjunct.bindings.contains(&binding) {
+        return None;
+    }
+    let ExprKind::Binary {
+        op: BinaryOp::In,
+        left,
+        right,
+    } = &expr.kind
+    else {
+        return None;
+    };
+    (lookup_side(left, key) == Some(LookupBy::Id)
+        && !mentions(right, key)
+        && !holds_subquery(right))
+    .then_some(&**right)
+}
+
 /// `element_id(key)` or `key.k` as the node side of a lookup.
 fn lookup_side(side: &Expr, key: &str) -> Option<LookupBy> {
     let is_node = |expr: &Expr| matches!(&expr.kind, ExprKind::Variable(v) if v.name == key);
