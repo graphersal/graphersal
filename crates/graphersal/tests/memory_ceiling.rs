@@ -16,8 +16,49 @@ use graphersal::prelude::*;
 
 #[cfg(feature = "alloc-tracking")]
 #[global_allocator]
-static ALLOCATOR: graphersal::alloc_tracking::TrackingAllocator =
-    graphersal::alloc_tracking::TrackingAllocator::new();
+static ALLOCATOR: graphersal::alloc_tracking::TrackingAllocator<peak::Peak> =
+    graphersal::alloc_tracking::TrackingAllocator::wrapping(peak::Peak);
+
+/// The exact live heap and its peak, counted under the tracking allocator (a pass-through: it
+/// changes nothing for the other tests of this target). Used by the overshoot tests.
+#[cfg(feature = "alloc-tracking")]
+mod peak {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+    pub struct Peak;
+    pub static LIVE: AtomicUsize = AtomicUsize::new(0);
+    pub static PEAK: AtomicUsize = AtomicUsize::new(0);
+
+    fn grow(n: usize) {
+        let now = LIVE.fetch_add(n, Relaxed) + n;
+        PEAK.fetch_max(now, Relaxed);
+    }
+
+    // SAFETY: every call is forwarded to `System` with the arguments it was given.
+    unsafe impl GlobalAlloc for Peak {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            grow(l.size());
+            unsafe { System.alloc(l) }
+        }
+        unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+            grow(l.size());
+            unsafe { System.alloc_zeroed(l) }
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            LIVE.fetch_sub(l.size(), Relaxed);
+            unsafe { System.dealloc(p, l) }
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
+            if new > l.size() {
+                grow(new - l.size());
+            } else {
+                LIVE.fetch_sub(l.size() - new, Relaxed);
+            }
+            unsafe { System.realloc(p, l, new) }
+        }
+    }
+}
 
 /// Serializes the tests of this target: they share the process setting.
 static LOCK: Mutex<()> = Mutex::new(());
@@ -483,4 +524,117 @@ fn skip_on_ci(what: &str) -> bool {
         eprintln!("skipped on CI ({what}): depends on the runner's CPU or memory");
     }
     on_ci
+}
+
+// ----- overshoot of the process ceiling inside one step (paged-pipeline plan, S0) -----
+
+/// The vertices of the overshoot graph; the user's report used 300k vertices and 1.5M edges
+/// (231 MiB over a 300 MiB room for `ORDER BY`); a third of it keeps the debug test short.
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+const OVERSHOOT_VERTICES: usize = 100_000;
+
+/// How far above its ceiling the peak of one query may go, per query: the BASELINE of
+/// 2026-12-19 measured on main (single thread, room 80 MiB: order 97, distinct 97, group 11) plus a margin of about 25 %. Every
+/// task of the paged-pipeline plan that bounds a step's memory lowers these numbers; never raise
+/// one. `(name, query, most MiB over the ceiling)`.
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+const OVERSHOOT_QUERIES: [(&str, &str, i64); 3] = [
+    (
+        "order",
+        "MATCH (a)-[r]->(b) RETURN a.name AS x, b.name AS y ORDER BY x, y",
+        120,
+    ),
+    (
+        "distinct",
+        "MATCH (a)-[r]->(b) RETURN DISTINCT a.name AS x, b.name AS y",
+        120,
+    ),
+    (
+        "group",
+        "MATCH (a)-[r]->(b) RETURN a.name AS x, b.name AS y, count(*) AS n",
+        15,
+    ),
+];
+
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+fn overshoot_graph() -> TraversalGraph {
+    let mut graph = TraversalGraph::new();
+    let mut handles = Vec::with_capacity(OVERSHOOT_VERTICES);
+    for i in 0..OVERSHOOT_VERTICES {
+        let mut p = PropertyMap::new();
+        p.insert(
+            "name",
+            ElementProperty::from(format!("com.example.module{}.Class{i}", i % 97).as_str()),
+        );
+        let id = format!("v{i}");
+        handles.push(
+            graph
+                .add_vertex(Some(id.as_str().into()), vec!["node".into()], p)
+                .unwrap(),
+        );
+    }
+    for i in 0..OVERSHOOT_VERTICES {
+        for k in 0..5 {
+            let to = handles[(i * 7919 + k * 104_729 + 1) % OVERSHOOT_VERTICES];
+            graph
+                .add_edge(
+                    None,
+                    Some("calls".into()),
+                    handles[i],
+                    to,
+                    PropertyMap::new(),
+                )
+                .unwrap();
+        }
+    }
+    graph
+}
+
+/// One thread, the ceiling at the live heap plus a room that is too small for the query: the
+/// peak above the ceiling is what a host must leave as `memory.headroom`. The query must fail
+/// with `memory.limit`; the overshoot is printed (`--nocapture`) and held to its ratchet.
+#[test]
+#[cfg(all(feature = "alloc-tracking", feature = "gql"))]
+fn a_step_overshoots_the_ceiling_by_no_more_than_its_ratchet() {
+    use std::sync::atomic::Ordering::Relaxed;
+    if skip_on_ci("memory") {
+        return;
+    }
+    const ROOM_MIB: usize = 80;
+    let _guard = exclusive();
+    let graph = overshoot_graph();
+    for (name, query, most) in OVERSHOOT_QUERIES {
+        let start = peak::LIVE.load(Relaxed);
+        exec::set_memory_limit(MemoryLimit::Bytes((start + (ROOM_MIB << 20)) as u64)).unwrap();
+        peak::PEAK.store(start, Relaxed);
+        let result = graph
+            .traversal()
+            .with("evaluationTimeout", 300_000_i64)
+            .with("traversal.max_materialized_bytes", i64::MAX)
+            .gql(query)
+            .to_list();
+        let over = (peak::PEAK.load(Relaxed) - start) as i64 / (1 << 20) - ROOM_MIB as i64;
+        exec::set_memory_limit(MemoryLimit::Auto).unwrap();
+        eprintln!(
+            "overshoot {name}: {over} MiB over a {ROOM_MIB} MiB room, {}",
+            if result.is_ok() {
+                "finished"
+            } else {
+                "stopped"
+            }
+        );
+        let err = result.err().unwrap_or_else(|| {
+            panic!("{name}: the query fits in {ROOM_MIB} MiB, make the graph larger")
+        });
+        match root(&err) {
+            TraverserError::ResourceLimitExceeded { limit, .. } => {
+                assert_eq!(limit, "memory.limit", "{name}")
+            }
+            other => panic!("{name}: expected the memory ceiling, got {other:?}"),
+        }
+        assert!(
+            over <= most,
+            "{name}: {over} MiB over the ceiling, ratchet {most}"
+        );
+    }
 }
