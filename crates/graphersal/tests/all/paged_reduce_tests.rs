@@ -173,3 +173,162 @@ fn a_count_after_a_feeding_barrier_is_the_same_paged_and_unpaged() {
         ],
     );
 }
+
+/// `fold()` (list) and `fold(seed, operator)`: order, seeds, operators, errors, empty input.
+#[test]
+fn fold_answers_the_same_paged_and_unpaged() {
+    let graph = graph();
+    check(
+        &graph,
+        vec![
+            ("fold ints", |g| g.v(None).values("age").fold()),
+            ("fold strings", |g| g.v(None).values("name").fold()),
+            ("fold vertices", |g| g.v(None).fold()),
+            ("fold after out()", |g| {
+                g.v(None).out(None).values("id").fold()
+            }),
+            ("fold missing property", |g| g.v(None).values("opt").fold()),
+            ("fold nothing", |g| g.v(None).values("nope").fold()),
+            ("fold then unfold", |g| {
+                g.v(None).values("age").fold().unfold()
+            }),
+            ("fold_with sum", |g| {
+                g.v(None).values("age").fold_with(0, Operator::Sum)
+            }),
+            ("fold_with sum float seed", |g| {
+                g.v(None).values("mix").fold_with(0.5, Operator::Sum)
+            }),
+            ("fold_with max", |g| {
+                g.v(None).values("mix").fold_with(0, Operator::Max)
+            }),
+            ("fold_with minus (order matters)", |g| {
+                g.v(None).values("id").fold_with(0, Operator::Minus)
+            }),
+            ("fold_with nothing", |g| {
+                g.v(None).values("nope").fold_with(7, Operator::Sum)
+            }),
+            ("fold_with sum overflow", |g| {
+                g.v(None).values("big").fold_with(0, Operator::Sum)
+            }),
+            ("fold_with div by zero", |g| {
+                g.v(None).values("age").fold_with(1_000, Operator::Div)
+            }),
+            ("fold_with addAll", |g| {
+                g.v(None).values("age").fold_with(0, Operator::Sum).as_("x")
+            }),
+        ],
+    );
+}
+
+/// `group()` and `group_count()`: every value kind (list, count, assign, barrier traversal), keys
+/// in first-seen order, missing keys, empty input, errors.
+#[test]
+fn group_answers_the_same_paged_and_unpaged() {
+    let graph = graph();
+    check(
+        &graph,
+        vec![
+            ("group by age", |g| g.v(None).group().by("age")),
+            ("group by age, id", |g| g.v(None).group().by("age").by("id")),
+            ("group by name, id (missing keys)", |g| {
+                g.v(None).group().by("name").by("id")
+            }),
+            ("group by label, id", |g| {
+                g.v(None).group().by(By::Label).by(By::Id)
+            }),
+            ("group by age, opt (absent values)", |g| {
+                g.v(None).group().by("age").by("opt")
+            }),
+            ("group by age, count", |g| {
+                g.v(None).group().by("age").by(By::Count)
+            }),
+            ("group by age, fold of ids", |g| {
+                g.v(None).group().by("age").by(__::values("id").fold())
+            }),
+            ("group by age, sum of ids (barrier traversal)", |g| {
+                g.v(None).group().by("age").by(__::values("id").sum())
+            }),
+            ("group by age, name (assign: last wins)", |g| {
+                g.v(None).group().by("age").by(__::values("name"))
+            }),
+            (
+                "group by age, opt (assign: unproductive keys left out)",
+                |g| g.v(None).group().by("age").by(__::values("opt")),
+            ),
+            ("group by traversal key", |g| {
+                g.v(None).group().by(__::out_e(None).count()).by("id")
+            }),
+            ("group over out()", |g| {
+                g.v(None).out(None).group().by("age").by("id")
+            }),
+            ("group nothing", |g| {
+                g.v(None).has("age", 99).group().by("age")
+            }),
+            ("group_count", |g| g.v(None).group_count()),
+            ("group_count by age", |g| g.v(None).group_count().by("age")),
+            ("group_count by name (missing keys)", |g| {
+                g.v(None).group_count().by("name")
+            }),
+            ("group_count by opt", |g| g.v(None).group_count().by("opt")),
+            ("group_count by label", |g| {
+                g.v(None).out(None).group_count().by(By::Label)
+            }),
+            ("group_count over out()", |g| {
+                g.v(None).out(None).group_count().by("id")
+            }),
+            ("group_count by traversal", |g| {
+                g.v(None).group_count().by(__::out_e(None).count())
+            }),
+            ("group_count nothing", |g| {
+                g.v(None).has("age", 99).group_count().by("age")
+            }),
+            ("group_count then unfold", |g| {
+                g.v(None).group_count().by("age").unfold()
+            }),
+            ("group with a path", |g| {
+                g.v(None).as_("a").out(None).group_count().by("age").path()
+            }),
+            // Errors: the step's own checks, whatever the input.
+            ("group_count with a second by", |g| {
+                g.v(None).group_count().by("age").by("id")
+            }),
+            ("group with an order as value", |g| {
+                g.v(None).group().by("age").by(Order::Desc)
+            }),
+        ],
+    );
+}
+
+/// The groups a feed holds are charged per page: a limit they do not fit fails at a page
+/// boundary; under a roomy limit the same plans answer.
+#[test]
+fn held_groups_are_charged_per_page() {
+    let graph = graph();
+    let plans: Vec<Build> = vec![
+        |g| g.v(None).group().by("id"),
+        |g| g.v(None).group_count().by("id"),
+        |g| g.v(None).values("id").fold(),
+    ];
+    for plan in plans {
+        let failed = plan(graph.traversal().with(LIMIT, 100_000)).to_list();
+        assert!(failed.is_err(), "{failed:?}");
+        let fits = plan(graph.traversal().with(LIMIT, 4_000_000)).to_list();
+        assert!(fits.is_ok(), "{fits:?}");
+    }
+}
+
+/// A seeded reducer directly before `count()` is never run (the count reads 1): the plan does
+/// not page, and the answer is the same under any limit.
+#[test]
+fn a_seeded_reducer_before_a_count_is_not_run() {
+    let graph = graph();
+    let plans: Vec<Build> = vec![
+        |g| g.v(None).values("age").fold().count(),
+        |g| g.v(None).group().by("age").count(),
+        |g| g.v(None).group_count().by("age").count(),
+    ];
+    for plan in plans {
+        let paged = plan(graph.traversal().with(LIMIT, 1_000_000)).to_list();
+        assert_eq!(format!("{paged:?}"), "Ok([1])");
+    }
+}

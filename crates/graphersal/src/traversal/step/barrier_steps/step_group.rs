@@ -1,4 +1,6 @@
 use crate::graph::GraphStorage;
+use crate::traversal::capacity::check_growth;
+use crate::traversal::step::{BarrierFeed, charge_held_rows};
 use crate::*;
 use fnv::FnvBuildHasher;
 use indexmap::IndexMap;
@@ -328,6 +330,225 @@ pub(crate) fn takes_incoming_value<'g, S: GraphStorage + 'g>(value_by: &By<'g, S
     }
 }
 
+/// What a [`GroupFeed`] keeps between pages, by the [`GroupValueKind`] of the value `by()`.
+enum GroupState<S: GraphStorage> {
+    Count(IndexMap<TraverserValue<S>, u64, FnvBuildHasher>),
+    List(IndexMap<TraverserValue<S>, Vec<TraverserValue<S>>, FnvBuildHasher>),
+    Assign(StreamMap<S>),
+    Barrier(IndexMap<TraverserValue<S>, Vec<Traverser<S>>, FnvBuildHasher>),
+}
+
+/// `group()` / `group_count()` fed page by page (`GraphStepBarrier::feed`): the same per-kind
+/// accumulation as `process` (keys in first-seen order, bulk-weighted counts, one value per unit
+/// of bulk, the last productive member's first result, a value traversal over all members at
+/// `finish`), holding the groups. What it holds (keys, values, member traversers) is charged per
+/// page and the growth of its maps checked before it happens. Its own copy of the step, so it
+/// lives as long as the step's `'g`.
+struct GroupFeed<'g, S: GraphStorage + 'g> {
+    step: StepGroup<'g, S>,
+    state: Option<GroupState<S>>,
+    /// The bulk read so far (`group()` with a list value: `bulk.max_expansion` over the input).
+    bulk_total: u64,
+    /// Held units (keys, values, member traversers) and what they charged to the run.
+    held: u64,
+    charged: u64,
+}
+
+impl<'g, S: GraphStorage + 'g> GroupFeed<'g, S> {
+    fn new(step: StepGroup<'g, S>) -> Self {
+        Self {
+            step,
+            state: None,
+            bulk_total: 0,
+            held: 0,
+            charged: 0,
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        if self.step.group_count {
+            "group_count"
+        } else {
+            "group"
+        }
+    }
+
+    /// The checks `process` makes first, whatever the input: they fail the step even when no
+    /// traverser arrives.
+    fn check(&self) -> TraverserResult<GroupValueKind> {
+        self.step.by_check.check(self.name())?;
+        let (_, second_by) = group_bys(self.step.by.as_deref(), self.step.group_count);
+        check_value_by(second_by, self.name())?;
+        Ok(group_value_kind(self.step.group_count, second_by))
+    }
+}
+
+impl<'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GroupFeed<'g, S> {
+    fn add(
+        &mut self,
+        context: &mut TraverserContext<'_, S>,
+        source: Vec<Traverser<S>>,
+    ) -> TraverserResult<()> {
+        let kind = self.check()?;
+        let group_name = self.name();
+        let (by, second_by) = group_bys(self.step.by.as_deref(), self.step.group_count);
+        let rows = source.len();
+        let state = self.state.get_or_insert_with(|| match kind {
+            GroupValueKind::Count => GroupState::Count(IndexMap::default()),
+            GroupValueKind::List => GroupState::List(IndexMap::default()),
+            GroupValueKind::Assign => GroupState::Assign(StreamMap::default()),
+            GroupValueKind::Barrier => GroupState::Barrier(IndexMap::default()),
+        });
+        let value_size = std::mem::size_of::<TraverserValue<S>>();
+        match state {
+            GroupState::Count(tmp) => {
+                check_growth(context, (tmp.len(), tmp.capacity()), rows, value_size + 16)?;
+                for source_item in source {
+                    context.tick()?;
+                    if let Some(key) = group_key(context, &source_item, &source_item.value, by)? {
+                        let slot = tmp.entry(key).or_insert(0);
+                        *slot = slot
+                            .checked_add(source_item.bulk)
+                            .ok_or_else(|| bulk_overflow(group_name))?;
+                    }
+                }
+                self.held = tmp.len() as u64;
+            }
+            GroupState::List(tmp) => {
+                if context.bulk_active {
+                    let total = bulk::total_bulk(context, &source, group_name)?;
+                    self.bulk_total = self.bulk_total.saturating_add(total);
+                    let limit = context.options.bulk_max_expansion;
+                    if self.bulk_total > limit {
+                        return Err(Box::new(TraverserError::BulkExpansionLimit {
+                            step: "group".to_string(),
+                            requested: self.bulk_total,
+                            limit,
+                        }));
+                    }
+                }
+                check_growth(
+                    context,
+                    (tmp.len(), tmp.capacity()),
+                    rows,
+                    2 * value_size + 16,
+                )?;
+                let incoming = takes_incoming_value(second_by);
+                for source_item in source {
+                    context.tick()?;
+                    if let Some(key) = group_key(context, &source_item, &source_item.value, by)? {
+                        let n = source_item.bulk;
+                        let value = if incoming {
+                            Some(source_item.value)
+                        } else {
+                            group_list_value(context, &source_item, second_by)?
+                        };
+                        let bucket = tmp.entry(key).or_default();
+                        if let Some(value) = value {
+                            push_n(context, bucket, value, n, group_name)?;
+                        }
+                    }
+                }
+                self.held =
+                    tmp.len() as u64 + tmp.values().map(|bucket| bucket.len() as u64).sum::<u64>();
+            }
+            GroupState::Assign(result) => {
+                let By::Traversal(child) = second_by else {
+                    return Err(Box::new(TraverserError::wrong_query(
+                        "group(): an assigning value by() must be a traversal",
+                    )));
+                };
+                check_growth(
+                    context,
+                    (result.0.len(), result.0.capacity()),
+                    rows,
+                    2 * value_size + 8,
+                )?;
+                for source_item in source {
+                    context.tick()?;
+                    if let Some(key) = group_key(context, &source_item, &source_item.value, by)?
+                        && let Some(first) = child.first(context, &source_item)?
+                    {
+                        result.insert(key, first.value);
+                    }
+                }
+                self.held = 2 * result.0.len() as u64;
+            }
+            GroupState::Barrier(tmp) => {
+                let By::Traversal(_) = second_by else {
+                    return Err(Box::new(TraverserError::wrong_query(
+                        "group(): a reducing value by() must be a traversal",
+                    )));
+                };
+                check_growth(context, (tmp.len(), tmp.capacity()), rows, value_size + 32)?;
+                for source_item in source {
+                    if let Some(key) = group_key(context, &source_item, &source_item.value, by)? {
+                        match tmp.entry(key) {
+                            Entry::Occupied(mut e) => e.get_mut().push(source_item),
+                            Entry::Vacant(e) => {
+                                e.insert(vec![source_item]);
+                            }
+                        }
+                    }
+                }
+                self.held = tmp.len() as u64
+                    + tmp
+                        .values()
+                        .map(|members| members.len() as u64)
+                        .sum::<u64>();
+            }
+        }
+        let held = usize::try_from(self.held).unwrap_or(usize::MAX);
+        charge_held_rows(context, &mut self.charged, held, value_size)
+    }
+
+    fn finish(
+        self: Box<Self>,
+        context: &mut TraverserContext<'_, S>,
+    ) -> TraverserResult<Option<Vec<Traverser<S>>>> {
+        // An empty stream never reached `add`: the checks are `process`'s first act.
+        self.check()?;
+        let group_name = self.name();
+        let (_, second_by) = group_bys(self.step.by.as_deref(), self.step.group_count);
+        context.memory.release(self.charged);
+        let mut result: StreamMap<S> = StreamMap::default();
+        match self.state {
+            None => {}
+            Some(GroupState::Count(tmp)) => {
+                for (k, count) in tmp {
+                    result.insert(
+                        k,
+                        TraverserValue::Computed(bulk::count_property(count, group_name)?, None),
+                    );
+                }
+            }
+            Some(GroupState::List(tmp)) => {
+                for (k, list) in tmp {
+                    result.insert(k, TraverserValue::Array(list));
+                }
+            }
+            Some(GroupState::Assign(map)) => result = map,
+            Some(GroupState::Barrier(tmp)) => {
+                let By::Traversal(child) = second_by else {
+                    return Err(Box::new(TraverserError::wrong_query(
+                        "group(): a reducing value by() must be a traversal",
+                    )));
+                };
+                for (k, v) in tmp {
+                    let x = child.to_list(&mut *context, v)?;
+                    if let Some(first) = x.into_iter().next() {
+                        result.insert(k, first.value);
+                    }
+                }
+            }
+        }
+        Ok(Some(vec![Traverser::start(
+            context,
+            TraverserValue::Object(result),
+        )]))
+    }
+}
+
 impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepGroup<'g, S> {
     fn property_access(
         &self,
@@ -481,6 +702,10 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepGroup<'g, S> {
             TraverserValue::Object(result),
         )))
     }
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + 'g>> {
+        Some(Box::new(GroupFeed::new(self.clone())))
+    }
+
     fn is_group_by_label_count(&self) -> bool {
         if self.by_check.has_rejected() {
             return false;

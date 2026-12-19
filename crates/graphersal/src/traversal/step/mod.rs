@@ -2579,8 +2579,9 @@ pub(crate) trait GraphStepBarrier<'g, S: GraphStorage + 'g>:
     /// whose answer does not depend on how its input is cut, so the paged start of a plan
     /// hands it one page at a time and holds only its state. `finish` answers the one output
     /// traverser (or none) as a list of at most one row. `None` (the default): it needs the
-    /// whole stream.
-    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
+    /// whole stream. The feed owns what it needs of the step (a clone): a barrier's state lives
+    /// as long as the step's `'g`, not as long as one borrow of it.
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + 'g>> {
         None
     }
     fn clone_box(&self) -> Box<dyn GraphStepBarrier<'g, S> + 'g>;

@@ -108,7 +108,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepSum {
             .map(|value| Traverser::start(context, TraverserValue::Computed(value, None))))
     }
 
-    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + 'g>> {
         Some(Box::new(SumFeed {
             accumulator: WideningNumeric::new(),
             keys: handle_key_cache(),

@@ -103,7 +103,7 @@ impl<'g, S: GraphStorage + 'g> GraphStepBarrier<'g, S> for StepMax {
             .map(|value| Traverser::start(context, TraverserValue::Computed(value, None))))
     }
 
-    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + '_>> {
+    fn feed(&self) -> Option<Box<dyn BarrierFeed<'g, S> + 'g>> {
         Some(Box::new(MaxFeed {
             accumulator: ExtremumAccumulator::new(Extremum::Max),
             keys: handle_key_cache(),
