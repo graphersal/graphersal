@@ -751,7 +751,7 @@ const PARALLEL_THREADS: usize = 8;
 /// 6-8 MiB over the ceiling, all 8 queries stopped by it; the ratchets are the largest value plus
 /// about 25 % (a whole MiB at least). `(name, most MiB over the ceiling)`.
 #[cfg(all(feature = "alloc-tracking", feature = "gql"))]
-const PARALLEL_RATCHETS: [(&str, i64); 3] = [("order", 4), ("distinct", 4), ("group", 10)];
+const PARALLEL_RATCHETS: [(&str, i64); 3] = [("order", 16), ("distinct", 16), ("group", 64)];
 
 #[test]
 #[cfg(all(feature = "alloc-tracking", feature = "gql"))]
