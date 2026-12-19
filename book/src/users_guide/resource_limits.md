@@ -281,14 +281,79 @@ What is compared with the ceiling (the error's `help()` says which one applied):
   its figure for the next runs: call it after rewriting many property values to refresh the
   estimate. For large graphs that change often near the ceiling, prefer the tracking allocator.
 
-The ceiling is cooperative (an allocator cannot fail softly): it is checked at every step
-boundary and at the places that check `traversal.max_materialized_bytes`, before a bulk expansion
-allocates, before a bucket push of copies and on every `repeat()` iteration. A single step can
-overshoot it by what it builds before the next check. Writes are checked the same way: a
-traversal that grows the graph past the ceiling fails and leaves nothing behind. When the graph
-*alone* is over the ceiling, every traversal fails at its first step; a trusted host raises the
-ceiling for a moment, drops what it does not need (`g.v().has_label("tmp").drop()`) and lowers it
-again.
+The ceiling is cooperative (an allocator cannot fail softly). A traversal compares it:
+
+- at every step boundary and at the places that check `traversal.max_materialized_bytes`: before
+  a bulk expansion allocates, before a bucket push of copies, on every `repeat()` iteration;
+- at every page boundary of a [paged start](memory_and_profiling.md#paged-starts), and before a
+  buffer that a sort, `DISTINCT`, `dedup()`, a grouping or a reducer holds grows (so these stop
+  below the ceiling, not above it);
+- **inside a step**, every 1024 units of work (the tick that also reads the deadline), with the
+  exact live heap. This needs the **tracked** measure (a tracking allocator is installed; the
+  command line, the playground and the Python binding do it). In the **estimated** measure the
+  engine's own charges are only compared at the check points above, so a step can overshoot by
+  what it builds before its next check point.
+
+Writes are checked the same way: a traversal that grows the graph past the ceiling fails and
+leaves nothing behind. When the graph *alone* is over the ceiling, every traversal fails at its
+first step; a trusted host raises the ceiling for a moment, drops what it does not need
+(`g.v().has_label("tmp").drop()`) and lowers it again.
+
+### How far a query can go over the ceiling
+
+The ceiling is a line the process may cross by a little before the query that crossed it stops.
+What the host leaves as `memory.headroom` (or, without a cgroup, as the share of memory it does
+not give to Graphersal) has to cover that overshoot, the stack, the code and the allocator's
+overhead. Measured by the test `memory_ceiling.rs` of the repository on macOS (debug build,
+tracking allocator, a synthetic graph of 100 000 vertices and 500 000 edges, GQL
+`MATCH (a)-[r]->(b) RETURN a.name AS x, b.name AS y ..`, `traversal.max_materialized_bytes`
+raised so that only the process ceiling applies, a room of 80 MiB that is too small for each
+query, peak of the live heap above the ceiling):
+
+| Query | 1 thread | 8 threads, all together |
+|---|---|---|
+| `ORDER BY x, y` (no `LIMIT`) | -6 MiB (stopped below the ceiling) | 0 to 1 MiB |
+| `RETURN DISTINCT x, y` | -13 MiB (stopped below the ceiling) | 1 to 2 MiB |
+| `RETURN x, y, count(*)` (grouped) | 0 MiB | 6 to 8 MiB |
+
+All eight parallel queries stopped with `memory.limit` in every run (five runs). The figures are
+one machine and one graph, a guide and not a guarantee. Before the ceiling was compared inside a
+step (0.12.2), the same single-thread queries went 97 (`ORDER BY`, `DISTINCT`) and 11 (grouped)
+MiB over it on the same test. Cases where the overshoot is larger, because the memory is
+requested in one go and the next check comes after it:
+
+- a step that builds one large value: a string up to `traversal.max_string_bytes` (16 MiB by
+  default), a list, a map, a vector;
+- a buffer that a step grows by itself before the engine's check (the doubling of a held `Vec` or
+  hash table in a step that does not feed in pages; the sorts, `DISTINCT`, `dedup()`, groupings and
+  reducers check it first);
+- the fan-out of a page between two ticks: a page of up to 16 384 source elements, each with the
+  neighbours the next step produces, until the next check (every 1024 units, and at the page's
+  end).
+
+**Parallel queries.** Every running query can overshoot independently, so plan the headroom for
+the figure of one query times the number of queries that can run at the same time, plus the
+figure of the largest single allocation above. The measured 8-thread figures above are the peak of
+all eight together, and they were within a few MiB on this graph, but there is no guarantee that
+the queries do not cross the line at the same moment with their largest buffers.
+
+Parallel queries also **fail together** by design: the ceiling is one number for the whole process
+and each query compares the process's heap, not its own. When eight queries that need 800 MiB each
+start together on a room of 1000 MiB, the first to cross the line stops, and so do the others
+that see the process over it (the repository's test saw all eight stop). To let some of them
+finish, give every parallel query a limit of its own, the per-query limit
+`traversal.max_materialized_bytes` set to the **room divided by the number of parallel queries**:
+
+```rust,ignore
+// room = what the process may add for queries (ceiling minus what is held now); n queries at a time
+let per_query = room / n as u64;
+let traversal = graph.traversal().with("traversal.max_materialized_bytes", per_query as i64);
+```
+
+A query that needs more than its share then fails alone with `traversal.max_materialized_bytes`
+and the rest run on. Leave the ceiling itself above that sum plus the overshoot of the previous
+paragraphs. Deciding how many queries run at once, and queuing or refusing the others, is the
+host's job: Graphersal in this version has no query registry or memory reservation.
 
 Units that are not traversals are checked against the same ceiling:
 

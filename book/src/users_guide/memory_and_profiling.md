@@ -527,21 +527,29 @@ skips `AllocSnapshot::capture`/`step_memory_metrics` completely for every step.
 The engine runs a traversal one step at a time, each step over its whole input. A count over a
 filtered or expanded scan would therefore hold every scanned element and every match at once:
 `g.e().has_label("KNOWS").has("w", P.gt(90)).count()` held all `KNOWS` edges, and failed under
-the default `traversal.max_materialized_bytes` on 10 million edges (issue #37). The start of a
-reading query runs **page by page** instead when it is a source step (`v()`, `e()`) followed only
-by steps that treat each traverser on its own (filters such as `has()`, `has_label()`,
-`where()`, `is()`; maps; `as()`; expansions such as `out()`, `in_e()`, `in_v()`; GQL's
-`gql:filter`), and that run ends in a `count()`, in a GQL aggregation (`gql:aggregate`) or in a
-sort bounded by the slice after it (`order().limit(k)`, GQL `ORDER BY .. LIMIT k`, see the
-[Top-K Rule](../optimizer/top_k.md)). The
-storage hands the scan out a page at a time, each page runs through those steps, and only the
-count (or the aggregation's groups, or the `k` rows the bounded sort keeps) is kept between pages. A page holds a 256th of
-`traversal.max_materialized_bytes` in traversers, at least 256 and at most 16 384 elements
-(16 384 under the default 1 GiB, 256 under 1 MB): a smaller limit gets smaller pages, a larger one
-fewer page boundaries. A step with a write or a side effect (`aggregate()`, `side_effect()`, a
-mutation), a barrier (`dedup()`, an unbounded `order()`, `limit()`, `fold()`, a lazy merge point
-between two expansions) or a branching step that reads the whole stream ends the paged start; then the query
-runs as before.
+the default `traversal.max_materialized_bytes` on 10 million edges (issue #37). A reading query
+therefore runs **page by page** when it starts at a source (`v()`, `e()`, `v(ids)`, an index
+lookup, GQL's start row) and continues with steps that treat each traverser on its own (filters
+such as `has()`, `has_label()`, `where()`, `is()`; maps; `as()`; expansions such as `out()`,
+`in_e()`, `in_v()`; GQL's `gql:filter`), up to a `count()` or a step that can take its input in
+pieces:
+
+- GQL aggregation (`gql:aggregate`), `ORDER BY` with or without `LIMIT` (`order()`, `gql:order`),
+  `RETURN DISTINCT` and `dedup()`;
+- the reducing steps `sum()`, `mean()`, `min()`, `max()`, `median()`, `vector_mean()`, `fold()`,
+  `group()` and `groupCount()`.
+
+The storage hands a scan out a page at a time, each page runs through the steps, and only what the
+ending step keeps is held between pages (a count, the groups, the `k` rows of a bounded sort, or
+for an unbounded sort or `DISTINCT` every row or key: that state is inherent). The output of such
+a step is then the source of the next run of per-traverser steps, which pages again, so a query
+with several of them (`MATCH .. RETURN DISTINCT .. ORDER BY ..`) pages through every one. A page
+holds a 256th of `traversal.max_materialized_bytes` in traversers, at least 256 and at most 16 384
+elements (16 384 under the default 1 GiB, 256 under 1 MB). With a tracking allocator (the
+`graphersal` command line, the playground and the Python binding install one) and a process
+memory ceiling, the page also shrinks while the process fills up: halved at 50 %, 70 % and 85 % of
+`memory.limit`, never below 256, and wider again when the pressure falls; the result never
+depends on it, only the profile's `Call` counts.
 
 ```rhai,graph=modern
 g.e().has_label("knows").has("weight", P.gt(0.6)).count().profile()
@@ -574,13 +582,50 @@ paging (see below).
 
 What a paged start still holds: one page of the source (and, after an expansion, the page's
 fan-out: a page of 256 vertices of degree 10 is 2 560 traversers) with the paths it records, the
-count, and for a GQL aggregation one entry per group (its key, its first row, its counters). An aggregation that groups by a key
-with many distinct values (`MATCH (p:Person)-[:KNOWS]->() RETURN p.id, count(*) AS d`, one group
-per person) therefore needs memory in proportion to its groups, never to its rows; when that is
-over the limit, the error's help names grouping by many keys as the cause. A storage that does
-not page its scans ([Custom Storages](../for_developers/custom_storage.md)) or a source that is
-not a plain scan (ids, an index lookup, several labels) runs its scan at once and hands its output
-on in pieces, so the steps after it still hold a page at a time.
+count, and for a GQL aggregation one entry per group (its key, its first row, its counters); a
+sort holds every row, `DISTINCT` and `dedup()` every distinct key. An aggregation that groups by a
+key with many distinct values (`MATCH (p:Person)-[:KNOWS]->() RETURN p.id, count(*) AS d`, one
+group per person) therefore needs memory in proportion to its groups, never to its rows; when that
+is over the limit, the error's help names grouping by many keys as the cause. Paging removes the
+intermediate copies and lets the limit be checked exactly at every page and before a held buffer
+grows; it does not shrink the state of a sort or of `DISTINCT`. A storage that does not page its
+scans ([Custom Storages](../for_developers/custom_storage.md)) or a source that is not a plain
+scan (ids, an index lookup, several labels) runs its scan at once and hands its output on in
+pieces, so the steps after it still hold a page at a time.
+
+### What paging changes in a profile and in errors
+
+- **`Call` is the number of pages.** A paged step is entered once per page; `In` and `Out` add up
+  over the pages. The step that ends the run is finished with the last page.
+- **`Out` can be larger than without paging.** Equal traversers merge into one with a multiplicity
+  (bulk) only inside a page, so a step after a source can show more output traversers than before.
+  The results are the same.
+- **Limits can fire earlier.** What a sort, `DISTINCT` or a reducer holds is charged page by
+  page (the source's rows and the barrier's state are both counted) and the growth of its buffers
+  is checked before it happens, so a limit error can come while the query is still reading its
+  input. In the estimated measure (no tracking allocator) a held row counts as one traverser, 80
+  bytes, without its sort keys; the tracked measure is exact.
+- **Error order across pages.** Pages run in order, each through all its steps. A failure in a
+  later step on page 1 can therefore surface before a failure of an earlier step on page 2.
+  Which error a query with two different failures reports is not defined by the step order alone.
+
+### Where a plan does not page
+
+These are current limitations: the query then runs step by step as before, and its memory is
+checked at step boundaries and inside the steps (see the
+[process memory ceiling](resource_limits.md#the-process-memory-ceiling)) but not cut into pages.
+
+- plans with a write or a side effect (`aggregate()`, `side_effect()`, a mutation);
+- `repeat()` and nested (child) traversals, and steps that run bodies of their own for several
+  inputs (`union()`, `choose()`, `branch()` with stateful children, GQL `OPTIONAL MATCH` and `CALL`
+  bodies, `shortest_path`): they run at once between the paged runs;
+- slicing barriers (`limit()`, `range()`, `skip()`, `tail()`, `sample()`, `coin()`) and an explicit
+  `barrier()`, and the `lazy_barrier()` the optimizer puts after `v(ids).out()`;
+- a plan whose first run does not end in a `count()` or one of the steps above, for example a plain
+  `MATCH .. RETURN` without an aggregation, `DISTINCT` or `ORDER BY`;
+- a one-row source that fans out (`UNWIND range(1, n)`) is one page: the expansion itself is not
+  cut, only the steps after it page;
+- `tree()`, `cap()` and `infer_schema()`.
 
 ## The `Bulk` column
 
