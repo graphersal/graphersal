@@ -12,6 +12,7 @@ use super::handle::{LayeredEdge, LayeredVertex};
 use super::route::BaseThenDelta;
 use super::units::LayerUndo;
 use crate::error::{DefinitionError, GraphError, SchemaError};
+use crate::graph::EdgeHandle;
 use crate::graph::change::{ChangeSet, CommitMetadata};
 use crate::graph::clock::CommitClock;
 use crate::graph::definition::{Definition, DefinitionKind, MAX_DEFINITIONS};
@@ -63,6 +64,57 @@ fn view_labels<'a>(view: Option<VertexView<'a>>) -> &'a [CompactString] {
     view.map(|v| v.labels).unwrap_or(&[])
 }
 
+/// The first cursor of a scan's delta phase: the base phase's cursors (slots, bucket positions)
+/// are below it (a base has fewer than `2^31` slots, `check_base`), the delta phase's cursor is
+/// this bit plus the position in the delta's part.
+const DELTA_PHASE: usize = 1 << (usize::BITS - 1);
+
+/// Appends up to `max` of `items` (each with its position) to `out` and answers the position of
+/// the first item left, `None` when none is (`max == 0` only asks whether one follows).
+fn take_page<T>(
+    items: impl Iterator<Item = (usize, T)>,
+    max: usize,
+    out: &mut Vec<T>,
+) -> Option<usize> {
+    for (taken, (position, item)) in items.enumerate() {
+        if taken == max {
+            return Some(position);
+        }
+        out.push(item);
+    }
+    None
+}
+
+/// One page of a layered scan: the base's part from `cursor`, then the delta's (see
+/// [`GraphStorage::vertex_scan_page`] of `LayeredGraph` for the cursor). `base(start)` and
+/// `delta(start)` are the live items of each part from position `start`, with their positions.
+/// A page is full unless the scan ends in it, and `Some` is answered only when an item follows.
+fn two_phase_page<T, B, D>(
+    cursor: usize,
+    max: usize,
+    out: &mut Vec<T>,
+    base: impl FnOnce(usize) -> B,
+    delta: impl FnOnce(usize) -> D,
+) -> Option<usize>
+where
+    B: Iterator<Item = (usize, T)>,
+    D: Iterator<Item = (usize, T)>,
+{
+    // A page of nothing would never end the scan.
+    let max = max.max(1);
+    let before = out.len();
+    let delta_start = if cursor & DELTA_PHASE == 0 {
+        if let Some(next) = take_page(base(cursor), max, out) {
+            return Some(next);
+        }
+        0
+    } else {
+        cursor & !DELTA_PHASE
+    };
+    let left = max - (out.len() - before);
+    take_page(delta(delta_start), left, out).map(|position| position | DELTA_PHASE)
+}
+
 impl GraphStorage for LayeredGraph {
     type VertexId = LayeredVertex;
     type EdgeId = LayeredEdge;
@@ -108,6 +160,125 @@ impl GraphStorage for LayeredGraph {
             .map(LayeredEdge::from_base);
         let delta = self.delta.has_added_edges().then(|| self.delta.edges());
         Ok(BaseThenDelta::new(base, delta))
+    }
+
+    /// One page of the scan of [`Self::vertices`] / [`Self::vertices_by_label`]: the base's part
+    /// without the hidden elements, then the delta's part, in those iterators' order. The cursor
+    /// is encoded by [`two_phase_page`]: a base slot (no label: the slot of the base's vertex
+    /// list; label: the position in the base's label bucket), or `DELTA_PHASE` plus the
+    /// position in the delta's part (a delta slot, or the position in the delta's bucket). Both
+    /// phases skip to the cursor at no cost.
+    fn vertex_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<LayeredVertex>,
+    ) -> Result<Option<usize>, GraphError> {
+        let removed = self.delta.removed_vertices();
+        Ok(match label {
+            None => two_phase_page(
+                cursor,
+                max,
+                out,
+                |start| {
+                    self.base
+                        .graph
+                        .node_slots_from(start)
+                        .map(|(slot, index, vertex)| (slot, VertexHandle::new(index, vertex.3)))
+                        .filter(move |(_, node)| {
+                            removed
+                                .is_none_or(|removed| !removed.word_contains(node.index().slot()))
+                        })
+                        .map(|(slot, node)| (slot, LayeredVertex::from_base(node)))
+                },
+                |start| self.delta.vertex_slots_from(start),
+            ),
+            Some(label) => {
+                let lost = self.delta.lost_vertex_label(label);
+                two_phase_page(
+                    cursor,
+                    max,
+                    out,
+                    |start| {
+                        self.base
+                            .index
+                            .get_nodes_by_label(label)
+                            .map(|members| members.skip(start))
+                            .into_iter()
+                            .flatten()
+                            .enumerate()
+                            .map(move |(i, node)| (start + i, node))
+                            .filter(move |(_, node)| {
+                                let slot = node.index().slot();
+                                removed.is_none_or(|removed| !removed.word_contains(slot))
+                                    && lost.is_none_or(|lost| !lost.contains(slot))
+                            })
+                            .map(|(position, node)| (position, LayeredVertex::from_base(node)))
+                    },
+                    |start| self.delta.vertices_by_label_from(label, start),
+                )
+            }
+        })
+    }
+
+    /// See [`Self::vertex_scan_page`]; the by-label order is the base's bucket without removed
+    /// and relabeled edges, then the base edges relabeled to `label`, then the added edges.
+    fn edge_scan_page(
+        &self,
+        label: Option<&str>,
+        cursor: usize,
+        max: usize,
+        out: &mut Vec<LayeredEdge>,
+    ) -> Result<Option<usize>, GraphError> {
+        let removed = self.delta.removed_edges();
+        Ok(match label {
+            None => two_phase_page(
+                cursor,
+                max,
+                out,
+                |start| {
+                    self.base
+                        .graph
+                        .edge_slots_from(start)
+                        .map(|(slot, edge)| (slot, EdgeHandle::new(edge.id(), edge.weight().3.own)))
+                        .filter(move |(_, edge)| {
+                            removed
+                                .is_none_or(|removed| !removed.word_contains(edge.index().slot()))
+                        })
+                        .map(|(slot, edge)| (slot, LayeredEdge::from_base(edge)))
+                },
+                |start| self.delta.edge_slots_from(start),
+            ),
+            Some(label) => {
+                let relabeled = self
+                    .delta
+                    .may_have_relabeled_edges()
+                    .then(|| self.delta.relabeled_edges());
+                two_phase_page(
+                    cursor,
+                    max,
+                    out,
+                    |start| {
+                        self.base
+                            .index
+                            .get_edges_by_label(label)
+                            .map(|members| members.skip(start))
+                            .into_iter()
+                            .flatten()
+                            .enumerate()
+                            .map(move |(i, edge)| (start + i, edge))
+                            .filter(move |(_, edge)| {
+                                let slot = edge.index().slot();
+                                removed.is_none_or(|removed| !removed.word_contains(slot))
+                                    && relabeled.is_none_or(|relabeled| !relabeled.contains(slot))
+                            })
+                            .map(|(position, edge)| (position, LayeredEdge::from_base(edge)))
+                    },
+                    |start| self.delta.edges_by_label_from(label, start),
+                )
+            }
+        })
     }
 
     #[inline]

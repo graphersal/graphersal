@@ -129,7 +129,7 @@ element ([Memory Inspection](../users_guide/memory_and_profiling.md#paged-starts
 The default answers `GraphError::Unsupported`: the engine then scans at once as before, which
 is correct and only holds more. Override them when your storage can resume a scan cheaply
 (`TraversalGraph` pages a label's member list and its slots; the shipped `&G`, `&mut G`,
-`Box<G>` and `Arc<TraversalGraph>` impls and `Forwarding` forward them).
+`Box<G>` and `Arc<TraversalGraph>` impls and `Forwarding` forward them; `LayeredGraph` pages its base's part, then its delta's).
 
 Units and transactions come for free: the `Transactional` extension trait (`transaction`,
 `transaction_with`, `dry_run`) is implemented for every `GraphStorage` on top of the trait's
