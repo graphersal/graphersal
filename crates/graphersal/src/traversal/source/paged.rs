@@ -52,7 +52,7 @@
 //! terminal (a plain `MATCH .. RETURN`). What a feeding barrier holds (the rows of an unbounded
 //! sort, the keys of `DISTINCT`, the groups) stays inherent: paging removes the source's page
 //! copies and lets the ceiling be checked exactly at each page boundary and BEFORE a held buffer
-//! grows (`capacity::grow_held`, `capacity::check_growth`), it does not shrink that state.
+//! grows (`capacity::grow_held`, `capacity::reserve_growth`), it does not shrink that state.
 //!
 //! The profile shows the same steps; a paged step's `Call` column counts its pages, its `In` and
 //! `Out` columns add up over them. A scan that fits one page runs as before (the profile is

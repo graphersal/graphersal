@@ -92,25 +92,9 @@ pub(crate) fn grow_held<T, S: GraphStorage>(
 /// The budget check for a buffer that grows by its own doubling (a `Vec` push, a hash table's
 /// resize), BEFORE the rows are added: when `additional` more elements do not fit its `capacity`
 /// (`len` held), the block that growth allocates (tracked: twice the capacity, `element` bytes per
-/// slot; estimated: the rows to add) must fit the run's memory, or it fails here, at the page boundary. The growth itself stays the
-/// container's.
-pub(crate) fn check_growth<S: GraphStorage>(
-    context: &TraverserContext<'_, S>,
-    (len, capacity): (usize, usize),
-    additional: usize,
-    element: usize,
-) -> TraverserResult<()> {
-    if capacity.saturating_sub(len) >= additional {
-        return Ok(());
-    }
-    let slots = capacity
-        .saturating_mul(2)
-        .max(len.saturating_add(additional));
-    context.check_memory((slots as u64).saturating_mul(element as u64))
-}
-
-/// [`check_growth`] that also keeps the room of the growth reserved against the process ceiling
-/// until the returned reservation is dropped: hold it until the container has grown, so threads
+/// slot; estimated: the rows to add) must fit the run's memory, or it fails here, at the page
+/// boundary. The growth itself stays the container's. The room stays reserved against the process
+/// ceiling until the returned reservation is dropped: hold it until the container has grown, so threads
 /// that grow the same structure together count each other's blocks instead of each seeing the
 /// same free room (see [`MemoryBudget::reserve`](crate::traversal::memory_budget::MemoryBudget)).
 pub(crate) fn reserve_growth<S: GraphStorage>(

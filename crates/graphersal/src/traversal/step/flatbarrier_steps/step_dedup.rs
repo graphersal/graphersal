@@ -355,7 +355,8 @@ impl<'s, 'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for DedupFeed<'s, 'g, S> {
     ) -> TraverserResult<()> {
         self.step.by_check.check("dedup")?;
         // The growth of the table is checked before it happens (a slot: its key, its row, its hash).
-        crate::traversal::capacity::check_growth(
+        // Reserved until the page is added: threads growing together count each other's blocks.
+        let _room = crate::traversal::capacity::reserve_growth(
             context,
             (self.result.len(), self.result.capacity()),
             source.len(),

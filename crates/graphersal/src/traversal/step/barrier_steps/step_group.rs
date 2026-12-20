@@ -1,5 +1,5 @@
 use crate::graph::GraphStorage;
-use crate::traversal::capacity::check_growth;
+use crate::traversal::capacity::reserve_growth;
 use crate::traversal::step::{BarrierFeed, charge_held_rows};
 use crate::*;
 use fnv::FnvBuildHasher;
@@ -402,7 +402,8 @@ impl<'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GroupFeed<'g, S> {
         let value_size = std::mem::size_of::<TraverserValue<S>>();
         match state {
             GroupState::Count(tmp) => {
-                check_growth(context, (tmp.len(), tmp.capacity()), rows, value_size + 16)?;
+                let _room =
+                    reserve_growth(context, (tmp.len(), tmp.capacity()), rows, value_size + 16)?;
                 for source_item in source {
                     context.tick()?;
                     if let Some(key) = group_key(context, &source_item, &source_item.value, by)? {
@@ -427,7 +428,7 @@ impl<'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GroupFeed<'g, S> {
                         }));
                     }
                 }
-                check_growth(
+                let _room = reserve_growth(
                     context,
                     (tmp.len(), tmp.capacity()),
                     rows,
@@ -458,7 +459,7 @@ impl<'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GroupFeed<'g, S> {
                         "group(): an assigning value by() must be a traversal",
                     )));
                 };
-                check_growth(
+                let _room = reserve_growth(
                     context,
                     (result.0.len(), result.0.capacity()),
                     rows,
@@ -480,7 +481,8 @@ impl<'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GroupFeed<'g, S> {
                         "group(): a reducing value by() must be a traversal",
                     )));
                 };
-                check_growth(context, (tmp.len(), tmp.capacity()), rows, value_size + 32)?;
+                let _room =
+                    reserve_growth(context, (tmp.len(), tmp.capacity()), rows, value_size + 32)?;
                 for source_item in source {
                     if let Some(key) = group_key(context, &source_item, &source_item.value, by)? {
                         match tmp.entry(key) {
@@ -512,6 +514,25 @@ impl<'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for GroupFeed<'g, S> {
         let (_, second_by) = group_bys(self.step.by.as_deref(), self.step.group_count);
         context.memory.release(self.charged);
         let mut result: StreamMap<S> = StreamMap::default();
+        // The result map is built beside the groups it is made from: its one block is reserved
+        // (threads finishing together count each other's) and created at its final size.
+        let groups = match &self.state {
+            Some(GroupState::Count(tmp)) => tmp.len(),
+            Some(GroupState::List(tmp)) => tmp.len(),
+            Some(GroupState::Barrier(tmp)) => tmp.len(),
+            Some(GroupState::Assign(_)) | None => 0,
+        };
+        let _room = if groups > 0 {
+            let slot = std::mem::size_of::<(u64, TraverserValue<S>, TraverserValue<S>)>() + 8;
+            let room = context.reserve_memory((groups as u64).saturating_mul(slot as u64))?;
+            result
+                .0
+                .try_reserve_exact(groups)
+                .map_err(|_| crate::traversal::capacity::allocation_error(groups))?;
+            Some(room)
+        } else {
+            None
+        };
         match self.state {
             None => {}
             Some(GroupState::Count(tmp)) => {
