@@ -319,7 +319,7 @@ query, peak of the live heap above the ceiling):
 All eight parallel queries stopped with `memory.limit` in every run (ten runs). The figures are
 one machine and one graph, a guide and not a guarantee. Before the ceiling was compared inside a
 step (0.12.2), the same single-thread queries went 97 (`ORDER BY`, `DISTINCT`) and 11 (grouped)
-MiB over it on the same test. Cases where the overshoot is larger, because the memory is
+MiB over it on the same test. Eight grouped queries that grew their group tables together in a large room (1000 MiB) could each pass the check for the same free room and together go over by up to the sum of their blocks (about 59 MiB each; +50 to +210 MiB in roughly one run in ten); the growth now reserves its room process-wide until it has allocated (0 runs over in 100). Cases where the overshoot is larger, because the memory is
 requested in one go and the next check comes after it:
 
 - a step that builds one large value: a string up to `traversal.max_string_bytes` (16 MiB by

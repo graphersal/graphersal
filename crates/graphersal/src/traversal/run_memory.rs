@@ -26,7 +26,9 @@ use std::cell::Cell;
 
 use crate::error::{GraphError, TraverserResult};
 use crate::graph::GraphStorage;
-use crate::traversal::memory_budget::{MIN_ELEMENT_BYTES, MemoryBudget, tracked_live_bytes};
+use crate::traversal::memory_budget::{
+    MIN_ELEMENT_BYTES, MemoryBudget, Reservation, tracked_live_bytes,
+};
 
 /// The memory of one execution (see the module documentation). Interior mutability: steps
 /// holding a shared borrow of the context still charge and check.
@@ -221,6 +223,17 @@ impl RunMemory {
             ));
         }
         self.check_process(pending)
+    }
+
+    /// [`Self::check`] for an allocation that is about to happen, with its bytes reserved
+    /// against the process ceiling until the [`Reservation`] is dropped (see
+    /// [`MemoryBudget::reserve`]). Hold it across the allocation.
+    pub(crate) fn reserve(&self, pending: u64) -> TraverserResult<Reservation> {
+        self.check(pending)?;
+        match &self.process {
+            Some(budget) if self.tracked => budget.reserve(pending),
+            _ => Ok(Reservation::none()),
+        }
     }
 
     /// The process ceiling with `pending` bytes about to be allocated: tracked, the process's

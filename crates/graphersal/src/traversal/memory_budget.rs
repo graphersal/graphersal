@@ -145,6 +145,33 @@ pub(crate) fn tracked_live_bytes() -> Option<u64> {
     None
 }
 
+/// Bytes that executions have reserved for a large allocation they are about to make and have
+/// not made yet ([`MemoryBudget::reserve`]). Every tracked check counts them as in use, so
+/// threads that reach the same growth together do not each see the same free room.
+static RESERVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Bytes reserved against the process ceiling for one allocation about to happen. Hold it until
+/// the allocation is done (its bytes are then in the live heap) and drop it; dropping gives the
+/// reservation back.
+#[derive(Debug)]
+#[must_use = "the reservation is given back when it is dropped"]
+pub(crate) struct Reservation(u64);
+
+impl Reservation {
+    /// A reservation of nothing.
+    pub(crate) fn none() -> Self {
+        Self(0)
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if self.0 > 0 {
+            RESERVED.fetch_sub(self.0, std::sync::atomic::Ordering::AcqRel);
+        }
+    }
+}
+
 /// The memory budget of one run: the limit, and what it is compared with (see the module
 /// documentation). Plain numbers, copied into the expansion limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -229,7 +256,9 @@ impl MemoryBudget {
     #[inline]
     fn in_use(&self) -> u64 {
         if self.tracked {
-            tracked_live_bytes().unwrap_or(0)
+            tracked_live_bytes()
+                .unwrap_or(0)
+                .saturating_add(RESERVED.load(std::sync::atomic::Ordering::Acquire))
         } else {
             self.base
         }
@@ -260,6 +289,27 @@ impl MemoryBudget {
             return Err(memory_limit_error(self.limit, total));
         }
         Ok(())
+    }
+
+    /// [`Self::check`] for an allocation of `pending` bytes that is about to happen, and the
+    /// bytes stay reserved until the returned [`Reservation`] is dropped. Tracked, the room is
+    /// taken atomically: of several threads that reach a large allocation together, the ones
+    /// that come after see what the first reserved, so together they never pass the ceiling
+    /// (a plain `check` lets each of them see the same free room). Estimated: a plain check.
+    pub(crate) fn reserve(&self, pending: u64) -> TraverserResult<Reservation> {
+        use std::sync::atomic::Ordering::AcqRel;
+        if !self.tracked {
+            self.check(pending)?;
+            return Ok(Reservation(0));
+        }
+        let before = RESERVED.fetch_add(pending, AcqRel);
+        let live = tracked_live_bytes().unwrap_or(0);
+        let total = live.saturating_add(before).saturating_add(pending);
+        if total > self.limit {
+            RESERVED.fetch_sub(pending, AcqRel);
+            return Err(memory_limit_error(self.limit, total));
+        }
+        Ok(Reservation(pending))
     }
 
     /// Estimated: the elements added to `storage` since the start (net), at the average
@@ -604,6 +654,25 @@ mod tests {
     use crate::graph::Transactional;
 
     const MIB: u64 = 1024 * 1024;
+
+    #[test]
+    fn a_reservation_counts_against_the_next_one_until_it_is_dropped() {
+        // Tracked without a tracking allocator in this binary: the live heap reads 0, so only
+        // the reservations count against the 100 bytes.
+        let budget = MemoryBudget {
+            tracked: true,
+            ..MemoryBudget::new(100)
+        };
+        let first = budget.reserve(60).expect("60 of 100 fits");
+        assert!(
+            budget.reserve(60).is_err(),
+            "the second sees the first's 60"
+        );
+        assert!(budget.check(60).is_err(), "a plain check counts it too");
+        drop(budget.reserve(40).expect("40 more fit exactly"));
+        drop(first);
+        let _again = budget.reserve(60).expect("given back when dropped");
+    }
 
     #[test]
     fn default_headroom_is_a_tenth_with_bounds() {

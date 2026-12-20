@@ -397,6 +397,18 @@ impl<'a, S: GraphStorage> TraverserContext<'a, S> {
         self.memory.check(pending)
     }
 
+    /// [`Self::check_memory`] for an allocation about to happen, keeping its bytes reserved
+    /// against the process ceiling until the returned reservation is dropped: the check of
+    /// threads that reach the same growth together then counts each other's.
+    #[inline]
+    pub(crate) fn reserve_memory(
+        &self,
+        pending: u64,
+    ) -> TraverserResult<crate::traversal::memory_budget::Reservation> {
+        self.memory.set_arena(self.paths.value_bytes());
+        self.memory.reserve(pending)
+    }
+
     /// [`Self::check_memory`] at a step boundary (the graph's growth refreshed where a measure
     /// needs it).
     #[inline]

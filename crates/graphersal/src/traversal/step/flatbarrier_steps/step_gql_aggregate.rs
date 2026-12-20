@@ -478,14 +478,19 @@ impl<'s, 'g, S: GraphStorage + 'g> AggregateFeed<'s, 'g, S> {
                     // up-front reserve is capped, so the table grows by its own doubling, and a
                     // ceiling the new block would cross fails here. Tracked, the new block lives
                     // beside the old one; estimated, the groups are charged at the page's end.
-                    if self.groups.len() == self.groups.capacity() {
+                    // The room is reserved until the insert below has grown the table, so the
+                    // threads that grow together (one query on one graph reaches the same group
+                    // count everywhere) do not each see the same free room (S9 follow-up).
+                    let _room = if self.groups.len() == self.groups.capacity() {
                         let slots = if context.memory.is_tracked() {
                             self.groups.capacity().saturating_mul(2).max(4)
                         } else {
                             1
                         };
-                        context.check_memory((slots as u64).saturating_mul(slot as u64))?;
-                    }
+                        Some(context.reserve_memory((slots as u64).saturating_mul(slot as u64))?)
+                    } else {
+                        None
+                    };
                     let group = Group {
                         first: traverser.clone(),
                         accumulators: step.fresh(),
