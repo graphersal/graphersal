@@ -598,6 +598,101 @@ impl Delta {
             .map(|edge| LayeredEdge::from_delta(EdgeHandle::new(edge.id(), edge.weight().3.own)))
     }
 
+    /// The added vertices from delta slot `start` on, each with its slot (stubs skipped): the
+    /// delta part of a paged vertex scan; skipping to `start` costs nothing.
+    #[inline]
+    pub(crate) fn vertex_slots_from(
+        &self,
+        start: usize,
+    ) -> impl Iterator<Item = (usize, LayeredVertex)> + '_ {
+        self.graph
+            .node_slots_from(start)
+            .filter(|(_, index, _)| self.stub_base(*index).is_none())
+            .map(|(slot, index, vertex)| {
+                (
+                    slot,
+                    LayeredVertex::from_delta(VertexHandle::new(index, vertex.3)),
+                )
+            })
+    }
+
+    /// The added edges from delta slot `start` on, each with its slot; see
+    /// [`Self::vertex_slots_from`].
+    #[inline]
+    pub(crate) fn edge_slots_from(
+        &self,
+        start: usize,
+    ) -> impl Iterator<Item = (usize, LayeredEdge)> + '_ {
+        self.graph.edge_slots_from(start).map(|(slot, edge)| {
+            (
+                slot,
+                LayeredEdge::from_delta(EdgeHandle::new(edge.id(), edge.weight().3.own)),
+            )
+        })
+    }
+
+    /// [`Self::vertices_by_label`] from position `start` of the label bucket, each member with
+    /// its position (a slice skip: no walk to `start`).
+    #[inline]
+    pub(crate) fn vertices_by_label_from<'a>(
+        &'a self,
+        label: &str,
+        start: usize,
+    ) -> impl Iterator<Item = (usize, LayeredVertex)> + 'a {
+        self.index
+            .get_nodes_by_label(label)
+            .map(|members| members.skip(start))
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(move |(i, member)| {
+                (
+                    start + i,
+                    match self.stub_base(member.index()) {
+                        Some(base) => LayeredVertex::from_base(base),
+                        None => LayeredVertex::from_delta(member),
+                    },
+                )
+            })
+    }
+
+    /// The edges of [`Self::gained_edges`] then [`Self::edges_by_label`] from position `start`
+    /// of that sequence, each with its position (slice skips: no walk to `start`).
+    #[inline]
+    pub(crate) fn edges_by_label_from<'a>(
+        &'a self,
+        label: &str,
+        start: usize,
+    ) -> impl Iterator<Item = (usize, LayeredEdge)> + 'a {
+        let gained: &[EdgeHandle] = if self.gained_edge_labels.is_empty() {
+            &[]
+        } else {
+            self.gained_edge_labels
+                .get(label)
+                .map_or(&[][..], Vec::as_slice)
+        };
+        let added_start = start.saturating_sub(gained.len());
+        let gained_part = gained
+            .iter()
+            .skip(start)
+            .enumerate()
+            .map(move |(i, edge)| (start + i, LayeredEdge::from_base(*edge)));
+        let added_part = self
+            .index
+            .get_edges_by_label(label)
+            .map(|members| members.skip(added_start))
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(move |(i, edge)| {
+                (
+                    gained.len() + added_start + i,
+                    LayeredEdge::from_delta(edge),
+                )
+            });
+        gained_part.chain(added_part)
+    }
+
     /// The added vertices carrying `label` and the base vertices that gained it (members
     /// through their stub, turned back into the base handle), in the label bucket's order.
     #[inline]
