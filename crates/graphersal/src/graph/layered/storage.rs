@@ -164,7 +164,7 @@ impl GraphStorage for LayeredGraph {
 
     /// One page of the scan of [`Self::vertices`] / [`Self::vertices_by_label`]: the base's part
     /// without the hidden elements, then the delta's part, in those iterators' order. The cursor
-    /// is encoded by [`two_phase_page`]: a base slot (no label: the slot of the base's vertex
+    /// is encoded by `two_phase_page`: a base slot (no label: the slot of the base's vertex
     /// list; label: the position in the base's label bucket), or `DELTA_PHASE` plus the
     /// position in the delta's part (a delta slot, or the position in the delta's bucket). Both
     /// phases skip to the cursor at no cost.

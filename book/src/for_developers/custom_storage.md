@@ -7,7 +7,7 @@ the dev server (`graphersal-session`) and the persist Store then work over it.
 
 > **Not covered by the compatibility policy.** `GraphStorage`, `PersistentStorage`, `AnyGraph` and the conformance
 > crate `graphersal-storage-tests` may change in any release. Pin the exact versions
-> (`graphersal = "=0.12.2"`, `graphersal-storage-tests = "=0.12.2"`). `graphersal-session` is
+> (`graphersal = "=0.12.3"`, `graphersal-storage-tests = "=0.12.3"`). `graphersal-session` is
 > internal and has no stability guarantees at all.
 
 ## How it fits together
