@@ -14,6 +14,7 @@
 //! [`reserve_out_of_place`] is the growth of a traverser buffer that a stream fills (a flat map's
 //! output, `repeat()`'s emitted traversers): large buffers never grow by `realloc`.
 
+use crate::traversal::memory_budget::Reservation;
 use crate::*;
 
 /// The largest capacity reserved up front from an untrusted count, in elements.
@@ -79,7 +80,8 @@ pub(crate) fn grow_held<T, S: GraphStorage>(
     } else {
         additional
     };
-    context.check_memory((slots as u64).saturating_mul(size_of::<T>() as u64))?;
+    // Held until the rows are moved: threads growing together count each other's blocks.
+    let _room = context.reserve_memory((slots as u64).saturating_mul(size_of::<T>() as u64))?;
     let mut next = Vec::new();
     try_reserve_exact(&mut next, capacity)?;
     next.append(buffer);
@@ -105,6 +107,25 @@ pub(crate) fn check_growth<S: GraphStorage>(
         .saturating_mul(2)
         .max(len.saturating_add(additional));
     context.check_memory((slots as u64).saturating_mul(element as u64))
+}
+
+/// [`check_growth`] that also keeps the room of the growth reserved against the process ceiling
+/// until the returned reservation is dropped: hold it until the container has grown, so threads
+/// that grow the same structure together count each other's blocks instead of each seeing the
+/// same free room (see [`MemoryBudget::reserve`](crate::traversal::memory_budget::MemoryBudget)).
+pub(crate) fn reserve_growth<S: GraphStorage>(
+    context: &TraverserContext<'_, S>,
+    (len, capacity): (usize, usize),
+    additional: usize,
+    element: usize,
+) -> TraverserResult<Reservation> {
+    if capacity.saturating_sub(len) >= additional {
+        return Ok(Reservation::none());
+    }
+    let slots = capacity
+        .saturating_mul(2)
+        .max(len.saturating_add(additional));
+    context.reserve_memory((slots as u64).saturating_mul(element as u64))
 }
 
 /// The error of a reservation of `elements` elements the allocator refused.

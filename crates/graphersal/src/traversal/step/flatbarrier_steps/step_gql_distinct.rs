@@ -135,13 +135,15 @@ impl<'g, S: GraphStorage + 'g> BarrierFeed<'g, S> for DistinctFeed<'_, S> {
         // The growth of the key set and of the kept rows is checked before it happens.
         let more = source.len();
         let key = std::mem::size_of::<Vec<GroupKey<GqlElement<S>>>>() + 1;
-        crate::traversal::capacity::check_growth(
+        // Reserved until the page is added, so threads that grow their sets together count
+        // each other's blocks.
+        let _seen_room = crate::traversal::capacity::reserve_growth(
             context,
             (self.seen.len(), self.seen.capacity()),
             more,
             key,
         )?;
-        crate::traversal::capacity::check_growth(
+        let _output_room = crate::traversal::capacity::reserve_growth(
             context,
             (self.output.len(), self.output.capacity()),
             more,
